@@ -24,6 +24,7 @@ from routes import register_lolo_routes
 from services.senior_categories import SENIOR_CATEGORIES
 from services.senior_profiles import with_senior_fields, income_source_patch
 from services import checkup_appointments, emergency_reports, financial_assistance, osca_transfer_applications, philhealth_applications, physical_ids, purchase_booklet_applications, social_pension_applications
+from services.senior_eligibility import senior_service_eligibility_message
 from services.service_records import service_records
 from services.psa_population import get_population
 
@@ -817,6 +818,13 @@ def enroll_face():
     if not image_b64:
         return jsonify({"message": "No image provided for enrollment."}), 400
 
+    validation = face_verifier.validate_enrollment_photo(image_b64)
+    if not validation["valid"]:
+        return jsonify({
+            "success": False,
+            "message": validation["message"],
+        }), 400
+
     try:
         ensure_users_table()
 
@@ -836,14 +844,6 @@ def enroll_face():
                 "success": False,
                 "message": "Face enrollment is not required for this account.",
             }), 403
-
-        # Validate that a clear face is present
-        validation = face_verifier.validate_enrollment_photo(image_b64)
-        if not validation["valid"]:
-            return jsonify({
-                "success": False,
-                "message": validation["message"],
-            }), 400
 
         # Decode image
         try:
@@ -945,6 +945,9 @@ def _serialize_user(u: dict) -> dict:
         "sourceOfIncome": u.get("source_of_income"),
         "occupation": u.get("occupation"),
         "category": u.get("category") or "",
+        "isVerified": u.get("is_verified", False),
+        "verifiedAt": u.get("verified_at"),
+        "verifiedBy": u.get("verified_by"),
     }
 
 
@@ -966,7 +969,15 @@ def user_profile(user_id):
         )
         if not result:
             return jsonify({"message": "User not found."}), 404
-        return jsonify({"user": _serialize_user(result[0])}), 200
+        serialized = _serialize_user(result[0])
+        profiles = supabase_rest("GET", "seniors", params={
+            "select": "is_verified,verified_at,verified_by", "user_id": f"eq.{user_id}", "limit": "1",
+        })
+        if profiles:
+            serialized["isVerified"] = bool(profiles[0].get("is_verified"))
+            serialized["verifiedAt"] = profiles[0].get("verified_at")
+            serialized["verifiedBy"] = profiles[0].get("verified_by")
+        return jsonify({"user": serialized}), 200
 
     # --- PUT ---
     data = request.get_json(silent=True) or {}
@@ -1452,12 +1463,16 @@ def resident_checkup_appointments():
         rows = supabase_rest("GET", appointments.TABLE, params=params)
         latest = rows[0] if rows else None
         if request.method == "GET":
-            return jsonify({"appointment": latest, "centers": appointments.centers()})
+            return jsonify({
+                "appointment": latest,
+                "centers": appointments.centers(),
+                "eligibilityMessage": senior_service_eligibility_message(profile, supabase_rest),
+            })
         if latest and latest["status"] in appointments.OPEN:
             return jsonify({"message": "May active check-up request ka na. I-check ang status nito."}), 409
-        missing, age_error = physical_ids.senior_profile_requirements(profile, "Para sa edad 60 pataas ang service na ito.")
-        if age_error or physical_ids.PROFILE_FIELDS["dob"] in missing:
-            raise ValueError(age_error or "I-check ang petsa ng kapanganakan sa profile mo.")
+        eligibility_message = senior_service_eligibility_message(profile, supabase_rest)
+        if eligibility_message:
+            return jsonify({"message": eligibility_message}), 403
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             raise ValueError("Pakikumpleto ang check-up form.")
@@ -1590,6 +1605,9 @@ def osca_document_application(service):
     try:
         rows = supabase_rest("GET", table, params=params)
         latest = rows[0] if rows else None
+        eligibility_message = senior_service_eligibility_message(profile, supabase_rest)
+        if eligibility_message:
+            requirements["eligibilityMessage"] = eligibility_message
         retained = {}
         previous_destination = None
         previous_beneficiary = None
@@ -1631,13 +1649,11 @@ def osca_document_application(service):
         if latest and latest["status"] in open_statuses:
             return jsonify({"message": "May application ka na para sa serbisyong ito. I-check ang status nito."}), 409
         if requirements["eligibilityMessage"]:
-            raise ValueError(requirements["eligibilityMessage"])
+            return jsonify({"message": requirements["eligibilityMessage"]}), 403
         if requirements["missingProfile"]:
             raise ValueError("Kumpletuhin muna ang kulang na detalye sa profile.")
         if requirements["needsSignature"]:
             raise ValueError("Lagyan muna ng pirma ang Digital ID mo.")
-        if data.get("confirmed") is not True:
-            raise ValueError("I-confirm muna ang mga detalye bago i-submit ang application.")
         beneficiary = data.get("beneficiary")
         if financial and request_type == "burial" and (
             not isinstance(beneficiary, str) or not beneficiary.strip() or len(beneficiary) > 160
@@ -1799,7 +1815,17 @@ def admin_users():
             result.extend(page)
             if len(page) < 100:
                 break
-        return jsonify({"users": [_serialize_user(u) for u in result]}), 200
+        seniors = supabase_rest("GET", "seniors", params={"select": "user_id,is_verified,verified_at,verified_by", "limit": "10000"})
+        senior_map = {str(row["user_id"]): row for row in (seniors or [])}
+        users = []
+        for user in result:
+            serialized = _serialize_user(user)
+            senior = senior_map.get(str(user["id"]), {})
+            serialized["isVerified"] = bool(senior.get("is_verified"))
+            serialized["verifiedAt"] = senior.get("verified_at")
+            serialized["verifiedBy"] = senior.get("verified_by")
+            users.append(serialized)
+        return jsonify({"users": users}), 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500
 
@@ -1855,37 +1881,47 @@ def manage_admin_user(user_id):
 def admin_transactions():
     if request.method == "OPTIONS":
         return ("", 204)
-    _, error = require_admin_session({"super admin"})
-    if error:
-        return error
     try:
+        _, error = require_admin_session({"osca admin", "super admin"})
+        if error:
+            return error
         category = str(request.args.get("category") or "all").strip().lower()
-        birthday = supabase_rest("GET", "octogenarian_benefit_applications", params={
-            "select": "id,benefit_type,benefit_status,validation_status,created_at",
-            "order": "created_at.desc",
-        })
-        cinema = supabase_rest("GET", "movie_reservations", params={
-            "select": "id,status,created_at,screening_id",
-            "order": "created_at.desc",
-        })
+        service_tables = {
+            "birthday": ("octogenarian_benefit_applications", "id,benefit_type,benefit_status,validation_status,status,created_at"),
+            "physical_id": ("physical_id_applications", "id,request_type,status,created_at"),
+            "philhealth": ("philhealth_applications", "id,request_type,status,created_at"),
+            "social_pension": ("social_pension_applications", "id,request_type,status,created_at"),
+            "purchase_booklet": ("purchase_booklet_applications", "id,request_type,status,created_at"),
+            "osca_transfer": ("osca_transfer_applications", "id,request_type,status,created_at"),
+            "financial_assistance": ("financial_assistance_applications", "id,request_type,status,created_at"),
+            "checkup": ("checkup_appointments", "id,status,created_at"),
+            "emergency": ("emergency_reports", "id,status,created_at"),
+            "cinema": ("movie_reservations", "id,status,created_at,screening_id"),
+        }
         records = []
-        if category in {"all", "birthday"}:
-            records.extend([{**row, "category": "birthday"} for row in birthday])
-        if category in {"all", "cinema"}:
-            records.extend([{**row, "category": "cinema"} for row in cinema])
+        warnings = []
+        for service, (table, fields) in service_tables.items():
+            if category != "all" and category != service:
+                continue
+            try:
+                rows = supabase_rest("GET", table, params={"select": fields, "order": "created_at.desc"})
+                records.extend([{**row, "category": service} for row in (rows or [])])
+            except RuntimeError as exc:
+                # One optional service table should not hide the rest of the queue.
+                warnings.append(service)
+                app.logger.error("Could not load %s transactions from Supabase: %s", service, exc)
+                continue
         records.sort(key=lambda row: row.get("created_at") or "", reverse=True)
         stats = {
             "total": len(records),
             "completed": sum(1 for row in records if str(row.get("benefit_status") or row.get("status") or "").lower() in {"released", "confirmed", "completed"}),
-            "pending": sum(1 for row in records if str(row.get("benefit_status") or row.get("status") or "").lower() in {"pending", "for processing"}),
-            "byCategory": {
-                "birthday": sum(1 for row in records if row["category"] == "birthday"),
-                "cinema": sum(1 for row in records if row["category"] == "cinema"),
-            },
+            "pending": sum(1 for row in records if str(row.get("benefit_status") or row.get("validation_status") or row.get("status") or "").strip().lower() in {"pending", "for processing", "under review", "submitted", "open", "acknowledged"}),
+            "byCategory": {service: sum(1 for row in records if row["category"] == service) for service in service_tables},
         }
-        return jsonify({"transactions": records, "stats": stats, "category": category}), 200
+        return jsonify({"transactions": records, "stats": stats, "category": category, "warnings": warnings}), 200
     except RuntimeError as exc:
-        return jsonify({"message": str(exc)}), 500
+        app.logger.error("Could not authorize or load admin transactions: %s", exc)
+        return jsonify({"message": "Could not load transactions from the database. Check the backend log for details."}), 503
 
 
 @app.route("/api/admin/feedback", methods=["GET", "OPTIONS"])
@@ -1915,10 +1951,39 @@ def announcements():
         return ("", 204)
     if request.method == "GET":
         try:
-            return jsonify({"announcements": supabase_rest("GET", "announcements", params={
-                "select": "*", "published": "eq.true", "order": "created_at.desc",
-            })}), 200
+            include_all = request.args.get("include_all") == "true"
+            if include_all:
+                _, auth_error = require_admin_session({"osca admin", "super admin"})
+                if auth_error:
+                    return auth_error
+            params = {"select": "*,users(first_name,last_name)", "order": "created_at.desc"}
+            if not include_all:
+                params["published"] = "eq.true"
+            rows = supabase_rest("GET", "announcements", params=params)
+            now = datetime.now(timezone.utc)
+            visible = []
+            for row in rows or []:
+                if include_all:
+                    visible.append(row)
+                    continue
+                active_from = row.get("active_from")
+                active_until = row.get("active_until")
+                if active_from:
+                    try:
+                        if datetime.fromisoformat(str(active_from).replace("Z", "+00:00")) > now:
+                            continue
+                    except ValueError:
+                        pass
+                if active_until:
+                    try:
+                        if datetime.fromisoformat(str(active_until).replace("Z", "+00:00")) < now:
+                            continue
+                    except ValueError:
+                        pass
+                visible.append(row)
+            return jsonify({"announcements": visible}), 200
         except RuntimeError as exc:
+            app.logger.error("Could not load announcements from Supabase: %s", exc)
             return jsonify({"message": str(exc)}), 503
 
     user, error = require_admin_session({"osca admin"})
@@ -1934,13 +1999,22 @@ def announcements():
         return jsonify({"message": "Announcement images must be smaller than 2 MB."}), 400
     if not title or len(title) > 160 or not body or len(body) > 5000:
         return jsonify({"message": "Enter a title and announcement text within the allowed limits."}), 400
+    active_from = payload.get("active_from")
+    active_until = payload.get("active_until")
+    if active_from and active_until and str(active_until) < str(active_from):
+        return jsonify({"message": "The active until date must be after the active from date."}), 400
     try:
         created = supabase_rest("POST", "rpc/replace_announcement", payload={
             "p_title": title, "p_body": body, "p_image_url": image_url,
             "p_published": bool(payload.get("published", True)), "p_created_by": user["id"],
         })
-        return jsonify({"announcement": created[0] if isinstance(created, list) and created else created}), 201
+        announcement = created[0] if isinstance(created, list) and created else created
+        if active_from or active_until:
+            supabase_rest("PATCH", "announcements", params={"id": f"eq.{announcement['id']}"},
+                          payload={"active_from": active_from, "active_until": active_until})
+        return jsonify({"announcement": announcement}), 201
     except RuntimeError as exc:
+        app.logger.error("Could not publish announcement to Supabase: %s", exc)
         return jsonify({"message": str(exc)}), 503
 
 
@@ -1968,11 +2042,112 @@ def update_announcement(announcement_id):
                 return jsonify({"message": "Announcement images must be smaller than 2 MB."}), 400
         if "published" in payload:
             update["published"] = bool(payload["published"])
+        for field in ("active_from", "active_until"):
+            if field in payload:
+                update[field] = payload[field] or None
         if not update or (not update.get("title", "valid") or not update.get("body", "valid")):
             return jsonify({"message": "Provide valid announcement fields."}), 400
         update["updated_at"] = datetime.now(timezone.utc).isoformat()
         updated = supabase_rest("PATCH", "announcements", params={"id": f"eq.{announcement_id}"}, payload=update)
         return jsonify({"announcement": updated[0] if isinstance(updated, list) and updated else updated}), 200
+    except RuntimeError as exc:
+        app.logger.error("Could not update announcement in Supabase: %s", exc)
+        return jsonify({"message": str(exc)}), 503
+
+
+@app.route("/api/admin/seniors/<int:user_id>/verification", methods=["PATCH", "OPTIONS"])
+def verify_senior_profile(user_id):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    admin, error = require_admin_session({"osca admin", "super admin"})
+    if error:
+        return error
+    payload = request.get_json(silent=True) or {}
+    verified = bool(payload.get("verified", True))
+    update = {
+        "is_verified": verified,
+        "verified_at": datetime.now(timezone.utc).isoformat() if verified else None,
+        "verified_by": admin["id"] if verified else None,
+    }
+    try:
+        rows = supabase_rest("PATCH", "seniors", params={"user_id": f"eq.{user_id}"}, payload=update)
+        if not rows:
+            return jsonify({"message": "Senior profile not found."}), 404
+        return jsonify({"success": True, "profile": rows[0]}), 200
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 503
+
+
+@app.route("/api/notifications", methods=["GET", "PATCH", "OPTIONS"])
+def app_notifications():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    session_response, session_status = current_session()
+    if session_status != 200:
+        return session_response, session_status
+    user = (session_response.get_json(silent=True) or {}).get("user") or {}
+    try:
+        if request.method == "PATCH":
+            payload = request.get_json(silent=True) or {}
+            notification_id = payload.get("id")
+            if notification_id:
+                supabase_rest("PATCH", "app_notifications",
+                              params={"id": f"eq.{notification_id}", "user_id": f"eq.{user['id']}"},
+                              payload={"read_at": datetime.now(timezone.utc).isoformat()})
+            elif payload.get("read_all"):
+                supabase_rest("PATCH", "app_notifications",
+                              params={"user_id": f"eq.{user['id']}", "read_at": "is.null"},
+                              payload={"read_at": datetime.now(timezone.utc).isoformat()})
+            return jsonify({"success": True}), 200
+        rows = supabase_rest("GET", "app_notifications", params={
+            "select": "*",
+            "user_id": f"eq.{user['id']}",
+            "order": "created_at.desc",
+            "limit": "100",
+        })
+        unread = sum(1 for row in rows or [] if not row.get("read_at"))
+        return jsonify({"notifications": rows or [], "unread": unread}), 200
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 503
+
+
+@app.route("/api/notification-preferences", methods=["GET", "PUT", "OPTIONS"])
+def notification_preferences():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    session_response, session_status = current_session()
+    if session_status != 200:
+        return session_response, session_status
+    user = (session_response.get_json(silent=True) or {}).get("user") or {}
+    if request.method == "GET":
+        rows = supabase_rest("GET", "notification_preferences", params={
+            "user_id": f"eq.{user['id']}", "limit": "1",
+        })
+        return jsonify({"preferences": rows[0] if rows else {
+            "email_enabled": True, "sms_enabled": False, "push_enabled": True,
+            "sms_number": "", "push_token": "",
+        }}), 200
+    payload = request.get_json(silent=True) or {}
+    preferences = {
+        "user_id": user["id"],
+        "email_enabled": bool(payload.get("email_enabled", True)),
+        "sms_enabled": bool(payload.get("sms_enabled", False)),
+        "push_enabled": bool(payload.get("push_enabled", True)),
+        "sms_number": str(payload.get("sms_number") or "").strip() or None,
+        "push_token": str(payload.get("push_token") or "").strip() or None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        existing = supabase_rest("GET", "notification_preferences", params={
+            "user_id": f"eq.{user['id']}", "limit": "1",
+        })
+        if existing:
+            rows = supabase_rest("PATCH", "notification_preferences",
+                                 params={"user_id": f"eq.{user['id']}"},
+                                 payload={key: value for key, value in preferences.items() if key != "user_id"})
+        else:
+            rows = supabase_rest("POST", "notification_preferences", payload=preferences)
+        return jsonify({"preferences": rows[0] if isinstance(rows, list) and rows else preferences}), 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 503
 
@@ -1998,8 +2173,8 @@ def submit_service_feedback():
     try:
         rows = supabase_rest("POST", "service_feedback", payload={
             "user_id": session_user.get("id"),
-            "service_key": "system",
-            "service_record_id": str(payload.get("service_record_id") or f"dashboard-{int(datetime.now(timezone.utc).timestamp() * 1000)}"),
+            "service_key": str(payload.get("service_key") or "system").strip()[:80],
+            "service_record_id": str(payload.get("service_record_id") or f"dashboard-{int(datetime.now(timezone.utc).timestamp() * 1000)}")[:200],
             "rating": rating,
             "comments": comments,
         })
@@ -2110,8 +2285,26 @@ def community_posts():
             if isinstance(post, dict) and post.get("id")
             and str(post.get("status") or "published") == "published"
         ]
+        try:
+            reports = supabase_rest("GET", "community_post_reports", params={
+                "select": "post_id",
+                "reporter_id": f"eq.{user['id']}",
+            }) or []
+        except RuntimeError as exc:
+            if "community_post_reports" not in str(exc):
+                raise
+            app.logger.warning("Community post reporting is unavailable until its migration is applied.")
+            reports = []
+        if isinstance(reports, dict):
+            reports = [reports]
+        reported_post_ids = {
+            str(report.get("post_id"))
+            for report in reports
+            if isinstance(report, dict) and report.get("post_id")
+        }
         for post in posts:
             post_id = post["id"]
+            post["reported_by_me"] = str(post_id) in reported_post_ids
             try:
                 post["comments"] = supabase_rest("GET", "community_comments", params={
                     "select": "*,users(first_name,last_name)", "post_id": f"eq.{post_id}",
@@ -2136,6 +2329,177 @@ def community_posts():
         return jsonify({"posts": posts}), 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500
+
+
+COMMUNITY_REPORT_REASONS = {
+    "spam", "harassment", "inappropriate", "misinformation", "other",
+}
+COMMUNITY_REPORT_STATUSES = {"submitted", "reviewed", "resolved", "dismissed"}
+
+
+@app.route("/api/community/posts/<uuid:post_id>/reports", methods=["POST", "OPTIONS"])
+def create_community_post_report(post_id):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    user, error = require_admin_session({"user", "senior", "senior citizen", *ADMIN_ROLES})
+    if error:
+        return error
+    post_id = str(post_id)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"message": "Choose a reason for reporting this post."}), 400
+    reason = data.get("reason")
+    description = data.get("description", "")
+    if not isinstance(reason, str) or reason not in COMMUNITY_REPORT_REASONS:
+        return jsonify({"message": "Choose a valid reason for reporting this post."}), 400
+    if not isinstance(description, str) or len(description) > 1000:
+        return jsonify({"message": "Additional details must be 1,000 characters or fewer."}), 400
+
+    try:
+        posts = supabase_rest("GET", "community_posts", params={
+            "id": f"eq.{post_id}", "select": "id,user_id,title,body,status", "limit": "1",
+        })
+        if not posts or str(posts[0].get("status") or "published") != "published":
+            return jsonify({"message": "This post is no longer available to report."}), 404
+        post = posts[0]
+        existing = supabase_rest("GET", "community_post_reports", params={
+            "select": "id", "post_id": f"eq.{post_id}",
+            "reporter_id": f"eq.{user['id']}", "limit": "1",
+        })
+        if existing:
+            return jsonify({"message": "You have already reported this post."}), 409
+        created = supabase_rest("POST", "community_post_reports", payload={
+            "post_id": post_id,
+            "reporter_id": user["id"],
+            "post_author_id": post.get("user_id"),
+            "post_title": post.get("title") or "Community post",
+            "post_body": post.get("body") or "",
+            "reason": reason,
+            "description": description.strip() or None,
+        })
+        report = created[0] if isinstance(created, list) and created else created or {}
+        return jsonify({"report": report, "message": "Your report was sent to the administrators."}), 201
+    except RuntimeError as exc:
+        message = str(exc)
+        if "community_post_reports" in message:
+            return jsonify({"message": "Community reporting is unavailable until the latest Supabase migration is applied."}), 503
+        if "23505" in message or "duplicate key" in message.lower():
+            return jsonify({"message": "You have already reported this post."}), 409
+        app.logger.exception("Could not submit a community post report")
+        return jsonify({"message": "Could not submit your report. Please try again."}), 503
+
+
+@app.route("/api/admin/community-reports", methods=["GET", "OPTIONS"])
+def admin_community_reports():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, error = require_admin_session({"osca admin", "super admin"})
+    if error:
+        return error
+    status_filter = request.args.get("status", "").strip().lower()
+    if status_filter and status_filter not in COMMUNITY_REPORT_STATUSES:
+        return jsonify({"message": "Choose a valid report status."}), 400
+
+    try:
+        params = {
+            "select": "*",
+            "order": "created_at.desc",
+            "limit": "100",
+            "offset": "0",
+        }
+        if status_filter:
+            params["status"] = f"eq.{status_filter}"
+        reports = []
+        while True:
+            page = supabase_rest("GET", "community_post_reports", params=params) or []
+            if isinstance(page, dict):
+                page = [page]
+            if not isinstance(page, list):
+                raise RuntimeError("Community reports returned an invalid response.")
+            reports.extend(page)
+            if len(page) < 100:
+                break
+            params["offset"] = str(len(reports))
+
+        user_ids = {
+            str(value)
+            for report in reports
+            for value in (report.get("reporter_id"), report.get("post_author_id"))
+            if value is not None
+        }
+        users = []
+        if user_ids:
+            users = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
+                "select": "id,first_name,last_name",
+                "id": f"in.({','.join(sorted(user_ids))})",
+            }) or []
+        if isinstance(users, dict):
+            users = [users]
+        users_by_id = {str(row["id"]): row for row in users if row.get("id") is not None}
+
+        enriched = []
+        for report in reports:
+            reporter = users_by_id.get(str(report.get("reporter_id")), {})
+            author = users_by_id.get(str(report.get("post_author_id")), {})
+            enriched.append({
+                **report,
+                "reporter_name": " ".join(filter(None, [reporter.get("first_name"), reporter.get("last_name")])) or "AUREA member",
+                "post_author_name": " ".join(filter(None, [author.get("first_name"), author.get("last_name")])) or "AUREA member",
+            })
+        return jsonify({"reports": enriched}), 200
+    except RuntimeError as exc:
+        if "community_post_reports" in str(exc):
+            return jsonify({"message": "Community reports are unavailable until the latest Supabase migration is applied."}), 503
+        app.logger.exception("Could not load community reports")
+        return jsonify({"message": "Unable to load community reports. Please try again."}), 503
+
+
+@app.route("/api/admin/community-reports/<uuid:report_id>", methods=["PATCH", "OPTIONS"])
+def update_community_post_report(report_id):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    user, error = require_admin_session({"osca admin", "super admin"})
+    if error:
+        return error
+    report_id = str(report_id)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"message": "Choose a report status."}), 400
+    status = data.get("status")
+    review_note = data.get("reviewNote", "")
+    if not isinstance(status, str) or status not in COMMUNITY_REPORT_STATUSES:
+        return jsonify({"message": "Choose a valid report status."}), 400
+    if not isinstance(review_note, str) or len(review_note) > 1000:
+        return jsonify({"message": "Review notes must be 1,000 characters or fewer."}), 400
+
+    try:
+        current = supabase_rest("GET", "community_post_reports", params={
+            "id": f"eq.{report_id}", "select": "id,status", "limit": "1",
+        })
+        if not current:
+            return jsonify({"message": "Community report not found."}), 404
+        current_status = current[0].get("status")
+        supabase_rest("PATCH", "community_post_reports", params={
+            "id": f"eq.{report_id}", "status": f"eq.{current_status}",
+        }, payload={
+            "status": status,
+            "review_note": review_note.strip() or None,
+            "reviewed_by": user["id"],
+            "reviewed_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        updated = supabase_rest("GET", "community_post_reports", params={
+            "id": f"eq.{report_id}", "select": "id,status,review_note,reviewed_at", "limit": "1",
+        })
+        if not updated or updated[0].get("status") != status:
+            return jsonify({"message": "The report changed while you were reviewing it. Refresh and try again."}), 409
+        write_audit_log(user, "community_report_status_updated", "community_post_report", report_id, {"status": status})
+        return jsonify({"report": updated[0]}), 200
+    except RuntimeError as exc:
+        if "community_post_reports" in str(exc):
+            return jsonify({"message": "Community reports are unavailable until the latest Supabase migration is applied."}), 503
+        app.logger.exception("Could not update community report %s", report_id)
+        return jsonify({"message": "Unable to update this report. Please try again."}), 503
 
 
 def community_user_can_edit(table, item_id, user_id):

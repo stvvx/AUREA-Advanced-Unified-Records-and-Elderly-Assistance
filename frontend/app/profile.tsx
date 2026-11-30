@@ -330,6 +330,7 @@ export default function ProfileScreen() {
   const { user, updateProfile, logout } = useAuth();
   const [loading, setLoading] = useState(false);
   const [profileOscaId, setProfileOscaId] = useState<{ userId: number; value: string } | null>(null);
+  const [isOscaVerified, setIsOscaVerified] = useState(Boolean(user?.isVerified));
   const oscaIdNumber = formatSeniorId({ ...user, oscaIdNumber: (profileOscaId?.userId === user?.id ? profileOscaId?.value : '') || user?.oscaIdNumber });
   const [avatarUri, setAvatarUri] = useState<string | null>(user?.profilePhoto ?? user?.avatarUrl ?? null);
   const [avatarUploading, setAvatarUploading] = useState(false);
@@ -337,6 +338,7 @@ export default function ProfileScreen() {
   const [civilStatusOpen, setCivilStatusOpen] = useState(false);
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [incomeSourceOpen, setIncomeSourceOpen] = useState(false);
+  const [monthlyIncomeOpen, setMonthlyIncomeOpen] = useState(false);
 
   const [children, setChildren] = useState<ChildProfile[]>(user?.children ?? []);
   const [childDobPickerId, setChildDobPickerId] = useState<string | null>(null);
@@ -393,6 +395,7 @@ export default function ProfileScreen() {
     getUser(user.id)
       .then(({ user: profile }) => {
         setProfileOscaId({ userId: user.id, value: profile.oscaIdNumber?.trim() || '' });
+        setIsOscaVerified(Boolean(profile.isVerified));
         const nextProfilePhoto = profile.profilePhoto ?? profile.avatarUrl ?? sessionFallback.profilePhoto ?? null;
         const nextForm = {
           firstName: profile.firstName || sessionFallback.firstName,
@@ -420,11 +423,12 @@ export default function ProfileScreen() {
       })
       .catch((err) => {
         console.warn('[Profile] getUser failed:', err?.message);
+        setIsOscaVerified(Boolean(user.isVerified));
         setForm(sessionFallback);
         setBaseline(snapshotOf(sessionFallback, children));
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, user?.firstName, user?.lastName, user?.email, user?.middleName, user?.dob, user?.gender, user?.civilStatus, user?.category, user?.spouse, user?.monthlyIncome, user?.sourceOfIncome, user?.occupation, user?.contact, user?.address, user?.birthcert]);
+  }, [user?.id, user?.firstName, user?.lastName, user?.email, user?.middleName, user?.dob, user?.gender, user?.civilStatus, user?.category, user?.spouse, user?.monthlyIncome, user?.sourceOfIncome, user?.occupation, user?.contact, user?.address, user?.birthcert, user?.isVerified]);
 
   // ── Birth certificate ──
   const handleBirthCertificatePick = async () => {
@@ -722,7 +726,14 @@ export default function ProfileScreen() {
                   </View>
                 </View>
 
-                <Text style={styles.nameText} numberOfLines={2}>{fullName}</Text>
+                <View style={styles.nameRow}>
+                  <Text style={styles.nameText} numberOfLines={2}>{fullName}</Text>
+                  {isOscaVerified && (
+                    <View accessible accessibilityLabel="Verified by OSCA" style={styles.verifiedBadge}>
+                      <Ionicons name="checkmark" size={15} color={C.white} />
+                    </View>
+                  )}
+                </View>
                 <Text style={styles.emailText} numberOfLines={1}>{form.email || 'No email saved'}</Text>
 
                 <View style={styles.metaRow}>
@@ -872,12 +883,17 @@ export default function ProfileScreen() {
                     placeholder="Full name (if applicable)"
                     autoCapitalize="words"
                   />
-                  <TextField
-                    label="Monthly income (PHP)"
-                    value={form.monthlyIncome}
-                    onChangeText={(value) => updateField('monthlyIncome', value)}
-                    placeholder="0.00"
-                    keyboardType="decimal-pad"
+                  <SelectField
+                    label="Monthly income range"
+                    value={form.monthlyIncome
+                      ? (Number(form.monthlyIncome) === 0 ? 'No regular income'
+                        : Number(form.monthlyIncome) <= 5000 ? 'Below ₱5,000'
+                        : Number(form.monthlyIncome) <= 10000 ? '₱5,000–₱10,000'
+                        : Number(form.monthlyIncome) <= 20000 ? '₱10,001–₱20,000'
+                        : 'Above ₱20,000')
+                      : ''}
+                    placeholder="Select monthly income"
+                    onPress={() => setMonthlyIncomeOpen(true)}
                   />
                 </View>
                 <View style={styles.fieldRow}>
@@ -1197,6 +1213,34 @@ export default function ProfileScreen() {
         onClose={() => setIncomeSourceOpen(false)}
       />
 
+      <PickerModal
+        visible={monthlyIncomeOpen}
+        title="Monthly income range"
+        options={[
+          'No regular income',
+          'Below ₱5,000',
+          '₱5,000–₱10,000',
+          '₱10,001–₱20,000',
+          'Above ₱20,000',
+        ]}
+        value={form.monthlyIncome
+          ? (Number(form.monthlyIncome) === 0 ? 'No regular income'
+            : Number(form.monthlyIncome) <= 5000 ? 'Below ₱5,000'
+            : Number(form.monthlyIncome) <= 10000 ? '₱5,000–₱10,000'
+            : Number(form.monthlyIncome) <= 20000 ? '₱10,001–₱20,000'
+            : 'Above ₱20,000')
+          : ''}
+        onSelect={(value) => {
+          const midpoint = value === 'No regular income' ? '0'
+            : value === 'Below ₱5,000' ? '2500'
+            : value === '₱5,000–₱10,000' ? '7500'
+            : value === '₱10,001–₱20,000' ? '15000'
+            : '25000';
+          updateField('monthlyIncome', midpoint);
+        }}
+        onClose={() => setMonthlyIncomeOpen(false)}
+      />
+
       {/* Birth certificate viewer */}
       <Modal
         visible={viewerVisible}
@@ -1416,10 +1460,11 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     fontSize: 22,
     lineHeight: 28,
     color: C.ink,
-    marginTop: sp(3),
-    paddingHorizontal: sp(4),
+    flexShrink: 1,
     textAlign: 'center',
   },
+  nameRow: { width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 7, marginTop: sp(3), paddingHorizontal: sp(4) },
+  verifiedBadge: { width: 23, height: 23, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.primaryMid },
   emailText: {
     fontFamily: 'InterBody',
     fontSize: 13,

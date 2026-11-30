@@ -54,7 +54,11 @@
           "cameraPermission": "Allow AUREA to photograph your senior citizen ID.",
           "photosPermission": "Allow AUREA to select your senior citizen ID photo."
         }
-      ]
+      ],
+      "expo-notifications",
+      "expo-image",
+      "expo-status-bar",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,

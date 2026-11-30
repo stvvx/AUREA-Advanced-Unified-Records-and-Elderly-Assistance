@@ -14,7 +14,7 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
         self.profile["oscaIdNumber"] = "AG-0007"
         rest.side_effect = [[], [{"id": "aics", "status": "Pending"}]]
         response = self.client.post("/api/financial-assistance", json={
-            "requestType": "medical", "confirmed": True,
+            "requestType": "medical",
             "attachments": {key: self.photo for key in ("indigency_clearance", "voter_proof", "medical_document")},
         })
         self.assertEqual(response.status_code, 201)
@@ -40,6 +40,9 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
 
     def setUp(self):
         self.client = backend.app.test_client()
+        eligibility = patch.object(backend, "senior_service_eligibility_message", return_value=None)
+        eligibility.start()
+        self.addCleanup(eligibility.stop)
         self.profile = {
             "id": 7, "role": "user", "firstName": "Ana", "lastName": "Reyes",
             "dob": "1950-01-01", "contact": "09123456789", "address": "Aguho, Pateros",
@@ -60,7 +63,7 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
     def test_first_card_reuses_profile_files_and_disregards_client_user_id(self, rest):
         rest.side_effect = [[], [{"id": "reference", "status": "Pending"}]]
         response = self.client.post("/api/physical-id", json={
-            "user_id": 999, "requestType": "new", "confirmed": True,
+            "user_id": 999, "requestType": "new",
             "attachments": {"government_id": self.photo, "residency": self.photo},
         })
         self.assertEqual(response.status_code, 201)
@@ -180,7 +183,7 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
         self.assertIn("Certificate of Indigency", response.json["message"])
         self.profile["dob"] = "2000-01-01"
         response = self.client.post("/api/social-pension", json=data)
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 403)
         self.assertIn("edad 60", response.json["message"])
         self.assertTrue(all(call.args[0] == "GET" for call in rest.call_args_list))
 

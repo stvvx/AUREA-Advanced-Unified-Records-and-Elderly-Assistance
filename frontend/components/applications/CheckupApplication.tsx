@@ -31,7 +31,11 @@ export default function CheckupApplication() {
     previousMedicalHistory: '',
     reasonForConsultation: '',
   });
-  const [checkup, setCheckup] = useState<{ appointment: Appointment | null; centers: HealthCenter[] } | null>(null);
+  const [checkup, setCheckup] = useState<{
+    appointment: Appointment | null;
+    centers: HealthCenter[];
+    eligibilityMessage: string | null;
+  } | null>(null);
   const [centerId, setCenterId] = useState('');
   const [checkupError, setCheckupError] = useState('');
   const [refreshCheckup, setRefreshCheckup] = useState(0);
@@ -42,7 +46,7 @@ export default function CheckupApplication() {
       if (!token) return;
       const controller = new AbortController();
       setCheckupError('');
-      checkupRequest<{ appointment: Appointment | null; centers: HealthCenter[] }>(
+      checkupRequest<{ appointment: Appointment | null; centers: HealthCenter[]; eligibilityMessage: string | null }>(
         token,
         '',
         'GET',
@@ -172,6 +176,7 @@ export default function CheckupApplication() {
       label="Check-up"
       toast={toast}
       hideToast={() => setToast((prev) => ({ ...prev, visible: false }))}
+      requiresEligibility={false}
     >
       <View style={styles.centerCard}>
         <Text style={styles.centerTitle} accessibilityLiveRegion="polite">
@@ -207,7 +212,12 @@ export default function CheckupApplication() {
         )}
       </View>
 
-      {!activeAppointment && checkup && (
+      {checkup?.eligibilityMessage && !activeAppointment && (
+        <Text accessibilityRole="alert" style={styles.centerAddress}>
+          {checkup.eligibilityMessage}
+        </Text>
+      )}
+      {!activeAppointment && checkup && !checkup.eligibilityMessage && (
         <>
           <Text style={s.formCaption}>Personal na impormasyon</Text>
           <View style={s.fieldRow}>

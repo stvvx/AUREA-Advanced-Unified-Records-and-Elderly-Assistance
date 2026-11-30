@@ -8,3 +8,11 @@ __pycache__/
 backend/models/
 backend/__pycache__/
 backend/tts_cache/
+.env.*
+env
+backend/env
+# Environment and secret files
+.env
+.env.*
+backend/env
+frontend/.env

@@ -1,6 +1,6 @@
 import unittest
 from unittest.mock import Mock
-from services.service_records import fetch_all, service_records
+from services.service_records import OSCA_APPLICATION_TABLES, fetch_all, service_records
 
 
 class ServiceRecordsTests(unittest.TestCase):
@@ -19,6 +19,8 @@ class ServiceRecordsTests(unittest.TestCase):
             "movie_screenings": [{"id": "s1", "movie_id": "m1", "screening_date": "2026-03-01"}],
             "movies": [{"id": "m1", "title": "Sample Movie"}],
         }
+        tables.update({table: [] for _, table in OSCA_APPLICATION_TABLES})
+        tables["emergency_reports"] = []
         records = service_records(lambda method, table, **kwargs: tables[table])
         self.assertEqual(len(records), 2)
         self.assertEqual(records[0]["service"], "Movie Center")
@@ -29,6 +31,62 @@ class ServiceRecordsTests(unittest.TestCase):
         self.assertEqual(records[1]["lastName"], "Cruz")
         self.assertNotIn("token", records[0])
         self.assertNotIn("applicant_signature", records[1])
+
+    def test_includes_all_osca_requests_with_their_current_status(self):
+        tables = {
+            "users": [{"id": 1, "last_name": "Cruz", "first_name": "Ana", "role": "user"}],
+            "octogenarian_benefit_applications": [],
+            "movie_reservations": [],
+            "movie_screenings": [],
+            "movies": [],
+            "physical_id_applications": [{
+                "id": "id-1", "user_id": 1, "request_type": "lost",
+                "status": "Ready for pickup", "created_at": "2026-01-01",
+                "applicant": {"digital_signature": "private"},
+                "attachments": {"government_id": {"jpeg": "private"}},
+            }],
+            "philhealth_applications": [{
+                "id": "ph-1", "user_id": 1, "status": "Endorsed",
+                "created_at": "2026-02-01",
+            }],
+            "social_pension_applications": [{
+                "id": "sp-1", "user_id": 1, "status": "Returned",
+                "created_at": "2026-03-01",
+            }],
+            "purchase_booklet_applications": [{
+                "id": "pb-1", "user_id": 1, "request_type": "new",
+                "status": "Released", "created_at": "2026-04-01",
+            }],
+            "osca_transfer_applications": [{
+                "id": "tr-1", "user_id": 1, "status": "Pending",
+                "created_at": "2026-05-01",
+                "applicant": {"destination": "Bagong Ilog"},
+            }],
+            "financial_assistance_applications": [{
+                "id": "fa-1", "user_id": 1, "request_type": "burial",
+                "status": "Approved", "created_at": "2026-06-01",
+                "applicant": {"beneficiary": "Pedro Cruz"},
+            }],
+            "emergency_reports": [{
+                "id": "er-1", "user_id": 1, "status": "Acknowledged",
+                "created_at": "2026-07-01",
+                "details": {"category": "medical", "location": "Aguho"},
+            }],
+        }
+
+        records = service_records(lambda method, table, **kwargs: tables[table])
+        by_service = {record["service"]: record for record in records}
+
+        self.assertEqual(len(records), 7)
+        self.assertEqual(by_service["Physical ID"]["status"], "Ready for pickup")
+        self.assertEqual(by_service["Physical ID"]["details"], "Lost ID replacement")
+        self.assertEqual(by_service["PhilHealth"]["status"], "Endorsed")
+        self.assertEqual(by_service["Social Pension"]["status"], "Returned")
+        self.assertEqual(by_service["Purchase Booklet"]["status"], "Released")
+        self.assertEqual(by_service["OSCA Transfer"]["details"], "Membership transfer to Bagong Ilog")
+        self.assertEqual(by_service["Financial Assistance"]["details"], "Burial assistance for Pedro Cruz")
+        self.assertEqual(by_service["Emergency Reports"]["status"], "Acknowledged")
+        self.assertNotIn("attachments", by_service["Physical ID"])
 
 
 if __name__ == "__main__":

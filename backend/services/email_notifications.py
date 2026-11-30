@@ -212,6 +212,50 @@ def notify_user(user_id, subject, body, *, email=None, requirements=()):
 def notify_profile(user_id, *, email=None):
     notify_user(user_id, "Na-update ang AUREA profile mo",
                 "Na-save na ang changes sa profile mo. Buksan ang AUREA para i-check ang details.", email=email)
+    notify_push_and_sms(user_id, "Na-update ang AUREA profile mo",
+                        "Na-save na ang changes sa profile mo.")
+
+
+def notify_push_and_sms(user_id, subject, body):
+    """Send optional SMS and Expo push notifications according to user preferences."""
+    if not user_id:
+        return
+    try:
+        response = requests.get(
+            f"{Config.SUPABASE_URL}/rest/v1/notification_preferences",
+            headers=Config.supabase_headers(),
+            params={"user_id": f"eq.{user_id}", "select": "sms_enabled,sms_number,push_enabled,push_token", "limit": 1},
+            timeout=(3, 5),
+        )
+        response.raise_for_status()
+        preferences = (response.json() or [{}])[0]
+    except requests.RequestException:
+        preferences = {}
+
+    if preferences.get("sms_enabled") and preferences.get("sms_number"):
+        account_sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+        auth_token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+        from_number = os.getenv("TWILIO_FROM_NUMBER", "").strip()
+        if account_sid and auth_token and from_number:
+            try:
+                requests.post(
+                    f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json",
+                    auth=(account_sid, auth_token),
+                    data={"To": preferences["sms_number"], "From": from_number, "Body": f"{subject}\n{body}"},
+                    timeout=10,
+                )
+            except requests.RequestException:
+                logger.warning("Could not send SMS notification.")
+
+    if preferences.get("push_enabled") and preferences.get("push_token"):
+        try:
+            requests.post(
+                "https://exp.host/--/api/v2/push/send",
+                json={"to": preferences["push_token"], "title": subject, "body": body, "sound": "default"},
+                timeout=10,
+            )
+        except requests.RequestException:
+            logger.warning("Could not send push notification.")
 
 
 def transaction_update(row, changes, previous):
@@ -270,3 +314,4 @@ def notify_activity(method, table, rows, *, owner_id=None, changes=None, previou
         lines.append("Buksan ang AUREA para makita ang buong details.")
         notify_user(row.get("user_id") or owner_id, subject, "\n".join(lines),
                     requirements=service_requirements(table, row.get("request_type")) if method != "DELETE" else ())
+        notify_push_and_sms(row.get("user_id") or owner_id, subject, "\n".join(lines))

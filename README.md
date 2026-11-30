@@ -1,7 +1,8 @@
 # AUREA-Advanced-Unified-Records-and-Elderly-Assistance
 
 Backend (PowerShell):
-
+py -m venv venv
+.\venv\Scripts\Activate.ps1
 ```powershell
 cd backend
 powershell -ExecutionPolicy Bypass -File .\start.ps1

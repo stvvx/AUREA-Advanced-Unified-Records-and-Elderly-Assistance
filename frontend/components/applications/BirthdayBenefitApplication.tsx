@@ -210,6 +210,25 @@ export default function BirthdayBenefitApplication({
   };
 
   const handleSubmit = async () => {
+    if (!user?.token) {
+      setToast({ visible: true, message: 'Mag-log in muna bago mag-apply.', type: 'error' });
+      return;
+    }
+    const incompleteProfile = [
+      !financialAidForm.dateOfBirth && 'petsa ng kapanganakan',
+      !financialAidForm.permanentAddressPhilippines.trim() && 'address',
+      !financialAidForm.contactNumber.trim() && 'contact number',
+      !financialAidForm.emailAddress.trim() && 'email address',
+      !(user?.birthcert) && 'birth certificate',
+    ].filter(Boolean);
+    if (incompleteProfile.length) {
+      setToast({
+        visible: true,
+        message: `Incomplete profile: kumpletuhin muna ang ${incompleteProfile.join(', ')} sa My Profile.`,
+        type: 'error',
+      });
+      return;
+    }
     const detectedBenefitType = displayedBenefitType;
     if (!detectedBenefitType) {
       setToast({
@@ -266,7 +285,7 @@ export default function BirthdayBenefitApplication({
         full_body_picture_mime_type: fullBodyPicture.mimeType,
         applicant_signature: financialAidForm.applicantSignature.trim(),
         applicant_signature_date: new Date().toISOString().slice(0, 10),
-      });
+      }, user.token);
       setToast({
         visible: true,
         message: 'Na-submit na ang application mo para sa Birthday Benefits.',

@@ -13,6 +13,17 @@ SMTP_PASSWORD=
 SMTP_FROM=AUREA <notifications@example.com>
 ```
 
+Optional phone notification providers:
+
+```dotenv
+TWILIO_ACCOUNT_SID=
+TWILIO_AUTH_TOKEN=
+TWILIO_FROM_NUMBER=
+```
+
+Residents can also store an Expo push token and enable SMS/push through
+`notification_preferences`; email remains enabled by default.
+
 Use `SMTP_SECURITY=ssl` and port 465 for implicit TLS. Restart Flask after
 configuring SMTP. Email delivery uses the existing accounts and needs zero
 database migrations or separate processes.
@@ -51,6 +62,9 @@ Before deploying announcement replacement, run
 a new announcement then deletes all previous announcements in the same
 transaction. Existing announcements stay in place until the next successful
 publication. If the new insert fails, the previous announcement is preserved.
+For databases that already applied the original migration 025, run
+`migrations/037_fix_announcement_replacement_delete.sql` to update the function
+so its delete satisfies Supabase's safe-update requirement.
 
 The population dashboard reads `/api/population/pateros`. The backend checks the
 official PSA Pateros PSGC page at most daily and validates that barangay counts

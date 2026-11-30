@@ -8,7 +8,7 @@ export const FONT_SCALES = { standard: 1, large: 1.15, extraLarge: 1.3 } as cons
 export type FontSizePreference = keyof typeof FONT_SCALES;
 
 type Preferences = { theme: ThemePreference; language: LanguagePreference; fontSize: FontSizePreference };
-const DEFAULTS: Preferences = { theme: 'system', language: 'english', fontSize: 'standard' };
+const DEFAULTS: Preferences = { theme: 'system', language: 'english', fontSize: 'large' };
 
 type SettingsContextValue = Preferences & {
   ready: boolean;
@@ -70,7 +70,7 @@ export function useSettings() {
 
 export function useAppFontScale() {
   const settings = useContext(SettingsContext);
-  return FONT_SCALES[settings?.fontSize ?? 'standard'];
+  return FONT_SCALES[settings?.fontSize ?? 'large'];
 }
 
 export type { LanguagePreference, ThemePreference };

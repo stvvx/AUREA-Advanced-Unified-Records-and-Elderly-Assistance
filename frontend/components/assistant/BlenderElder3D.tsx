@@ -6,7 +6,6 @@ import { Asset } from 'expo-asset';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import 'expo-three/build/polyfillTextureLoader.fx';
 
 import { speechEngine } from '../../lib/speechEngine';
 

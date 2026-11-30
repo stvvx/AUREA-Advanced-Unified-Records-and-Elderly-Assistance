@@ -9,6 +9,8 @@ from flask import Blueprint, jsonify, request
 from config import Config
 from services.email_notifications import notify_activity
 from services.memory_service import _supabase
+from services.senior_eligibility import senior_service_eligibility_message
+from services.user_sessions import authenticated_user_from_token
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -165,9 +167,30 @@ def list_movies():
 
             movies = movies_future.result()
 
+        now = datetime.now(timezone(timedelta(hours=8)))
+        screenings = _supabase("GET", "movie_screenings", params={
+            "select": "movie_id,screening_date,screening_time,is_active",
+            "is_active": "eq.true",
+        }) or []
+        active_movie_ids = set()
+        for screening in screenings:
+            date_text = str(screening.get("screening_date") or "")
+            time_text = str(screening.get("screening_time") or "00:00")
+            try:
+                screening_end = datetime.fromisoformat(
+                    f"{date_text}T{time_text[:5]}+08:00"
+                )
+            except ValueError:
+                continue
+            if screening_end >= now:
+                active_movie_ids.add(str(screening.get("movie_id")))
+        available_movies = [
+            movie for movie in (movies or [])
+            if str(movie.get("id")) in active_movie_ids
+        ]
         return jsonify({
             "success": True,
-            "movies": movies or [],
+            "movies": available_movies,
         }), 200
     except Exception as exc:
         return error_response(str(exc), 500)
@@ -281,7 +304,16 @@ def list_screenings():
         )
 
         result = []
+        now = datetime.now(timezone(timedelta(hours=8)))
         for screening in screenings or []:
+            date_text = str(screening.get("screening_date") or "")
+            time_text = str(screening.get("screening_time") or "00:00")
+            try:
+                screening_end = datetime.fromisoformat(f"{date_text}T{time_text[:5]}+08:00")
+            except ValueError:
+                continue
+            if screening_end < now:
+                continue
             result.append({
                 **screening,
                 "available_slots": get_available_slots(screening),
@@ -425,17 +457,26 @@ def screening_reserved_seats(screening_id):
 @movie_center_bp.route("/reservations", methods=["POST"])
 def create_reservation():
     data = request.get_json(silent=True) or {}
-
-    user, error = require_role(
-        get_user_id(data),
-        {"user"},
-    )
-    if error:
-        return error
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer":
+        token = ""
+    try:
+        user, auth_error = authenticated_user_from_token(token, _supabase)
+    except Exception as exc:
+        return error_response(str(exc), 500)
+    if auth_error:
+        message, status = auth_error
+        return error_response(message, status)
+    role = str(user.get("role") or "user").strip().lower()
+    if role not in {"user", "senior", "senior citizen"}:
+        return error_response("You do not have permission to reserve a screening.", 403)
 
     screening_id = data.get("screening_id")
 
     try:
+        eligibility_message = senior_service_eligibility_message(user, _supabase)
+        if eligibility_message:
+            return error_response(eligibility_message, 403)
         today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
         existing = _supabase("GET", "movie_reservations", params={
             "user_id": f"eq.{user['id']}",
@@ -450,7 +491,7 @@ def create_reservation():
                     "You already have an active reservation. Cancel it before booking another screening.", 409
                 )
         seats = data.get("seat_labels")
-        if not isinstance(seats, list) or not 1 <= len(seats) <= 5 or any(
+        if not isinstance(seats, list) or not 1 <= len(seats) <= 2 or any(
             not isinstance(seat, str) or not re.fullmatch(r"[A-G](10|[1-9])", seat) for seat in seats
         ) or len(set(seats)) != len(seats):
             return error_response("Select between one and five available seats.")

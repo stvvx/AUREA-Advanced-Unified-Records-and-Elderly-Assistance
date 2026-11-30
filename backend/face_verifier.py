@@ -1,6 +1,8 @@
 import base64
+import hashlib
 import io
 import os
+import tempfile
 import urllib.request
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any
@@ -21,6 +23,7 @@ SFACE_PATH = MODELS_DIR / "face_recognition_sface.onnx"
 
 YUNET_URL = "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
 SFACE_URL = "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx"
+SFACE_SHA256 = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
 
 # SFace cosine similarity threshold (Standard OpenCV SFace matching threshold is 0.363)
 # Any score >= 0.363 indicates the same person.
@@ -37,9 +40,27 @@ def _ensure_models() -> None:
         urllib.request.urlretrieve(YUNET_URL, str(YUNET_PATH))
         print("[AUREA Face] YuNet downloaded successfully.")
 
-    if not SFACE_PATH.exists() or SFACE_PATH.stat().st_size < 1_000_000:
+    digest = hashlib.sha256()
+    if SFACE_PATH.is_file():
+        with SFACE_PATH.open("rb") as model_file:
+            for chunk in iter(lambda: model_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+    if digest.hexdigest() != SFACE_SHA256:
         print("[AUREA Face] Downloading SFace face recognition model...")
-        urllib.request.urlretrieve(SFACE_URL, str(SFACE_PATH))
+        descriptor, temp_name = tempfile.mkstemp(dir=MODELS_DIR, suffix=".onnx")
+        os.close(descriptor)
+        temp_path = Path(temp_name)
+        try:
+            urllib.request.urlretrieve(SFACE_URL, str(temp_path))
+            downloaded_digest = hashlib.sha256()
+            with temp_path.open("rb") as model_file:
+                for chunk in iter(lambda: model_file.read(1024 * 1024), b""):
+                    downloaded_digest.update(chunk)
+            if downloaded_digest.hexdigest() != SFACE_SHA256:
+                raise ValueError("Downloaded SFace model failed SHA-256 integrity verification.")
+            os.replace(temp_path, SFACE_PATH)
+        finally:
+            temp_path.unlink(missing_ok=True)
         print("[AUREA Face] SFace downloaded successfully.")
 
 

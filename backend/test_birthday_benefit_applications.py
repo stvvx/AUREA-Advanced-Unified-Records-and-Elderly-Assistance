@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import app as backend
@@ -51,6 +52,7 @@ class BirthdayBenefitApplicationTests(unittest.TestCase):
     @patch.object(benefit_applications, "_supabase")
     def test_submissions_only_upload_the_full_body_photo(self, rest, upload):
         client = backend.app.test_client()
+        token = "x" * 64
         application = {
             "user_id": 7,
             "permanent_address_philippines": "Pateros",
@@ -62,11 +64,60 @@ class BirthdayBenefitApplicationTests(unittest.TestCase):
             with self.subTest(legacy_fields=legacy_fields):
                 rest.reset_mock()
                 upload.reset_mock()
-                rest.side_effect = [[{"id": 7, "dob": "1935-01-01"}], [], [{"id": "application"}]]
-                response = client.post("/api/benefit-applications", json={**application, **legacy_fields})
+                rest.side_effect = [
+                    [{"id": 7, "role": "user", "dob": "1935-01-01",
+                      "token_expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()}],
+                    [{"is_verified": True}],
+                    [],
+                    [{"id": "application"}],
+                ]
+                response = client.post(
+                    "/api/benefit-applications",
+                    json={**application, **legacy_fields},
+                    headers={"Authorization": f"Bearer {token}"},
+                )
                 self.assertEqual(response.status_code, 201)
                 upload.assert_called_once_with(7, "full_body_picture", "full-body-photo", "image/jpeg")
                 payload = rest.call_args.kwargs["payload"]
                 self.assertTrue(payload["full_body_picture_submitted"])
                 self.assertNotIn("endorsed_list_submitted", payload)
                 self.assertNotIn("endorsed_list_url", payload)
+
+    @patch.object(benefit_applications, "upload_benefit_document")
+    @patch.object(benefit_applications, "_supabase")
+    def test_birthday_application_requires_verified_session_owner(self, rest, upload):
+        token = "x" * 64
+        profile = {
+            "id": 7,
+            "role": "user",
+            "dob": "1935-01-01",
+            "token_expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        }
+        client = backend.app.test_client()
+        response = client.post(
+            "/api/benefit-applications",
+            json={"user_id": 8},
+        )
+        rest.assert_not_called()
+        self.assertEqual(response.status_code, 401)
+
+        rest.return_value = [profile]
+        response = client.post(
+            "/api/benefit-applications",
+            json={"user_id": 8},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(response.status_code, 403)
+        rest.assert_called_once()
+        upload.assert_not_called()
+
+        rest.reset_mock()
+        rest.side_effect = [ [profile], [] ]
+        response = client.post(
+            "/api/benefit-applications",
+            json={"user_id": 7},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Ipa-verify muna", response.json["error"])
+        self.assertEqual(rest.call_count, 2)

@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 
 function apiBase() {
@@ -28,21 +28,27 @@ export default function ForumScreen() {
   const [editingComment, setEditingComment] = useState<string | null>(null);
   const [editBody, setEditBody] = useState('');
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [reportingPostId, setReportingPostId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState('');
+  const [reportDescription, setReportDescription] = useState('');
+  const [reportSaving, setReportSaving] = useState(false);
+  const [reportMessage, setReportMessage] = useState('');
 
-  const load = async () => {
-    if (!user?.token) return;
+  const token = user?.token;
+  const load = useCallback(async () => {
+    if (!token) return;
     setLoading(true);
     try {
-      const response = await fetch(`${API}/api/community/posts`, { headers: { Authorization: `Bearer ${user.token}` } });
+      const response = await fetch(`${API}/api/community/posts`, { headers: { Authorization: `Bearer ${token}` } });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Could not load the community forum.');
       setPosts(data.posts ?? []);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not load the community forum.');
     } finally { setLoading(false); }
-  };
+  }, [token]);
 
-  useEffect(() => { load(); }, [user?.token]);
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   const publish = async () => {
     if (!user?.token || !body.trim()) {
@@ -104,6 +110,33 @@ export default function ForumScreen() {
     await load();
   };
 
+  const submitReport = async () => {
+    if (!user?.token || !reportingPostId || !reportReason) {
+      setReportMessage('Choose a reason for reporting this post.');
+      return;
+    }
+    setReportSaving(true);
+    setReportMessage('');
+    try {
+      const response = await fetch(`${API}/api/community/posts/${reportingPostId}/reports`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify({ reason: reportReason, description: reportDescription }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not submit your report.');
+      setPosts(current => current.map(post => post.id === reportingPostId ? { ...post, reported_by_me: true } : post));
+      setReportingPostId(null);
+      setReportReason('');
+      setReportDescription('');
+      setMessage(data.message || 'Your report was sent to the administrators.');
+    } catch (error) {
+      setReportMessage(error instanceof Error ? error.message : 'Could not submit your report.');
+    } finally {
+      setReportSaving(false);
+    }
+  };
+
   const changeComment = async (commentId: string, method: 'PATCH' | 'DELETE', body?: string) => {
     if (!user?.token) return;
     const response = await fetch(`${API}/api/community/comments/${commentId}`, {
@@ -144,6 +177,16 @@ export default function ForumScreen() {
             <Text style={styles.meta}>{post.users?.first_name ?? 'AUREA member'} · {post.created_at ?? ''}</Text>
             <View style={styles.postActions}>
               <Pressable onPress={() => toggleLike(post.id)} style={styles.action}><Ionicons name={post.liked_by_me ? 'heart' : 'heart-outline'} size={19} color={post.liked_by_me ? '#B3432E' : '#71857A'} /><Text style={styles.actionText}>{post.likes_count || 0}</Text></Pressable>
+              <Pressable
+                onPress={() => { setReportingPostId(post.id); setReportMessage(''); }}
+                style={styles.action}
+                disabled={post.reported_by_me}
+                accessibilityRole="button"
+                accessibilityLabel={post.reported_by_me ? 'Post already reported' : 'Report this post'}
+              >
+                <Ionicons name={post.reported_by_me ? 'flag' : 'flag-outline'} size={17} color={post.reported_by_me ? '#A8620B' : '#71857A'} />
+                <Text style={[styles.actionText, post.reported_by_me && styles.reportedText]}>{post.reported_by_me ? 'Reported' : 'Report'}</Text>
+              </Pressable>
               {post.user_id === user?.id && (editingPost === post.id
                 ? <><Pressable onPress={async () => { try { await changePost(post.id, 'PATCH', editBody.trim()); setEditingPost(null); } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not update the post.'); } }} style={styles.action}><Text style={styles.actionText}>Save</Text></Pressable><Pressable onPress={() => setEditingPost(null)} style={styles.action}><Text style={styles.actionText}>Cancel</Text></Pressable></>
                 : <><Pressable onPress={() => { setEditingPost(post.id); setEditBody(post.body); }} style={styles.action}><Text style={styles.actionText}>Edit</Text></Pressable><Pressable onPress={() => Alert.alert('Delete post', 'Delete this post?', [{ text: 'Cancel' }, { text: 'Delete', style: 'destructive', onPress: () => changePost(post.id, 'DELETE').catch((error) => setMessage(error.message)) }])} style={styles.action}><Text style={styles.deleteText}>Delete</Text></Pressable></>)}
@@ -161,6 +204,68 @@ export default function ForumScreen() {
           </View>
         ))}
       </ScrollView>
+      <Modal
+        visible={reportingPostId !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { if (!reportSaving) setReportingPostId(null); }}
+        accessibilityViewIsModal
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.reportModal}>
+            <Text style={styles.modalTitle}>Report this post</Text>
+            <Text style={styles.modalDescription}>Tell the administrators why this post needs review.</Text>
+            <View style={styles.reasonList}>
+              {[
+                ['spam', 'Spam or advertising'],
+                ['harassment', 'Harassment or bullying'],
+                ['inappropriate', 'Inappropriate content'],
+                ['misinformation', 'False or misleading information'],
+                ['other', 'Other concern'],
+              ].map(([value, label]) => (
+                <Pressable
+                  key={value}
+                  onPress={() => setReportReason(value)}
+                  style={[styles.reasonOption, reportReason === value && styles.reasonOptionSelected]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: reportReason === value }}
+                >
+                  <Ionicons name={reportReason === value ? 'radio-button-on' : 'radio-button-off'} size={19} color="#1F5C3E" />
+                  <Text style={styles.reasonText}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput
+              style={[styles.input, styles.reportInput]}
+              placeholder="Additional details (optional)"
+              placeholderTextColor="#71857A"
+              value={reportDescription}
+              onChangeText={setReportDescription}
+              maxLength={1000}
+              multiline
+            />
+            {reportMessage ? <Text style={styles.message}>{reportMessage}</Text> : null}
+            <View style={styles.modalActions}>
+              <Pressable
+                onPress={() => setReportingPostId(null)}
+                style={[styles.modalButton, styles.cancelButton]}
+                disabled={reportSaving}
+                accessibilityRole="button"
+              >
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={submitReport}
+                style={[styles.modalButton, styles.submitButton]}
+                disabled={reportSaving}
+                accessibilityRole="button"
+              >
+                {reportSaving ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Text style={styles.submitButtonText}>Send report</Text>}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -194,4 +299,20 @@ const styles = StyleSheet.create({
   commentComposer: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, paddingLeft: 10, borderTopWidth: 1, borderTopColor: '#EEF3EB' },
   commentInput: { flex: 1, minHeight: 38, paddingVertical: 8, color: '#132018', fontSize: 13 },
   empty: { color: '#71857A', paddingVertical: 16 },
+  reportedText: { color: '#A8620B' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(12, 24, 17, 0.52)', alignItems: 'center', justifyContent: 'center', padding: 18 },
+  reportModal: { width: '100%', maxWidth: 520, backgroundColor: '#FFFFFF', borderRadius: 18, padding: 20 },
+  modalTitle: { color: '#132018', fontSize: 22, fontWeight: '700' },
+  modalDescription: { color: '#3E5246', fontSize: 15, lineHeight: 21, marginTop: 6, marginBottom: 12 },
+  reasonList: { gap: 5, marginBottom: 12 },
+  reasonOption: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, paddingHorizontal: 10, borderRadius: 10 },
+  reasonOptionSelected: { backgroundColor: '#E8F3EC' },
+  reasonText: { color: '#24392D', fontSize: 15 },
+  reportInput: { minHeight: 76, textAlignVertical: 'top', marginBottom: 4 },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 12 },
+  modalButton: { minHeight: 44, minWidth: 112, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
+  cancelButton: { borderWidth: 1, borderColor: '#DCE7D8', backgroundColor: '#FFFFFF' },
+  cancelButtonText: { color: '#3E5246', fontWeight: '700' },
+  submitButton: { backgroundColor: '#1F5C3E' },
+  submitButtonText: { color: '#FFFFFF', fontWeight: '700' },
 });

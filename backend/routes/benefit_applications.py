@@ -7,7 +7,9 @@ from datetime import date, datetime
 from flask import Blueprint, jsonify, request
 import requests
 
+from services.senior_eligibility import senior_service_eligibility_message
 from services.senior_ids import format_senior_id
+from services.user_sessions import authenticated_user_from_token
 from config import Config
 from services.memory_service import _supabase
 
@@ -160,25 +162,29 @@ def create_benefit_application():
         return ("", 204)
 
     data = request.get_json(silent=True) or {}
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer":
+        token = ""
     try:
-        user_id = int(data.get("user_id"))
-    except (TypeError, ValueError):
-        return jsonify({"success": False, "error": "user_id is required."}), 400
-
-    try:
-        users = _supabase(
-            "GET",
-            "users",
-            params={"select": "*", "id": f"eq.{user_id}", "limit": "1"},
-        )
+        profile, auth_error = authenticated_user_from_token(token, _supabase)
     except Exception as exc:
         return jsonify({"success": False, "error": str(exc)}), 500
-
-    if not isinstance(users, list) or not users:
-        return jsonify({"success": False, "error": "Hindi makita ang record ng applicant."}), 404
-
-    profile = users[0]
+    if auth_error:
+        message, status = auth_error
+        return jsonify({"success": False, "error": message}), status
+    if str(profile.get("role") or "user").strip().lower() not in {"user", "senior", "senior citizen"}:
+        return jsonify({"success": False, "error": "Hindi puwedeng mag-apply gamit ang account na ito."}), 403
     try:
+        requested_user_id = int(data.get("user_id"))
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "user_id is required."}), 400
+    user_id = int(profile["id"])
+    if requested_user_id != user_id:
+        return jsonify({"success": False, "error": "Hindi tugma ang account sa application."}), 403
+    try:
+        eligibility_message = senior_service_eligibility_message(profile, _supabase)
+        if eligibility_message:
+            return jsonify({"success": False, "error": eligibility_message}), 403
         existing = _supabase("GET", "octogenarian_benefit_applications", params={
             "user_id": f"eq.{user_id}", "select": "*", "order": "created_at.desc",
         }) or []

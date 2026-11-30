@@ -26,13 +26,14 @@ export type OctogenarianBenefitApplication = {
 
 export async function submitOctogenarianBenefitApplication(
   application: OctogenarianBenefitApplication,
+  token: string,
 ): Promise<{ success: boolean; application: Record<string, unknown> }> {
   let response: Response;
 
   try {
     response = await fetch(`${API_BASE_URL}/api/benefit-applications`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(application),
     });
   } catch {

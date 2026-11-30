@@ -23,7 +23,7 @@ class CheckupAppointmentTests(unittest.TestCase):
 
     @patch.object(backend, "supabase_rest")
     def test_submission_uses_signed_in_account_and_excludes_medical_details_from_receipt(self, rest):
-        rest.side_effect = [[], [{"id": "appointment", "status": "Pending"}]]
+        rest.side_effect = [[], [{"is_verified": True}], [{"id": "appointment", "status": "Pending"}]]
         response = self.client.post("/api/checkup-appointments", json={**self.request, "user_id": 999})
         self.assertEqual(response.status_code, 201)
         self.assertNotIn("details", response.json["appointment"])
@@ -31,6 +31,23 @@ class CheckupAppointmentTests(unittest.TestCase):
         payload = rest.call_args.kwargs["payload"]
         self.assertEqual(payload["user_id"], 7)
         self.assertEqual(payload["details"]["dateOfBirth"], "1950-01-01")
+
+    @patch.object(backend, "supabase_rest")
+    def test_unverified_or_underage_profiles_cannot_submit(self, rest):
+        rest.side_effect = [[], []]
+        response = self.client.post("/api/checkup-appointments", json=self.request)
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("Ipa-verify muna", response.json["message"])
+        self.assertEqual(rest.call_count, 2)
+
+        self.profile["dob"] = "2010-01-01"
+        rest.reset_mock()
+        rest.side_effect = None
+        rest.return_value = []
+        response = self.client.post("/api/checkup-appointments", json=self.request)
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("edad 60 pataas", response.json["message"])
+        self.assertEqual(rest.call_count, 1)
 
     @patch.object(backend, "supabase_rest", return_value=[{"status": "Confirmed"}])
     def test_duplicate_open_request_is_blocked(self, rest):

@@ -9,6 +9,8 @@ import {
   Alert,
   useWindowDimensions,
   ActivityIndicator,
+  Modal,
+  TextInput,
 } from 'react-native';
 import { Text } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,6 +19,8 @@ import { useFocusEffect, useRouter } from 'expo-router';
 
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
+import { getUser } from '../lib/authApi';
+import { calculateAgeFromDob } from '../components/applications/ApplicationLayout';
 
 type Movie = {
   id: string | number;
@@ -57,7 +61,7 @@ type DateOption = {
 const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
 const COLS = 10;
 const AISLE_AFTER = 5;
-const MAX_SEATS = 5;
+const MAX_SEATS = 2;
 
 const API_BASE = API_BASE_URL.replace(/\/$/, '');
 
@@ -101,8 +105,8 @@ const reservationStatusLabels: Record<string, string> = {
 const reservationErrorMessages: Record<string, string> = {
   'User was not found.': 'Hindi makita ang account mo. Mag-log in ulit.',
   'You already have an active reservation. Cancel it before booking another screening.': 'May active reservation ka na. I-cancel muna iyon bago mag-book ng ibang screening.',
-  'Select between one and five available seats.': 'Pumili ng isa hanggang limang bakanteng seat.',
-  'Choose between one and five distinct seats.': 'Pumili ng isa hanggang limang magkakaibang seat.',
+  'Select between one and five available seats.': 'Pumili ng isa o dalawang bakanteng seat.',
+  'Choose between one and five distinct seats.': 'Pumili ng isa o dalawang magkakaibang seat.',
   'A selected seat has already been reserved. Refresh the seat map and choose another seat.': 'May nauna nang nag-reserve ng napili mong seat. I-refresh ang seat map at pumili ng iba.',
   'At least one attendee is required.': 'Pumili ng kahit isang seat.',
   'This screening is unavailable.': 'Hindi available ang screening na ito. Pumili ng iba.',
@@ -137,6 +141,7 @@ export default function MovieBookScreen() {
   const { width } = useWindowDimensions();
 
   const userId = user?.id;
+  const [serviceEligibility, setServiceEligibility] = useState<{ eligible: boolean; message: string } | null>(null);
 
   const [movies, setMovies] = useState<Movie[]>([]);
   const [screenings, setScreenings] = useState<Showtime[]>([]);
@@ -193,14 +198,43 @@ export default function MovieBookScreen() {
   const [checkingReservation, setCheckingReservation] = useState(true);
   const [reservationError, setReservationError] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [movieFeedbackOpen, setMovieFeedbackOpen] = useState(false);
+  const [movieFeedbackRating, setMovieFeedbackRating] = useState(0);
+  const [movieFeedbackComments, setMovieFeedbackComments] = useState('');
+  const [movieFeedbackSaving, setMovieFeedbackSaving] = useState(false);
   const reservationBusy = useRef(false);
+
+  useFocusEffect(useCallback(() => {
+    if (!userId) {
+      setServiceEligibility({ eligible: false, message: 'Mag-log in muna para makapag-reserve.' });
+      return;
+    }
+    let active = true;
+    setServiceEligibility(null);
+    getUser(userId)
+      .then(({ user: profile }) => {
+        if (!active) return;
+        if (Number(calculateAgeFromDob(profile.dob)) < 60) {
+          setServiceEligibility({ eligible: false, message: 'Para sa edad 60 pataas ang mga senior citizen service.' });
+        } else if (profile.isVerified !== true) {
+          setServiceEligibility({ eligible: false, message: 'Ipa-verify muna ang profile mo sa OSCA bago mag-reserve.' });
+        } else {
+          setServiceEligibility({ eligible: true, message: '' });
+        }
+      })
+      .catch(() => {
+        if (active) setServiceEligibility({ eligible: false, message: 'Hindi ma-check ang eligibility mo ngayon. Subukan ulit.' });
+      });
+    return () => { active = false; };
+  }, [userId]));
 
   const loadExistingReservation = useCallback(async (signal?: AbortSignal) => {
     if (!userId) return;
     const response = await fetch(`${API_BASE}/api/movie-center/reservations?user_id=${userId}`, { signal });
     const data = await parseResponse(response);
     if (signal?.aborted) return;
-    const active = (data.reservations || []).find((item: Reservation) => isCurrentReservation(item));
+    const reservations = (data.reservations || []) as Reservation[];
+    const active = reservations.find((item: Reservation) => isCurrentReservation(item));
     setExistingReservation(active || null);
     setReservationError('');
   }, [userId]);
@@ -255,6 +289,72 @@ export default function MovieBookScreen() {
     } finally {
       reservationBusy.current = false;
       setCancelling(false);
+    }
+  };
+
+  const handleEditReservation = async () => {
+    if (!existingReservation || reservationBusy.current) return;
+    Alert.alert(
+      'I-edit ang reservation?',
+      'Kanselahin ang kasalukuyang reservation at piliin ulit ang movie, petsa, oras, at seat.',
+      [
+        { text: 'Huwag munang baguhin', style: 'cancel' },
+        {
+          text: 'I-edit',
+          onPress: async () => {
+            reservationBusy.current = true;
+            setCancelling(true);
+            try {
+              const response = await fetch(`${API_BASE}/api/movie-center/reservations/${existingReservation.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ user_id: userId, status: 'Cancelled' }),
+              });
+              await parseResponse(response);
+              setExistingReservation(null);
+              setReservationError('');
+              clearSeats();
+              setSelectedShowtime(null);
+              setSelectedMovie(null);
+            } catch (err) {
+              Alert.alert('Hindi mabago ang reservation', requestErrorMessage(err, 'Hindi makakonekta. Subukan ulit.'));
+            } finally {
+              reservationBusy.current = false;
+              setCancelling(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const submitMovieFeedback = async () => {
+    if (!userId || !existingReservation || !movieFeedbackRating || !movieFeedbackComments.trim()) {
+      Alert.alert('Feedback', 'Pumili ng rating at maglagay ng komentaryo.');
+      return;
+    }
+    setMovieFeedbackSaving(true);
+    try {
+      const response = await fetch(`${API_BASE}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+        body: JSON.stringify({
+          service_key: 'movie_center',
+          service_record_id: String(existingReservation.id),
+          rating: movieFeedbackRating,
+          comments: movieFeedbackComments.trim(),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Hindi na-save ang feedback.');
+      setMovieFeedbackOpen(false);
+      setMovieFeedbackRating(0);
+      setMovieFeedbackComments('');
+      Alert.alert('Salamat', 'Na-record na ang feedback mo sa Movie Center.');
+    } catch (cause) {
+      Alert.alert('Feedback', cause instanceof Error ? cause.message : 'Hindi na-save ang feedback.');
+    } finally {
+      setMovieFeedbackSaving(false);
     }
   };
 
@@ -493,6 +593,7 @@ export default function MovieBookScreen() {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            Authorization: `Bearer ${user?.token ?? ''}`,
           },
           body: JSON.stringify({
             user_id: userId,
@@ -542,6 +643,7 @@ export default function MovieBookScreen() {
   };
 
   const canReserve =
+    serviceEligibility?.eligible === true &&
     !!selectedMovie &&
     !!selectedShowtime &&
     selectedSeats.length > 0 &&
@@ -615,9 +717,17 @@ export default function MovieBookScreen() {
               <Text style={styles.confirmationValue}>{existingReservation.attendee_count}</Text>
               <Text style={styles.confirmationLabel}>Status</Text>
               <Text style={styles.confirmationValue}>{reservationStatusLabels[existingReservation.status] ?? existingReservation.status}</Text>
+              {existingReservation.screening_date && existingReservation.screening_date.slice(0, 10) < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }) && (
+                <TouchableOpacity style={[styles.doneButton, { backgroundColor: '#7652A5' }]} onPress={() => setMovieFeedbackOpen(true)} accessibilityRole="button">
+                  <Text style={styles.doneButtonText}>Magbigay ng feedback sa screening</Text>
+                </TouchableOpacity>
+              )}
               {!!reservationError && <Text style={styles.confirmationValue} accessibilityRole="alert">{reservationError}</Text>}
               <TouchableOpacity style={styles.doneButton} accessibilityRole="button" disabled={cancelling} onPress={() => void refreshReservation()}>
                 <Text style={styles.doneButtonText}>I-refresh ang status</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.doneButton, { backgroundColor: '#7652A5' }]} disabled={cancelling} onPress={() => void handleEditReservation()} accessibilityRole="button">
+                <Text style={styles.doneButtonText}>I-edit ang reservation</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.doneButton, { backgroundColor: '#B3432E' }]} disabled={cancelling} onPress={handleCancelReservation} accessibilityRole="button">
                 {cancelling ? <ActivityIndicator color="#fff" /> : <Text style={styles.doneButtonText}>I-cancel ang reservation</Text>}
@@ -625,6 +735,27 @@ export default function MovieBookScreen() {
             </View>
           )}
         </ScrollView>
+        <Modal visible={movieFeedbackOpen} transparent animationType="fade" onRequestClose={() => setMovieFeedbackOpen(false)}>
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(15,31,22,0.45)' }}>
+            <View style={{ width: '100%', maxWidth: 500, backgroundColor: '#FFF', borderRadius: 18, padding: 18, gap: 12 }}>
+              <Text style={styles.confirmationTitle}>Feedback sa Movie Center</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {[1, 2, 3, 4, 5].map(star => (
+                  <TouchableOpacity key={star} onPress={() => setMovieFeedbackRating(star)} accessibilityRole="button" accessibilityLabel={`${star} star rating`}>
+                    <Text style={{ fontSize: 30, color: star <= movieFeedbackRating ? '#A8620B' : '#7A8E83' }}>{star <= movieFeedbackRating ? '★' : '☆'}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <TextInput value={movieFeedbackComments} onChangeText={setMovieFeedbackComments} placeholder="Ikuwento ang iyong experience" multiline style={{ minHeight: 110, borderWidth: 1, borderColor: '#BFD0C4', borderRadius: 12, padding: 12, textAlignVertical: 'top' }} />
+              <TouchableOpacity style={styles.doneButton} disabled={movieFeedbackSaving} onPress={() => void submitMovieFeedback()}>
+                <Text style={styles.doneButtonText}>{movieFeedbackSaving ? 'Sine-submit...' : 'I-submit ang feedback'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.doneButton, { backgroundColor: '#7A8E83' }]} onPress={() => setMovieFeedbackOpen(false)}>
+                <Text style={styles.doneButtonText}>Sarado</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
       </SafeAreaView>
     );
   }
@@ -658,6 +789,19 @@ export default function MovieBookScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
+        {serviceEligibility ? (
+          !serviceEligibility.eligible && (
+            <View style={styles.noPaymentNotice}>
+              <Ionicons name="information-circle-outline" size={20} color="#7652A5" />
+              <Text style={styles.noPaymentText}>{serviceEligibility.message}</Text>
+            </View>
+          )
+        ) : (
+          <View style={styles.noPaymentNotice}>
+            <ActivityIndicator color="#7652A5" />
+            <Text style={styles.noPaymentText}>Sinusuri ang eligibility ng profile mo.</Text>
+          </View>
+        )}
         {/* Welcome Banner */}
         <View style={styles.banner}>
           <View style={styles.bannerTextContainer}>

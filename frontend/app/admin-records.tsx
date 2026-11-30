@@ -32,6 +32,13 @@ type IconName = React.ComponentProps<typeof Ionicons>['name'];
 const serviceMeta: Record<string, { icon: IconName; bg: string; fg: string }> = {
   'Birthday Benefits': { icon: 'gift-outline', bg: C.goldSoft, fg: C.gold },
   'Movie Center': { icon: 'film-outline', bg: C.blueSoft, fg: C.blue },
+  'Physical ID': { icon: 'card-outline', bg: C.soft, fg: C.primary },
+  PhilHealth: { icon: 'shield-checkmark-outline', bg: C.blueSoft, fg: C.blue },
+  'Social Pension': { icon: 'wallet-outline', bg: C.soft, fg: C.primary },
+  'Purchase Booklet': { icon: 'book-outline', bg: C.goldSoft, fg: C.gold },
+  'OSCA Transfer': { icon: 'swap-horizontal-outline', bg: C.soft, fg: C.primary },
+  'Financial Assistance': { icon: 'cash-outline', bg: C.goldSoft, fg: C.gold },
+  'Emergency Reports': { icon: 'warning-outline', bg: C.dangerSoft, fg: C.danger },
 };
 const defaultServiceMeta = { icon: 'document-text-outline' as IconName, bg: C.soft, fg: C.primary };
 
@@ -71,8 +78,9 @@ function textValue(record: ServiceRecord, key: Column): string {
 }
 
 function statusColors(value: string) {
-  if (['Released', 'Approved', 'Eligible', 'Confirmed', 'Completed'].includes(value)) return { backgroundColor: C.soft, color: C.primary };
-  if (['Cancelled', 'Rejected', 'Ineligible'].includes(value)) return { backgroundColor: C.dangerSoft, color: C.danger };
+  const status = value.toLowerCase();
+  if (['released', 'approved', 'eligible', 'confirmed', 'completed', 'endorsed', 'ready for pickup', 'acknowledged'].includes(status)) return { backgroundColor: C.soft, color: C.primary };
+  if (['cancelled', 'rejected', 'ineligible', 'closed', 'dismissed'].includes(status)) return { backgroundColor: C.dangerSoft, color: C.danger };
   return { backgroundColor: C.goldSoft, color: C.gold };
 }
 
@@ -261,11 +269,12 @@ export default function AdminRecords() {
   const [exportChoice, setExportChoice] = useState<'pdf' | 'xlsx' | null>(null);
   const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
   const [exportError, setExportError] = useState('');
+  const token = user?.token;
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const response = await fetch(`${API_BASE_URL}/api/admin/service-records`, { headers: { Authorization: `Bearer ${user?.token ?? ''}` } });
+      const response = await fetch(`${API_BASE_URL}/api/admin/service-records`, { headers: { Authorization: `Bearer ${token ?? ''}` } });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Could not load records.');
       setRecords(data.records ?? []);
@@ -274,7 +283,7 @@ export default function AdminRecords() {
     } finally {
       setLoading(false);
     }
-  }, [user?.token]);
+  }, [token]);
   useFocusEffect(useCallback(() => { if (!authLoading && allowed) void load(); }, [authLoading, allowed, load]));
   const sortedRecords = useMemo(() => [...records].sort((a, b) => {
       const left = a[sort];
@@ -319,19 +328,34 @@ export default function AdminRecords() {
       setExporting(null);
     }
   };
-  const counts = useMemo(() => ({
-    'All services': records.length,
-    'Birthday Benefits': records.filter(record => record.service === 'Birthday Benefits').length,
-    'Movie Center': records.filter(record => record.service === 'Movie Center').length,
-  }), [records]);
+  const counts = useMemo(() => {
+    const result: Record<string, number> = { 'All services': records.length };
+    const serviceNames = [
+      'Birthday Benefits',
+      'Physical ID',
+      'PhilHealth',
+      'Social Pension',
+      'Purchase Booklet',
+      'OSCA Transfer',
+      'Financial Assistance',
+      'Emergency Reports',
+      'Movie Center',
+    ];
+    for (const name of serviceNames) {
+      const count = records.filter(record => record.service === name).length;
+      if (count) result[name] = count;
+    }
+    return result;
+  }, [records]);
   const hasFilters = !!query.trim() || service !== 'All services';
   const exportBusy = loading || !!exporting || !records.length;
   const sortLabel = columns.find(([key]) => key === sort)?.[1];
 
   const summaryCards: { label: string; value: number; icon: IconName; bg: string; fg: string }[] = [
     { label: 'Total records', value: counts['All services'], icon: 'documents-outline', bg: C.soft, fg: C.primary },
-    { label: 'Birthday benefits', value: counts['Birthday Benefits'], icon: 'gift-outline', bg: C.goldSoft, fg: C.gold },
-    { label: 'Movie reservations', value: counts['Movie Center'], icon: 'film-outline', bg: C.blueSoft, fg: C.blue },
+    { label: 'OSCA requests', value: records.filter(record => record.service !== 'Movie Center').length, icon: 'file-tray-full-outline', bg: C.soft, fg: C.primary },
+    { label: 'Birthday benefits', value: counts['Birthday Benefits'] ?? 0, icon: 'gift-outline', bg: C.goldSoft, fg: C.gold },
+    { label: 'Movie reservations', value: counts['Movie Center'] ?? 0, icon: 'film-outline', bg: C.blueSoft, fg: C.blue },
   ];
 
   return <SafeAreaView style={s.page} edges={['top']}>
@@ -342,7 +366,7 @@ export default function AdminRecords() {
         <View style={s.headerCopy}>
           {!compact && <Text style={s.eyebrow}>OSCA · Admin</Text>}
           <Text style={[s.title, compact && { fontSize: 20 }]}>Service records</Text>
-          <Text style={s.subtitle} numberOfLines={compact ? 2 : 1}>Senior citizen benefits and movie reservation history</Text>
+          <Text style={s.subtitle} numberOfLines={compact ? 2 : 1}>All OSCA applications, reports, benefits and movie reservations</Text>
         </View>
         {allowed && <Pressable style={({ pressed }) => [s.heroButton, (pressed || loading) && s.pressed]} onPress={() => void load()} disabled={loading} accessibilityRole="button" accessibilityLabel="Refresh service records">
           {loading ? <ActivityIndicator size="small" color="#FFF" /> : <Ionicons name="refresh" size={19} color="#FFF" />}
@@ -424,7 +448,7 @@ export default function AdminRecords() {
         {loading ? <StateCard loading text="Loading service records..." />
           : error ? null : !filtered.length ? (
             <StateCard icon={hasFilters ? 'search' : 'documents-outline'} title={hasFilters ? 'No matching records' : 'No service records yet'}
-              text={hasFilters ? 'Try a different name, reference or service filter.' : 'Birthday benefits and movie reservations will appear here.'}>
+              text={hasFilters ? 'Try a different name, reference or service filter.' : 'All service requests and their latest statuses will appear here.'}>
               {hasFilters && <Pressable onPress={() => { setQuery(''); setService('All services'); }} accessibilityRole="button" style={({ pressed }) => [s.primaryButton, pressed && s.pressed]}><Text style={s.primaryButtonText}>Clear filters</Text></Pressable>}
             </StateCard>
           ) : <RecordsTable records={filtered} sort={sort} ascending={ascending} onSort={chooseSort} />}

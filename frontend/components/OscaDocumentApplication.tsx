@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Linking, ScrollView, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, TouchableOpacity, View } from 'react-native';
 import { Text, TextInput } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -14,6 +14,7 @@ import {
 } from '../services/oscaDocumentApi';
 import type { OscaApplicationOptions } from './applications/osca/types';
 import { PhysicalIdButton, usePhysicalIdStyles } from './PhysicalIdControls';
+import { API_BASE_URL } from '../services/loloApi';
 
 type Checklist = { requirements: OscaDocumentRequirements; application: Application | null };
 const cardTypes: PhysicalIdType[] = ['new', 'lost', 'worn'];
@@ -38,13 +39,16 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
   const [representative, setRepresentative] = useState('');
   const [destinationDraft, setDestinationDraft] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<Record<string, string>>({});
-  const [confirmed, setConfirmed] = useState(false);
   const [checklist, setChecklist] = useState<Checklist | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [startNew, setStartNew] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackRating, setFeedbackRating] = useState(0);
+  const [feedbackComments, setFeedbackComments] = useState('');
+  const [feedbackSaving, setFeedbackSaving] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -100,8 +104,7 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
     documents.every(({ key, onFile, previouslyAttached }) => onFile || previouslyAttached || attachments[key]) &&
     (!represented || representative.trim()) &&
     (!destinationDocument || destination.trim()) &&
-    (!needsBeneficiary || beneficiary.trim()) &&
-    confirmed;
+    (!needsBeneficiary || beneficiary.trim());
 
   async function attach(key: string) {
     try {
@@ -119,6 +122,36 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
     }
   }
 
+  async function submitFeedback() {
+    if (!token || !checklist?.application || !feedbackRating || !feedbackComments.trim()) {
+      Alert.alert('Feedback', 'Pumili ng rating at maglagay ng maikling komentaryo.');
+      return;
+    }
+    setFeedbackSaving(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          service_key: service,
+          service_record_id: String(checklist.application.id),
+          rating: feedbackRating,
+          comments: feedbackComments.trim(),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Hindi na-save ang feedback.');
+      setFeedbackOpen(false);
+      setFeedbackRating(0);
+      setFeedbackComments('');
+      Alert.alert('Salamat', 'Na-record na ang iyong feedback.');
+    } catch (cause) {
+      Alert.alert('Feedback', cause instanceof Error ? cause.message : 'Hindi na-save ang feedback.');
+    } finally {
+      setFeedbackSaving(false);
+    }
+  }
+
   async function submit() {
     if (!token || !canSubmit || loading || submitting) return;
     setSubmitting(true);
@@ -132,7 +165,6 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
         {
           requestType,
           representative: represented ? representative.trim() : '',
-          confirmed,
           ...(destinationDocument ? { destination: destination.trim() } : {}),
           ...(needsBeneficiary ? { beneficiary: beneficiary.trim() } : {}),
           attachments: Object.fromEntries(
@@ -142,7 +174,6 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
       );
       setChecklist({ requirements, application: saved });
       setAttachments({});
-      setConfirmed(false);
       setBeneficiaryDraft(null);
       setStartNew(false);
     } catch (err) {
@@ -180,6 +211,9 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
             </Text>
             <Text selectable style={s.body}>Reference number · {application.id}</Text>
             {!!application.review_note && <Text style={s.body}>{application.review_note}</Text>}
+            {['Released', 'Approved', 'Ready for pickup'].includes(application.status) && (
+              <PhysicalIdButton label="Magbigay ng feedback" onPress={() => setFeedbackOpen(true)} secondary />
+            )}
             {tracking && (
               <PhysicalIdButton label="I-refresh ang status" onPress={() => setRefresh(refresh + 1)} secondary />
             )}
@@ -210,7 +244,6 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
                   value={destination}
                   onChangeText={(value) => {
                     setDestinationDraft(value);
-                    setConfirmed(false);
                     setAttachments((current) => {
                       const next = { ...current };
                       delete next[destinationDocument];
@@ -231,7 +264,6 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
                     disabled={submitting}
                     onPress={() => {
                       setRequestType(key);
-                      setConfirmed(false);
                     }}
                   >
                     <Text style={s.body}>
@@ -244,7 +276,6 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
                   placeholder="Buong pangalan ng yumaong senior citizen" maxLength={160} editable={!submitting}
                   value={beneficiary} onChangeText={(value) => {
                     setBeneficiaryDraft(value);
-                    setConfirmed(false);
                     setAttachments(({ death_certificate: _death, deceased_id: _id, ...remaining }) => remaining);
                   }} />
               )}
@@ -256,7 +287,6 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
                   style={s.choice}
                   onPress={() => {
                     setRepresented(!represented);
-                    setConfirmed(false);
                   }}
                 >
                   <Text style={s.body}>
@@ -340,33 +370,6 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
                     <Text style={s.body}>{options.newRequestHelp}</Text>
                   )}
                 </View>
-                <View style={s.card}>
-                  <Text style={s.heading}>{options.verificationHeading ?? 'Para sa verification ng OSCA'}</Text>
-                  <Text style={s.body}>
-                    {requestType === 'new' && options.firstRequestVerification
-                      ? options.firstRequestVerification
-                      : options.verification}
-                  </Text>
-                  {options.verificationByType?.[requestType] && <Text style={s.body}>{options.verificationByType[requestType]}</Text>}
-                  {requestType === 'worn' && options.wornItem && <Text style={s.body}>{options.wornItem}</Text>}
-                  {options.representativeReminder && represented && (
-                    <Text style={s.body}>
-                      Dalhin ng authorized family member ang authorization letter at original at photocopy ng sarili
-                      niyang Philippine government-issued ID.
-                    </Text>
-                  )}
-                  <TouchableOpacity
-                    style={s.choice}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: confirmed }}
-                    disabled={submitting}
-                    onPress={() => setConfirmed(!confirmed)}
-                  >
-                    <Text style={s.body}>
-                      {confirmed ? '☑' : '☐'} {options.confirmation}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
                 <PhysicalIdButton
                   label={submitting ? 'Sine-submit na…' : 'I-submit sa OSCA'}
                   disabled={!canSubmit || submitting}
@@ -377,6 +380,29 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
           </>
         )}
       </ScrollView>
+      <Modal visible={feedbackOpen} transparent animationType="fade" onRequestClose={() => setFeedbackOpen(false)}>
+        <View style={{ flex: 1, justifyContent: 'center', backgroundColor: 'rgba(15,31,22,0.45)', padding: 20 }}>
+          <View style={[s.card, { gap: 12 }]}>
+            <Text style={s.heading}>Feedback sa {options.title}</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {[1, 2, 3, 4, 5].map(star => (
+                <Pressable key={star} onPress={() => setFeedbackRating(star)} accessibilityRole="button" accessibilityLabel={`${star} star rating`}>
+                  <Text style={{ fontSize: 28, color: star <= feedbackRating ? '#A8620B' : '#7A8E83' }}>{star <= feedbackRating ? '★' : '☆'}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput
+              value={feedbackComments}
+              onChangeText={setFeedbackComments}
+              placeholder="Ikuwento ang iyong experience"
+              multiline
+              style={{ minHeight: 110, borderWidth: 1, borderColor: '#BFD0C4', borderRadius: 12, padding: 12, textAlignVertical: 'top' }}
+            />
+            <PhysicalIdButton label={feedbackSaving ? 'Sine-submit...' : 'I-submit ang feedback'} disabled={feedbackSaving} onPress={() => void submitFeedback()} />
+            <PhysicalIdButton label="Sarado" onPress={() => setFeedbackOpen(false)} secondary />
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

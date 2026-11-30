@@ -28,6 +28,7 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import Toast from '../components/Toast';
 import Constants from 'expo-constants';
+import AdminSidebar from '../components/AdminSidebar';
 import paterosBoundary from '../constants/pateros-boundary.json';
 import { SENIOR_CATEGORIES } from '../data/seniorCategories';
 
@@ -110,6 +111,20 @@ const OSCA_ACTIONS: Action[] = [
   { icon: 'film',          label: 'Movie Center',        desc: 'Movies, screenings, reservations', route: '/osca-movie-center' },
 ];
 
+const PENDING_SERVICE_ROUTES: Record<string, string> = {
+  all: '/admin-records',
+  birthday: '/osca-birthday-benefits',
+  physical_id: '/osca-physical-id',
+  philhealth: '/osca-philhealth',
+  social_pension: '/osca-social-pension',
+  purchase_booklet: '/osca-purchase-booklet',
+  osca_transfer: '/osca-transfer',
+  financial_assistance: '/osca-financial-assistance',
+  checkup: '/admin-checkup-appointments',
+  emergency: '/osca-emergency',
+  cinema: '/osca-movie-center',
+};
+
 const MED_ACTIONS: Action[] = [
   { icon: 'medkit',   label: 'Medical Records', desc: 'View health records' },
   { icon: 'calendar', label: 'Appointments',    desc: 'Manage health appointments', route: '/admin-checkup-appointments' },
@@ -125,15 +140,6 @@ const SUPER_ACTIONS: Action[] = [
   { icon: 'shield-checkmark', label: 'Roles & Access',  desc: 'Manage roles and permissions' },
   { icon: 'server',           label: 'Audit Logs',      desc: 'View the system audit trail' },
 ];
-
-const SUPER_ADMIN_TABS = [
-  { key: 'users', label: 'Users', icon: 'people' },
-  { key: 'transactions', label: 'Transactions', icon: 'swap-horizontal' },
-  { key: 'seniors', label: 'Seniors', icon: 'person' },
-  { key: 'issues', label: 'Reports', icon: 'flag' },
-  { key: 'roles', label: 'Roles & access', icon: 'shield-checkmark' },
-  { key: 'audit', label: 'Audit logs', icon: 'server' },
-] as const;
 
 function getActions(role: string) {
   if (role === 'super admin') return SUPER_ACTIONS;
@@ -295,13 +301,6 @@ async function fetchUsers(token?: string): Promise<any[]> {
   return data.users ?? [];
 }
 
-async function fetchTransactions(token?: string): Promise<any[]> {
-  const res = await fetch(`${API}/api/admin/transactions`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.message || 'Failed to fetch transactions.');
-  return data.transactions ?? [];
-}
-
 async function fetchAnalytics(token?: string): Promise<any> {
   const res = await fetch(`${API}/api/admin/transactions?category=all`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   const data = await res.json().catch(() => ({}));
@@ -416,18 +415,27 @@ ${heatmap ? '<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat
   map.setMaxBounds(bounds);
   const barangays = ${JSON.stringify(markers)};
   const heatmap = ${heatmap};
+  let addHeatLayerIfReady = function() {};
   if (heatmap) {
     map.createPane('categoryHeat');
     map.getPane('categoryHeat').style.zIndex = '350';
     const points = barangays.filter(function(item) { return item.count > 0; });
     if (L.heatLayer) {
-      L.heatLayer(points.map(function(item) {
-        return [item.coordinates[0], item.coordinates[1], item.count];
-      }), {
-        pane:'categoryHeat', radius:40, blur:28, minOpacity:0.35,
-        maxZoom:16, max:Math.max(1, ...barangays.map(function(item) { return item.count; })),
-        gradient:{0.2:'#2563eb',0.4:'#06b6d4',0.6:'#84cc16',0.8:'#facc15',1:'#ef4444'}
-      }).addTo(map);
+      let heatLayerAdded = false;
+      addHeatLayerIfReady = function() {
+        const size = map.getSize();
+        if (heatLayerAdded || size.x <= 0 || size.y <= 0) return;
+        L.heatLayer(points.map(function(item) {
+          return [item.coordinates[0], item.coordinates[1], item.count];
+        }), {
+          pane:'categoryHeat', radius:40, blur:28, minOpacity:0.35,
+          maxZoom:16, max:Math.max(1, ...barangays.map(function(item) { return item.count; })),
+          gradient:{0.2:'#2563eb',0.4:'#06b6d4',0.6:'#84cc16',0.8:'#facc15',1:'#ef4444'}
+        }).addTo(map);
+        heatLayerAdded = true;
+      };
+      map.on('resize', addHeatLayerIfReady);
+      map.whenReady(addHeatLayerIfReady);
     } else {
       const status = document.createElement('div');
       status.textContent = 'Heatmap could not load. Please refresh.';
@@ -454,12 +462,20 @@ ${heatmap ? '<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat
   });
   let overviewZoom = map.getZoom();
   const overviewCenter = map.getCenter();
+  let restoringOverview = false;
   map.setMinZoom(overviewZoom);
+  function restoreOverview() {
+    if (restoringOverview) return;
+    restoringOverview = true;
+    map.setView(overviewCenter, overviewZoom, {animate:false});
+    restoringOverview = false;
+  }
   function keepOverviewPosition() {
+    if (restoringOverview) return;
     if (map.getZoom() <= overviewZoom) {
       map.dragging.disable();
-      if (!map.getCenter().equals(overviewCenter)) {
-        map.setView(overviewCenter, overviewZoom, {animate:false});
+      if (!map.getCenter().equals(overviewCenter, 0.00001)) {
+        restoreOverview();
       }
     } else {
       map.dragging.enable();
@@ -473,7 +489,7 @@ ${heatmap ? '<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat
     overviewZoom = Math.min(19, map.getBoundsZoom(bounds, false, L.point(16,16)));
     map.setMinZoom(overviewZoom);
     if (wasOverview || map.getZoom() < overviewZoom) {
-      map.setView(overviewCenter, overviewZoom, {animate:false});
+      restoreOverview();
     }
     keepOverviewPosition();
   });
@@ -482,7 +498,10 @@ ${heatmap ? '<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat
     observer.observe(document.getElementById('map'));
     window.addEventListener('pagehide', function() { observer.disconnect(); }, {once:true});
   }
-  map.whenReady(function() { map.invalidateSize({pan:false}); });
+  map.whenReady(function() {
+    map.invalidateSize({pan:false});
+    addHeatLayerIfReady();
+  });
 </script></body></html>`;
 }
 
@@ -1019,12 +1038,18 @@ export default function AdminDashboard() {
   }, [canLoadUsers, sessionToken, showToast]);
 
   useEffect(() => {
-    if (!isSuperAdmin || activeTab !== 'transactions' || !user?.token) return;
-    Promise.all([fetchTransactions(user?.token), fetchAnalytics(user?.token)])
-      .then(([rows, summary]) => { setTransactions(rows); setAnalytics(summary); })
-      .catch(() => showToast('Could not load transactions.', 'error'))
+    if (!['osca admin', 'super admin'].includes(role) || (role === 'super admin' && activeTab !== 'transactions') || !user?.token) return;
+    fetchAnalytics(user?.token)
+      .then((summary) => {
+        setTransactions(summary.transactions ?? []);
+        setAnalytics(summary);
+        if (summary.warnings?.length) {
+          showToast(`Some service queues could not load: ${summary.warnings.join(', ')}.`, 'error');
+        }
+      })
+      .catch((error) => showToast(error instanceof Error ? error.message : 'Could not load transactions.', 'error'))
       .finally(() => setLoadingTx(false));
-  }, [isSuperAdmin, activeTab, showToast, user?.token]);
+  }, [role, isSuperAdmin, activeTab, showToast, user?.token]);
 
   useEffect(() => {
     if (!isSuperAdmin || !['issues', 'audit'].includes(activeTab) || !user?.token) return;
@@ -1154,7 +1179,10 @@ export default function AdminDashboard() {
         type={toast.type}
         onHide={() => setToast((t) => ({ ...t, visible: false }))}
       />
-
+      <View style={{ flex: 1, flexDirection: 'row' }}>
+      {(role === 'osca admin' || role === 'super admin') && (
+        <AdminSidebar role={role} userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()} active={activeTab === 'users' ? 'Home' : activeTab} />
+      )}
       <ScrollView
         ref={mainScroll}
         style={s.scroll}
@@ -1231,37 +1259,6 @@ export default function AdminDashboard() {
                 <Text style={s.superWelcomeFooterText}>Secure session active</Text>
               </View>
             </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={s.managementNav}
-              accessibilityRole="tablist"
-            >
-              {SUPER_ADMIN_TABS.map((tab) => {
-                const active = activeTab === tab.key;
-                return (
-                  <Pressable
-                    key={tab.key}
-                    style={({ pressed }) => [s.managementNavItem, active && s.managementNavItemActive, pressed && s.pressed]}
-                    onPress={() => {
-                      if (tab.key === 'seniors') {
-                        router.push('/admin-senior-citizens' as any);
-                        return;
-                      }
-                      router.push({
-                        pathname: '/admin-management',
-                        params: { section: tab.key },
-                      } as any);
-                    }}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                  >
-                    <Ionicons name={tab.icon as any} size={15} color={active ? C.white : C.inkSoft} />
-                    <Text style={[s.managementNavText, active && s.managementNavTextActive]}>{tab.label}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
           </>
         )}
         </View>
@@ -1299,31 +1296,94 @@ export default function AdminDashboard() {
           </LinearGradient>
         </View>
 
-        <View style={s.operationsSection}>
-          <View style={s.sectionHeading}>
-            <View><Text style={s.operationsTitle}>OSCA operations</Text><Text style={s.operationsSub}>Manage senior services and resident support</Text></View>
-            <Ionicons name="grid-outline" size={20} color={C.primary} />
-          </View>
-          <View style={s.actionGrid}>
-            {actions.map((action, index) => (
+        {role === 'osca admin' && (
+          <View style={s.pendingServiceSection}>
+            <View style={s.pendingHeader}>
               <Pressable
-                key={action.label}
-                onPress={() => handleAction(action)}
-                style={({ pressed }) => [s.operationCard, pressed && s.pressed]}
                 accessibilityRole="button"
+                accessibilityLabel="Open all service records"
+                onPress={() => router.push(PENDING_SERVICE_ROUTES.all as any)}
               >
-                <View style={[s.actionIcon, { backgroundColor: TINTS[index % TINTS.length].bg }]}>
-                  <Ionicons name={action.icon as any} size={19} color={TINTS[index % TINTS.length].fg} />
+                <Text style={s.pendingEyebrow}>PENDING TRANSACTIONS</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={s.pendingTitle}>
+                    {transactions.filter((tx) => {
+                      const status = String(tx.benefit_status || tx.validation_status || tx.status || '').trim().toLowerCase();
+                      return ['pending','for processing','under review','submitted','open','acknowledged'].includes(status);
+                    }).filter((tx) => transactionCategory === 'all' || tx.category === transactionCategory).length}
+                  </Text>
+                  <Ionicons name="arrow-forward-circle-outline" size={20} color={C.primary} />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.actionTitle}>{action.label}</Text>
-                  <Text style={s.actionDesc} numberOfLines={2}>{action.desc}</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color={C.inkFaint} />
               </Pressable>
-            ))}
+              <View style={s.pendingBadge}>
+                <Ionicons name="time-outline" size={18} color={C.primaryBright} />
+                <Text style={s.pendingBadgeText}>Needs review</Text>
+              </View>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.pendingFilters}>
+              {[
+                ['all', 'All services'], ['birthday', 'Birthday benefits'],
+                ['physical_id', 'Physical ID'], ['philhealth', 'PhilHealth'],
+                ['social_pension', 'Social pension'], ['purchase_booklet', 'Booklets'],
+                ['osca_transfer', 'Transfer'], ['financial_assistance', 'Financial assistance'],
+                ['checkup', 'Checkups'], ['emergency', 'Emergency'], ['cinema', 'Movie center'],
+              ].map(([key, label]) => {
+                const pendingCount = transactions.filter((tx) => {
+                  const status = String(tx.benefit_status || tx.validation_status || tx.status || '').trim().toLowerCase();
+                  return (key === 'all' || tx.category === key)
+                    && ['pending','for processing','under review','submitted','open','acknowledged'].includes(status);
+                }).length;
+                return (
+                  <Pressable
+                    key={key}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${label} queue, ${pendingCount} pending`}
+                    onPress={() => {
+                      setTransactionCategory(key);
+                      const route = PENDING_SERVICE_ROUTES[key];
+                      if (route) router.push(route as any);
+                    }}
+                    style={[s.pendingFilter, transactionCategory === key && s.pendingFilterActive]}
+                  >
+                    <Text style={[s.pendingFilterText, transactionCategory === key && s.pendingFilterTextActive]}>{label}</Text>
+                    <View style={[s.pendingFilterCount, transactionCategory === key && s.pendingFilterCountActive]}>
+                      <Text style={[s.pendingFilterCountText, transactionCategory === key && s.pendingFilterCountTextActive]}>{pendingCount}</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={13} color={transactionCategory === key ? C.white : C.inkFaint} />
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
-        </View>
+        )}
+
+        {role !== 'osca admin' && (
+          <View style={s.operationsSection}>
+            <View style={s.sectionHeading}>
+              <View><Text style={s.operationsTitle}>OSCA operations</Text><Text style={s.operationsSub}>Manage senior services and resident support</Text></View>
+              <Ionicons name="grid-outline" size={20} color={C.primary} />
+            </View>
+            <View style={s.actionGrid}>
+              {actions.map((action, index) => (
+                <Pressable
+                  key={action.label}
+                  onPress={() => handleAction(action)}
+                  style={({ pressed }) => [s.operationCard, pressed && s.pressed]}
+                  accessibilityRole="button"
+                >
+                  <View style={[s.actionIcon, { backgroundColor: TINTS[index % TINTS.length].bg }]}>
+                    <Ionicons name={action.icon as any} size={19} color={TINTS[index % TINTS.length].fg} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.actionTitle}>{action.label}</Text>
+                    <Text style={s.actionDesc} numberOfLines={2}>{action.desc}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={C.inkFaint} />
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        )}
 
         {/* ── SENIOR MAPS ── */}
         {canViewSeniorMap && (
@@ -1823,6 +1883,7 @@ export default function AdminDashboard() {
           </View>
         </View>
       </ScrollView>
+      </View>
     <Modal visible={!!selectedUser} transparent animationType="fade" onRequestClose={() => setSelectedUser(null)}>
       <View style={s.modalBackdrop}>
         <View style={s.modalCard}>
@@ -1938,6 +1999,21 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
   operationsTitle: { fontFamily: 'FraunTitle', fontSize: 20, color: C.ink },
   operationsSub: { fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint, marginTop: 2 },
+  pendingServiceSection: { backgroundColor: C.card, borderRadius: 24, borderWidth: 1, borderColor: C.line, marginBottom: sp(5), padding: sp(4), ...shadow(C.ink, 0.06, 10, 3) },
+  pendingHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: sp(3) },
+  pendingEyebrow: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 10, letterSpacing: 0.8, color: C.inkFaint },
+  pendingTitle: { fontFamily: 'FraunTitle', fontSize: 34, lineHeight: 40, color: C.primaryDark, marginTop: 2 },
+  pendingBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 14, backgroundColor: C.primaryDark, paddingHorizontal: 10, paddingVertical: 8 },
+  pendingBadgeText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 11, color: C.white },
+  pendingFilters: { gap: 8, paddingRight: 4 },
+  pendingFilter: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, paddingHorizontal: 12 },
+  pendingFilterActive: { backgroundColor: C.primaryDark, borderColor: C.primaryDark },
+  pendingFilterText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 11.5, color: C.inkSoft },
+  pendingFilterTextActive: { color: C.white },
+  pendingFilterCount: { minWidth: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.lineSoft },
+  pendingFilterCountActive: { backgroundColor: 'rgba(255,255,255,0.18)' },
+  pendingFilterCountText: { fontFamily: 'InterBody', fontWeight: '800', fontSize: 11, color: C.primaryDark },
+  pendingFilterCountTextActive: { color: C.white },
   actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   operationCard: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
@@ -1948,16 +2024,6 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   actionIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   actionTitle: { fontFamily: 'InterBody', fontSize: 13, fontWeight: '700', color: C.ink },
   actionDesc: { fontFamily: 'InterBody', fontSize: 11, color: C.inkFaint, marginTop: 3 },
-  managementNav: { gap: 8, paddingBottom: 18, alignItems: 'center' },
-  managementNavItem: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    borderRadius: 16, paddingHorizontal: 13, paddingVertical: 9,
-    backgroundColor: C.card,
-  },
-  managementNavItemActive: { backgroundColor: C.primaryDark },
-  managementNavText: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.inkSoft },
-  managementNavTextActive: { color: C.white },
-
   // Banner
   bannerWrap: {
     marginBottom: sp(7), borderRadius: 30,

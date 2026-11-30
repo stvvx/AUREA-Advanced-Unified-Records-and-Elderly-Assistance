@@ -73,7 +73,7 @@ export default function GeneralBenefitApplication({
 
   if (savedRequestId !== null) {
     return (
-      <ApplicationLayout key="saved-request" label={label} toast={toast} hideToast={() => setToast((prev) => ({ ...prev, visible: false }))}>
+      <ApplicationLayout key="saved-request" label={label} toast={toast} hideToast={() => setToast((prev) => ({ ...prev, visible: false }))} requiresEligibility={false}>
         <Text style={s.formCaption} accessibilityRole="alert">Naka-save na ang request mo sa device na ito.</Text>
         <Text selectable style={s.label}>Local reference · {savedRequestId}</Text>
         <TouchableOpacity style={s.submitButton} accessibilityRole="button" onPress={() => router.back()}>

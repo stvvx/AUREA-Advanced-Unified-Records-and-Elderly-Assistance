@@ -1,10 +1,11 @@
-import React from 'react';
-import { Platform, ScrollView, StatusBar, StyleSheet, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Platform, ScrollView, StatusBar, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text } from '../AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
+import { getUser } from '../../lib/authApi';
 import Toast from '../Toast';
 
 export function calculateAgeFromDob(dob?: string): string {
@@ -53,32 +54,100 @@ export default function ApplicationLayout({
   label,
   toast,
   hideToast,
+  requiresEligibility = true,
   children,
 }: {
   label: string;
   toast: ApplicationToast;
   hideToast: () => void;
+  requiresEligibility?: boolean;
   children: React.ReactNode;
 }) {
   const router = useRouter();
   const { user } = useAuth();
-  const isSenior = Number(calculateAgeFromDob(user?.dob)) >= 60;
-  if (!user || !isSenior) {
+  const userId = user?.id;
+  const [eligibilityResult, setEligibilityResult] = useState<{
+    userId: number;
+    retry: number;
+    status: 'verified' | 'underage' | 'unverified' | 'unavailable';
+  } | null>(null);
+  const [verificationRetry, setVerificationRetry] = useState(0);
+  const eligibility =
+    eligibilityResult && eligibilityResult.userId === userId && eligibilityResult.retry === verificationRetry
+      ? eligibilityResult.status
+      : 'loading';
+
+  useEffect(() => {
+    if (!requiresEligibility || userId === undefined) return;
+    let active = true;
+    getUser(userId)
+      .then(({ user: profile }) => {
+        if (!active) return;
+        if (Number(calculateAgeFromDob(profile.dob)) < 60) {
+          setEligibilityResult({ userId, retry: verificationRetry, status: 'underage' });
+        } else {
+          setEligibilityResult({
+            userId,
+            retry: verificationRetry,
+            status: profile.isVerified === true ? 'verified' : 'unverified',
+          });
+        }
+      })
+      .catch(() => {
+        if (active) setEligibilityResult({ userId, retry: verificationRetry, status: 'unavailable' });
+      });
+    return () => {
+      active = false;
+    };
+  }, [requiresEligibility, userId, verificationRetry]);
+
+  if ((!user || eligibility !== 'verified') && requiresEligibility) {
+    const heading = !user
+      ? 'Kailangan mag-log in'
+      : eligibility === 'underage'
+        ? 'Para sa senior citizens'
+        : eligibility === 'unverified'
+          ? 'Kailangan ng OSCA verification'
+          : eligibility === 'unavailable'
+            ? 'Hindi ma-check ang verification'
+            : 'Sinusuri ang OSCA verification';
+    const message = !user
+      ? 'Mag-log in muna bago mag-apply.'
+      : eligibility === 'underage'
+        ? 'Para sa edad 60 pataas ang senior citizen services.'
+        : eligibility === 'unverified'
+          ? 'Ipa-verify muna ang profile mo sa OSCA bago mag-apply sa mga service.'
+          : eligibility === 'unavailable'
+            ? 'Hindi makumpirma ang verification status mo ngayon. Subukan ulit.'
+            : 'Sandali lang habang kinukumpirma ang verification status ng profile mo.';
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: '#F6F8F2' }}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <Text style={{ fontSize: 22, fontWeight: '700', color: '#132018', textAlign: 'center', marginBottom: 8 }}>
-            Para sa senior citizens
+            {heading}
           </Text>
           <Text style={{ fontSize: 15, color: '#3E5246', textAlign: 'center', marginBottom: 20 }}>
-            Para sa edad 60 pataas ang senior citizen services.
+            {message}
           </Text>
-          <TouchableOpacity
-            style={{ backgroundColor: '#1F5C3E', borderRadius: 10, paddingHorizontal: 20, paddingVertical: 12 }}
-            onPress={() => router.back()}
-          >
-            <Text style={{ fontSize: 15, fontWeight: '700', color: '#FFFFFF' }}>Bumalik</Text>
-          </TouchableOpacity>
+          {eligibility === 'loading' ? (
+            <ActivityIndicator color="#1F5C3E" />
+          ) : eligibility === 'unavailable' ? (
+            <TouchableOpacity
+              style={{ backgroundColor: '#1F5C3E', borderRadius: 10, paddingHorizontal: 20, paddingVertical: 12 }}
+              onPress={() => setVerificationRetry((value) => value + 1)}
+            >
+              <Text style={{ fontSize: 15, fontWeight: '700', color: '#FFFFFF' }}>Subukan ulit</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={{ backgroundColor: '#1F5C3E', borderRadius: 10, paddingHorizontal: 20, paddingVertical: 12 }}
+              onPress={() => user ? router.back() : router.replace('/login')}
+            >
+              <Text style={{ fontSize: 15, fontWeight: '700', color: '#FFFFFF' }}>
+                {user ? 'Bumalik' : 'Mag-log in'}
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
       </SafeAreaView>
     );

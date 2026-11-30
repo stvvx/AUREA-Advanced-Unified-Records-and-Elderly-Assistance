@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { useAuth } from '../context/AuthContext';
+import AdminSidebar from '../components/AdminSidebar';
 
 const C = {
   bg: '#F2F6F1',
@@ -80,22 +81,25 @@ export default function AdminManagement() {
   const [roleFilter, setRoleFilter] = useState('all');
   const [roleTarget, setRoleTarget] = useState<any | null>(null);
   const [reportTarget, setReportTarget] = useState<any | null>(null);
+  const token = user?.token;
 
   useEffect(() => {
-    if (params.section && params.section !== section) setSection(params.section);
+    if (!params.section || params.section === section) return;
+    const timer = setTimeout(() => setSection(params.section as string), 0);
+    return () => clearTimeout(timer);
   }, [params.section, section]);
 
   const load = useCallback(async () => {
-    if (!user?.token) return;
+    if (!token) return;
     setLoading(true);
     setError('');
     try {
       const results = await Promise.allSettled([
-        request('/api/admin/users', user.token),
-        request('/api/admin/transactions?category=all', user.token),
-        request('/api/issues', user.token),
-        request('/api/admin/feedback', user.token),
-        request('/api/admin/audit-logs', user.token),
+        request('/api/admin/users', token),
+        request('/api/admin/transactions?category=all', token),
+        request('/api/issues', token),
+        request('/api/admin/feedback', token),
+        request('/api/admin/audit-logs', token),
       ]);
       const [userResult, transactionResult, issueResult, feedbackResult, auditResult] = results;
       if (userResult.status === 'fulfilled') setUsers(userResult.value.users || []);
@@ -115,9 +119,12 @@ export default function AdminManagement() {
     } finally {
       setLoading(false);
     }
-  }, [user?.token]);
+  }, [token]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const timer = setTimeout(() => { void load(); }, 0);
+    return () => clearTimeout(timer);
+  }, [load]);
 
   const updateUser = async (target: any, changes: { status?: string; role?: string }) => {
     if (!user?.token) return;
@@ -168,7 +175,7 @@ export default function AdminManagement() {
   const combinedReports = useMemo(
     () => [
       ...issues.map((item) => ({ ...item, kind: 'Issue', title: item.subject, body: item.description })),
-      ...feedback.map((item) => ({ ...item, kind: 'Feedback', title: item.subject || item.title || (item.service_key === 'system' ? 'Overall system review' : 'Service feedback'), body: item.comments || item.message || item.description })),
+      ...feedback.map((item) => ({ ...item, kind: 'Feedback', title: item.subject || item.title || (item.service_key === 'system' ? 'Overall system review' : `${item.service_key || 'Service'} feedback`), body: item.comments || item.message || item.description })),
     ],
     [issues, feedback],
   );
@@ -197,6 +204,8 @@ export default function AdminManagement() {
 
   return (
     <View style={s.page}>
+      <AdminSidebar role="super admin" userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()} active={section} />
+      <View style={{ flex: 1 }}>
       <View style={s.topbar}>
         <Pressable onPress={() => router.back()} style={s.back}><Ionicons name="arrow-back" size={20} color="#FFF" /></Pressable>
         <View style={s.headerIcon}><Ionicons name={meta.icon as any} size={21} color="#F6D17A" /></View>
@@ -257,6 +266,7 @@ export default function AdminManagement() {
         </ScrollView>
       )}
       {section === 'audit' && <ScrollView contentContainerStyle={s.content}>{logs.length === 0 ? <Text style={s.empty}>No administrative actions recorded yet.</Text> : <><Text style={s.count}>{logs.length} administrative actions</Text>{logs.map((item, index) => <View key={item.id || index} style={s.detailCard}><Text style={s.cardTitle}>{item.action || 'Administrative action'}</Text><Text style={s.cardText}>{item.entity_type || 'System'} {item.entity_id || ''}</Text><Text style={s.cardText}>{item.details ? JSON.stringify(item.details) : 'No additional details.'}</Text><Text style={s.cardText}>{formatDate(item.created_at)}</Text></View>)}</>}</ScrollView>}
+      </View>
       <Modal visible={!!selected} transparent animationType="fade" onRequestClose={() => setSelected(null)}>
         <View style={s.modalBackdrop}><View style={s.modal}>
           <View style={s.modalHead}><Text style={s.title}>User details</Text><Pressable onPress={() => setSelected(null)}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
@@ -273,7 +283,7 @@ export default function AdminManagement() {
       <Modal visible={!!reportTarget} transparent animationType="fade" onRequestClose={() => setReportTarget(null)}>
         <View style={s.modalBackdrop}><View style={s.modal}>
           <View style={s.modalHead}><Text style={s.modalTitle}>Report details</Text><Pressable onPress={() => setReportTarget(null)}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
-          {reportTarget && <><Text style={s.cardTitle}>{reportTarget.kind}: {reportTarget.title || 'Untitled report'}</Text>{reportTarget.rating ? <Text style={s.ratingText}>{'★'.repeat(Number(reportTarget.rating))}{'☆'.repeat(5 - Number(reportTarget.rating))} · {reportTarget.rating}/5</Text> : null}<Text style={s.cardText}>{reportTarget.body || 'No description provided.'}</Text><Text style={s.cardText}>Status: {reportTarget.status || 'Submitted'}</Text><Text style={s.cardText}>Submitted: {formatDate(reportTarget.created_at)}</Text></>}
+          {reportTarget && <><Text style={s.cardTitle}>{reportTarget.kind}: {reportTarget.title || 'Untitled report'}</Text>{reportTarget.service_key ? <Text style={s.cardText}>Service: {reportTarget.service_key}</Text> : null}{reportTarget.service_record_id ? <Text style={s.cardText}>Service record: {reportTarget.service_record_id}</Text> : null}{reportTarget.rating ? <Text style={s.ratingText}>{'★'.repeat(Number(reportTarget.rating))}{'☆'.repeat(5 - Number(reportTarget.rating))} · {reportTarget.rating}/5</Text> : null}<Text style={s.cardText}>{reportTarget.body || 'No description provided.'}</Text><Text style={s.cardText}>Status: {reportTarget.status || 'Submitted'}</Text><Text style={s.cardText}>Submitted: {formatDate(reportTarget.created_at)}</Text></>}
         </View></View>
       </Modal>
     </View>
@@ -285,7 +295,7 @@ function Metric({ value, label }: { value: number; label: string }) {
 }
 
 const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: C.bg },
+  page: { flex: 1, flexDirection: 'row', backgroundColor: C.bg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg },
   topbar: { flexDirection: 'row', alignItems: 'center', gap: 12, margin: 18, padding: 14, borderRadius: 20, backgroundColor: C.dark },
   back: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },

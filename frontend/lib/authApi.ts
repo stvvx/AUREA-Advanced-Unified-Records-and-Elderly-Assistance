@@ -124,6 +124,9 @@ export type UserProfile = {
   avatarUrl?: string | null;
   profilePhoto?: string | null;
   birthcert?: string | null;
+  isVerified?: boolean;
+  verifiedAt?: string | null;
+  verifiedBy?: number | null;
   oscaIdNumber?: string;
   children?: ChildProfile[];
   signature?: string | null;

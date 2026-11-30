@@ -15,7 +15,8 @@ AS $$
 BEGIN
   -- Serialize publishers across all backend workers.
   PERFORM pg_advisory_xact_lock(257025, 1);
-  DELETE FROM public.announcements;
+  DELETE FROM public.announcements
+  WHERE id IS NOT NULL;
   RETURN QUERY
     INSERT INTO public.announcements (title, body, image_url, published, created_by)
     VALUES (p_title, p_body, p_image_url, p_published, p_created_by)

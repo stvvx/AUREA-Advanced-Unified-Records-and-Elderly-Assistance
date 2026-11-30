@@ -1,6 +1,11 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
+import * as Device from 'expo-device';
+import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
 import { getUserSessionProfile, revokeUserSession, type ChildProfile } from '../lib/authApi';
+import { API_BASE_URL } from '../services/loloApi';
 
 type User = {
   id: number;
@@ -23,6 +28,9 @@ type User = {
   avatarUrl?: string | null;
   profilePhoto?: string | null;
   birthcert?: string | null;
+  isVerified?: boolean;
+  verifiedAt?: string | null;
+  verifiedBy?: number | null;
   oscaIdNumber?: string;
   role?: string;
   children?: ChildProfile[];
@@ -52,6 +60,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const isAuthenticated = !!user;
+
+  useEffect(() => {
+    if (!user?.token || Platform.OS === 'web' || !Device.isDevice) return;
+    let active = true;
+    const registerPushToken = async () => {
+      const permission = await Notifications.requestPermissionsAsync();
+      if (!active || !permission.granted) return;
+      const projectId = Constants.expoConfig?.extra?.eas?.projectId;
+      const token = (await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined)).data;
+      await fetch(`${API_BASE_URL}/api/notification-preferences`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify({ push_enabled: true, push_token: token }),
+      }).catch(() => undefined);
+    };
+    void registerPushToken();
+    return () => { active = false; };
+  }, [user?.token]);
 
   // Restore session on app launch
   useEffect(() => {
@@ -126,6 +152,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       children: userData.children ?? [],
       oscaIdNumber: userData.oscaIdNumber ?? '',
       birthcert: userData.birthcert ?? null,
+      isVerified: userData.isVerified ?? false,
+      verifiedAt: userData.verifiedAt ?? null,
+      verifiedBy: userData.verifiedBy ?? null,
     };
 
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(normalizedUser));

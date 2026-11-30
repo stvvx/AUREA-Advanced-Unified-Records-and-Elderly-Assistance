@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
@@ -21,6 +21,7 @@ const fields = [
   ['occupation', 'Occupation'], ['category', 'Category'],
   ['avatarUrl', 'Photo / face enrollment'], ['birthCertificate', 'Birth certificate'],
   ['digitalSignature', 'Digital signature'], ['role', 'Role'], ['createdAt', 'Registered on'],
+  ['isVerified', 'OSCA verified'],
 ] as const;
 const documents = new Set(['avatarUrl', 'birthCertificate', 'digitalSignature']);
 type SortKey = typeof fields[number][0];
@@ -201,7 +202,7 @@ const columnWidths: Record<SortKey, number> = {
   dob: 180, age: 85, gender: 120, civilStatus: 140, contact: 170, email: 260,
   address: 320, spouse: 200, children: 300, monthlyIncome: 170, sourceOfIncome: 190,
   occupation: 200, category: 190, avatarUrl: 185, birthCertificate: 180,
-  digitalSignature: 170, role: 140, createdAt: 210,
+  digitalSignature: 170, role: 140, createdAt: 210, isVerified: 150,
 };
 const detailColumns = fields.filter(([key]) => !['lastName', 'firstName', 'middleName'].includes(key))
   .map(([key, label]) => [key, label, columnWidths[key]] as const);
@@ -210,9 +211,10 @@ const tableText = (record: Senior, key: SortKey) => display(cellValue(record, ke
 
 const htmlCell: React.CSSProperties = { padding: '10px 16px', borderBottom: `1px solid ${C.line}`, textAlign: 'left', verticalAlign: 'middle', lineHeight: '21px', overflowWrap: 'anywhere' };
 
-function SeniorTable({ records, sort, ascending, onSort, renderCell }: {
+function SeniorTable({ records, sort, ascending, onSort, renderCell, onVerify }: {
   records: Senior[]; sort: SortKey; ascending: boolean; onSort: (key: SortKey) => void;
   renderCell: (record: Senior, key: SortKey, label: string) => React.ReactNode;
+  onVerify?: (record: Senior) => void;
 }) {
   const { width, height } = useWindowDimensions();
   const compact = width < 700;
@@ -245,6 +247,13 @@ function SeniorTable({ records, sort, ascending, onSort, renderCell }: {
           </Pressable>
         ))}
       </View>
+      {record.isVerified
+        ? <Ionicons name="checkmark-circle" size={18} color={C.brand} accessibilityLabel="OSCA verified profile" />
+        : onVerify
+          ? <Pressable onPress={() => onVerify(record)} accessibilityRole="button" accessibilityLabel="Verify senior profile" style={t.verifyButton}>
+              <Ionicons name="checkmark" size={20} color={C.brand} />
+            </Pressable>
+          : null}
     </View>
   );
   const cell = (record: Senior, key: SortKey) => (
@@ -352,6 +361,7 @@ export default function AdminSeniorCitizens() {
   const [ascending, setAscending] = useState(true);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
   const sessionToken = user?.token;
   const chooseSort = (key: SortKey) => {
     if (key === sortKey) setAscending(current => !current);
@@ -374,6 +384,38 @@ export default function AdminSeniorCitizens() {
       setLoading(false);
     }
   }, [sessionToken]);
+  const verifySenior = useCallback(async (record: Senior) => {
+    if (!sessionToken || verifyingId) return;
+    const id = String(record.id);
+    setVerifyingId(id);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/seniors/${encodeURIComponent(id)}/verification`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+        body: JSON.stringify({ verified: !Boolean(record.isVerified) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not update verification.');
+      setRecords(current => current.map(item => String(item.id) === id
+        ? { ...item, isVerified: !Boolean(record.isVerified), verifiedAt: data.profile?.verified_at }
+        : item));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update verification.');
+    } finally {
+      setVerifyingId(null);
+    }
+  }, [sessionToken, verifyingId]);
+  const confirmSeniorVerification = useCallback((record: Senior) => {
+    const name = [record.firstName, record.middleName, record.lastName].filter(Boolean).join(' ') || 'this resident';
+    Alert.alert(
+      'Verify senior citizen?',
+      `Are you sure you want to mark ${name} as a verified senior citizen?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Verify', onPress: () => { void verifySenior(record); } },
+      ],
+    );
+  }, [verifySenior]);
   useFocusEffect(useCallback(() => { if (!authLoading && allowed) void load(); }, [authLoading, allowed, load]));
   const seniors = useMemo(() => records.filter((record) => {
     const age = ageOf(record.dob);
@@ -471,6 +513,30 @@ export default function AdminSeniorCitizens() {
     const value = cellValue(record, key);
     const empty = value === null || value === undefined || value === '';
 
+    if (key === 'isVerified') {
+      if (Boolean(record.isVerified)) {
+        return (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="checkmark-circle" size={18} color={C.brand} />
+            <Text style={[s.value, { color: C.brand, fontWeight: '700' }]}>Verified</Text>
+          </View>
+        );
+      }
+      const busy = verifyingId === String(record.id);
+      return (
+        <Pressable
+          onPress={() => { if (!busy) confirmSeniorVerification(record); }}
+          accessibilityRole="button"
+          accessibilityLabel={`Verify ${record.firstName ?? ''} ${record.lastName ?? ''} as a senior citizen`}
+          disabled={busy}
+          style={({ pressed }) => [t.verifyButton, busy && { opacity: 0.55 }, pressed && s.pressed]}
+        >
+          {busy
+            ? <ActivityIndicator size="small" color={C.brand} />
+            : <Ionicons name="checkmark" size={20} color={C.brand} />}
+        </Pressable>
+      );
+    }
     if (key === 'digitalSignature') {
       const enrolled = typeof value === 'string' && value.trim();
       return <Pill text={enrolled ? 'Enrolled' : 'Not enrolled'} tone={enrolled ? 'good' : 'warn'} />;
@@ -651,7 +717,8 @@ export default function AdminSeniorCitizens() {
               {hasFilters && <Pressable onPress={clearFilters} accessibilityRole="button" style={({ pressed }) => [s.primaryButton, pressed && s.pressed]}><Text style={s.primaryButtonText}>Clear filters</Text></Pressable>}
             </StateCard>
           ) : (
-          <SeniorTable records={filtered} sort={sortKey} ascending={ascending} onSort={chooseSort} renderCell={renderCell} />
+          <SeniorTable records={filtered} sort={sortKey} ascending={ascending} onSort={chooseSort} renderCell={renderCell}
+            onVerify={record => confirmSeniorVerification(record)} />
         )}
       </>}
       </ScrollView>
@@ -792,6 +859,8 @@ const t = StyleSheet.create({
   small: { color: C.muted, fontFamily: 'InterBody', fontSize: 12, lineHeight: 18 },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   identity: { flex: 1, gap: 2 },
+  verifyButton: { paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8, backgroundColor: C.brandSoft },
+  verifyButtonText: { color: C.brand, fontFamily: 'InterBody', fontSize: 11, fontWeight: '700' },
   nameCell: { borderWidth: 2, borderColor: 'transparent' },
   compactNameCell: { borderWidth: 2, borderColor: 'transparent', borderRadius: 5, paddingHorizontal: 4, paddingVertical: 2 },
   selectedRow: { borderTopColor: C.brandMid, borderBottomColor: C.brandMid, backgroundColor: C.selected },
