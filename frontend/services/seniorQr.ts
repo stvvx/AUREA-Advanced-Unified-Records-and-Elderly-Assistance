@@ -26,9 +26,9 @@ export function pendingServiceLines(benefits: Benefit[] | null, movies: Reservat
   return lines.length > 6 ? [...lines.slice(0, 5), `${lines.length - 5} more records; check AUREA for details`] : lines;
 }
 
-export async function loadServiceSnapshot(userId: number, signal: AbortSignal): Promise<ServiceSnapshot> {
+export async function loadServiceSnapshot(userId: number, token: string, signal: AbortSignal): Promise<ServiceSnapshot> {
   const load = async (path: string, key: string) => {
-    const response = await fetch(`${API_BASE_URL}${path}`, { signal });
+    const response = await fetch(`${API_BASE_URL}${path}`, { signal, headers: { Authorization: `Bearer ${token}` } });
     if (!response.ok) throw new Error('Service status unavailable');
     const data = await response.json();
     if (data.success === false || !Array.isArray(data[key])) throw new Error('Invalid service response');

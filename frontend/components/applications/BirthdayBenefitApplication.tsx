@@ -52,8 +52,12 @@ function AttachmentStatus({
 
 export default function BirthdayBenefitApplication({
   onBirthdaySubmitted,
+  canApply = true,
+  eligibilityMessage,
 }: {
   onBirthdaySubmitted?: (application: any) => void;
+  canApply?: boolean;
+  eligibilityMessage?: string;
 }) {
   const { user } = useAuth();
   const [submitting, setSubmitting] = useState(false);
@@ -118,11 +122,11 @@ export default function BirthdayBenefitApplication({
   };
 
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || !user.token) return;
 
     let active = true;
 
-    getUser(user.id)
+    getUser(user.id, user.token)
       .then(({ user: profile }) => {
         if (!active) return;
 
@@ -154,10 +158,11 @@ export default function BirthdayBenefitApplication({
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user?.id, user?.token]);
 
   const displayedAge = calculateAgeFromDob(financialAidForm.dateOfBirth);
   const displayedBenefitType = classifySeniorBenefit(financialAidForm.dateOfBirth);
+  const isQualifyingAge = [80, 85, 90, 95, 100].includes(Number(displayedAge));
   const oscaIdNumber = formatSeniorId(user);
   const fullBodyPictureSubmitted = Boolean(fullBodyPicture);
 
@@ -230,6 +235,14 @@ export default function BirthdayBenefitApplication({
       return;
     }
     const detectedBenefitType = displayedBenefitType;
+    if (!canApply || !isQualifyingAge) {
+      setToast({
+        visible: true,
+        message: eligibilityMessage || 'Ang qualifying age para sa Birthday Benefits ay 80, 85, 90, 95, o 100.',
+        type: 'error',
+      });
+      return;
+    }
     if (!detectedBenefitType) {
       setToast({
         visible: true,
@@ -382,15 +395,17 @@ export default function BirthdayBenefitApplication({
         </View>
 
         <Text style={s.label}>Benefit category ayon sa edad</Text>
-        <View style={[styles.detectedBenefitCard, !displayedBenefitType && styles.detectedBenefitCardIneligible]}>
+        <View style={[styles.detectedBenefitCard, (!displayedBenefitType || !isQualifyingAge) && styles.detectedBenefitCardIneligible]}>
           <Ionicons
-            name={displayedBenefitType ? 'checkmark-circle-outline' : 'alert-circle-outline'}
+            name={displayedBenefitType && isQualifyingAge ? 'checkmark-circle-outline' : 'alert-circle-outline'}
             size={20}
-            color={displayedBenefitType ? '#1F5C3E' : '#9A5B13'}
+            color={displayedBenefitType && isQualifyingAge ? '#1F5C3E' : '#9A5B13'}
           />
-          <Text style={[styles.detectedBenefitText, !displayedBenefitType && styles.detectedBenefitTextIneligible]}>
-            {displayedBenefitType
-              ? `${displayedBenefitType} ang benefit para sa edad na ${displayedAge}.`
+          <Text style={[styles.detectedBenefitText, (!displayedBenefitType || !isQualifyingAge) && styles.detectedBenefitTextIneligible]}>
+            {displayedBenefitType && isQualifyingAge
+              ? `${displayedBenefitType} ang category para sa qualifying age na ${displayedAge}.`
+              : displayedBenefitType
+                ? `${displayedBenefitType} ang category, pero 80, 85, 90, 95, at 100 lamang ang qualifying ages.`
               : displayedAge
                 ? `Edad ${displayedAge} ang applicant. Kailangan ng edad 80 pataas para sa benefit na ito.`
                 : 'Ilagay ang tamang petsa ng kapanganakan para malaman ang benefit category.'}
@@ -605,11 +620,14 @@ export default function BirthdayBenefitApplication({
           />
         </View>
       </>
+      {!canApply && <Text style={styles.eligibilityNotice}>
+        {eligibilityMessage || 'Hindi ka pa qualified para mag-apply ulit. Maa-update ang eligibility ayon sa edad na nasa profile mo.'}
+      </Text>}
       <TouchableOpacity
-        style={[s.submitButton, (submitting || !displayedBenefitType) && s.submitButtonDisabled]}
+        style={[s.submitButton, (submitting || !displayedBenefitType || !isQualifyingAge || !canApply) && s.submitButtonDisabled]}
         onPress={handleSubmit}
         activeOpacity={0.9}
-        disabled={submitting || !displayedBenefitType}
+        disabled={submitting || !displayedBenefitType || !isQualifyingAge || !canApply}
       >
         {submitting ? (
           <ActivityIndicator color="#FFFFFF" size="small" />
@@ -626,6 +644,7 @@ export default function BirthdayBenefitApplication({
 }
 
 const styles = StyleSheet.create({
+  eligibilityNotice: { fontFamily: 'InterBody', color: '#8A5A12', backgroundColor: '#FCF1DB', borderRadius: 12, padding: 12, fontSize: 14, lineHeight: 20 },
   helperText: {
     fontFamily: 'InterBody',
     fontSize: 13,

@@ -1103,6 +1103,10 @@ export default function AdminDashboard() {
       && age !== null
       && age >= 60;
   }), [users]);
+  const seniorsMissingCategory = useMemo(() => seniors.filter((senior) => {
+    const category = String(senior.category ?? '').trim().toLowerCase();
+    return !category || ['not specified', 'none', 'null', 'n/a'].includes(category);
+  }), [seniors]);
 
   const barangayCounts = useMemo(() => {
     const counts = BARANGAYS.reduce<Record<string, number>>((result, barangay) => {
@@ -1355,6 +1359,27 @@ export default function AdminDashboard() {
               })}
             </ScrollView>
           </View>
+        )}
+
+        {role === 'osca admin' && !isUsersLoading && seniorsMissingCategory.length > 0 && (
+          <Pressable
+            style={({ pressed }) => [s.categoryAlert, pressed && s.pressed]}
+            onPress={() => router.push('/admin-senior-citizens')}
+            accessibilityRole="button"
+            accessibilityLabel={`${seniorsMissingCategory.length} senior citizens need a category. Open the senior citizen registry.`}
+          >
+            <View style={s.categoryAlertIcon}><Ionicons name="alert-circle" size={21} color={C.goldDark} /></View>
+            <View style={{ flex: 1 }}>
+              <Text style={s.categoryAlertTitle}>Senior category needs to be set</Text>
+              <Text style={s.categoryAlertBody}>
+                {seniorsMissingCategory.length} {seniorsMissingCategory.length === 1 ? 'senior has' : 'seniors have'} no health or mobility category yet.
+              </Text>
+              <Text style={s.categoryAlertNames} numberOfLines={2}>
+                {seniorsMissingCategory.slice(0, 3).map(fullName).join(', ')}{seniorsMissingCategory.length > 3 ? ` and ${seniorsMissingCategory.length - 3} more` : ''}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={19} color={C.goldDark} />
+          </Pressable>
         )}
 
         {role !== 'osca admin' && (
@@ -2000,6 +2025,11 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   operationsTitle: { fontFamily: 'FraunTitle', fontSize: 20, color: C.ink },
   operationsSub: { fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint, marginTop: 2 },
   pendingServiceSection: { backgroundColor: C.card, borderRadius: 24, borderWidth: 1, borderColor: C.line, marginBottom: sp(5), padding: sp(4), ...shadow(C.ink, 0.06, 10, 3) },
+  categoryAlert: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.goldSoft, borderWidth: 1, borderColor: '#EAD7B0', borderRadius: 18, padding: 16, marginTop: -sp(2), marginBottom: sp(5) },
+  categoryAlertIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F5E4BF' },
+  categoryAlertTitle: { fontFamily: 'InterBody', fontSize: 15, fontWeight: '800', color: C.ink },
+  categoryAlertBody: { fontFamily: 'InterBody', fontSize: 12, color: C.inkSoft, marginTop: 3 },
+  categoryAlertNames: { fontFamily: 'InterBody', fontSize: 11, fontWeight: '700', color: C.goldDark, marginTop: 6 },
   pendingHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: sp(3) },
   pendingEyebrow: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 10, letterSpacing: 0.8, color: C.inkFaint },
   pendingTitle: { fontFamily: 'FraunTitle', fontSize: 34, lineHeight: 40, color: C.primaryDark, marginTop: 2 },

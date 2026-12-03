@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import * as ImagePicker from 'expo-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { Redirect, useRouter } from 'expo-router';
+import { Redirect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 
 type Announcement = {
@@ -53,7 +53,6 @@ async function request(path: string, token?: string, options: RequestInit = {}) 
 }
 
 export default function AdminAnnouncements() {
-  const router = useRouter();
   const { user, loading: authLoading } = useAuth();
   const canManage = user?.role?.trim().toLowerCase() === 'osca admin';
   const token = user?.token;
@@ -250,7 +249,6 @@ export default function AdminAnnouncements() {
   return (
     <View style={s.page}>
       <View style={s.header}>
-        <Pressable onPress={() => router.replace('/admin-dashboard')} style={s.iconButton}><Ionicons name="arrow-back" size={20} color="#FFF" /></Pressable>
         <View style={s.headerIcon}><Ionicons name="megaphone" size={21} color="#F6D17A" /></View>
         <View style={{ flex: 1 }}><Text style={s.eyebrow}>OSCA ADMIN</Text><Text style={s.title}>Announcements</Text><Text style={s.subtitle}>Share updates with AUREA residents</Text></View>
         <Pressable onPress={() => { setLoading(true); void load(); }} style={s.iconButton}><Ionicons name="refresh" size={20} color="#FFF" /></Pressable>

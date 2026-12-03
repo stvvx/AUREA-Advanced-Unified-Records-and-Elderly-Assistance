@@ -13,7 +13,7 @@ import {
 import { Text, TextInput } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { API_BASE_URL } from '../services/loloApi';
 import { useAuth } from '../context/AuthContext';
 import { exportBirthdayBenefitsFormPdf, openBirthdayBenefitsFormPreview } from '../services/birthdayBenefitsPdf';
@@ -137,7 +137,6 @@ function requirementList(a: Application) {
 }
 
 export default function AdminBenefitsScreen() {
-  const router = useRouter();
   const { user } = useAuth();
   const [applications, setApplications] = useState<Application[]>([]);
   const [filter, setFilter] = useState('All');
@@ -270,9 +269,6 @@ export default function AdminBenefitsScreen() {
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backButton} onPress={() => router.back()} accessibilityLabel="Go back">
-            <Ionicons name="arrow-back" size={19} color={C.ink} />
-          </TouchableOpacity>
           <View style={styles.headerCopy}>
             <Text style={styles.title}>Benefit validation</Text>
             <Text style={styles.subtitle}>Review Birthday Benefits eligibility and requirements</Text>
@@ -529,7 +525,6 @@ const styles = StyleSheet.create({
   container: { padding: 20, paddingBottom: 44, maxWidth: Platform.OS === 'web' ? undefined : 760, width: '100%', alignSelf: 'center' },
 
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 },
-  backButton: { width: 42, height: 42, borderRadius: 14, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: C.line },
   refreshButton: { width: 42, height: 42, borderRadius: 14, backgroundColor: C.primarySoft, alignItems: 'center', justifyContent: 'center' },
   headerCopy: { flex: 1 },
   title: { fontFamily: 'FraunTitle', fontSize: 26, color: C.ink },

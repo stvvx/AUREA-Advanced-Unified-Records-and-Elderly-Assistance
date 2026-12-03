@@ -12,4 +12,5 @@ groq>=1.7.0
 edge-tts
 
 reportlab>=4.4,<5
+pypdf>=5,<7
 openpyxl>=3.1,<4

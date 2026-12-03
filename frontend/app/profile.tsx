@@ -322,7 +322,7 @@ function PickerModal({
 // Screen
 // ---------------------------------------------------------------------------
 const snapshotOf = (f: Record<string, any>, kids: ChildProfile[]) =>
-  JSON.stringify([f.firstName, f.middleName, f.lastName, f.email, f.dob, f.gender, f.civilStatus, f.category, f.spouse, f.monthlyIncome, f.sourceOfIncome, f.occupation, f.contact, f.address, kids]);
+  JSON.stringify([f.firstName, f.middleName, f.lastName, f.email, f.dob, f.placeOfBirth, f.gender, f.civilStatus, f.category, f.spouse, f.monthlyIncome, f.sourceOfIncome, f.occupation, f.contact, f.address, kids]);
 
 export default function ProfileScreen() {
   const { C, styles, dark } = useScreenTheme();
@@ -354,6 +354,7 @@ export default function ProfileScreen() {
     email: user?.email ?? '',
     middleName: user?.middleName ?? '',
     dob: user?.dob ?? '',
+    placeOfBirth: user?.placeOfBirth ?? '',
     gender: user?.gender ?? '',
     civilStatus: user?.civilStatus ?? '',
     spouse: user?.spouse ?? '',
@@ -380,6 +381,7 @@ export default function ProfileScreen() {
       email: user.email ?? '',
       middleName: user.middleName ?? '',
       dob: user.dob ?? '',
+      placeOfBirth: user.placeOfBirth ?? '',
       gender: user.gender ?? '',
       civilStatus: user.civilStatus ?? '',
       spouse: user.spouse ?? '',
@@ -392,7 +394,8 @@ export default function ProfileScreen() {
       profilePhoto: user.profilePhoto ?? user.avatarUrl ?? null,
     };
 
-    getUser(user.id)
+    if (!user.token) return;
+    getUser(user.id, user.token)
       .then(({ user: profile }) => {
         setProfileOscaId({ userId: user.id, value: profile.oscaIdNumber?.trim() || '' });
         setIsOscaVerified(Boolean(profile.isVerified));
@@ -403,6 +406,7 @@ export default function ProfileScreen() {
           email: profile.email || sessionFallback.email,
           middleName: profile.middleName ?? sessionFallback.middleName,
           dob: profile.dob ?? sessionFallback.dob,
+          placeOfBirth: profile.placeOfBirth ?? sessionFallback.placeOfBirth,
           gender: profile.gender ?? (user?.gender ?? ''),
           civilStatus: profile.civilStatus ?? (user?.civilStatus ?? ''),
           spouse: profile.spouse ?? sessionFallback.spouse,
@@ -419,6 +423,7 @@ export default function ProfileScreen() {
         setChildren(nextChildren);
         setBaseline(snapshotOf(nextForm, nextChildren));
         setBirthcert(profile.birthcert ?? user.birthcert ?? null);
+        updateProfile({ hasBirthCertificate: Boolean(profile.hasBirthCertificate) });
         if (nextProfilePhoto) setAvatarUri(nextProfilePhoto);
       })
       .catch((err) => {
@@ -428,11 +433,11 @@ export default function ProfileScreen() {
         setBaseline(snapshotOf(sessionFallback, children));
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, user?.firstName, user?.lastName, user?.email, user?.middleName, user?.dob, user?.gender, user?.civilStatus, user?.category, user?.spouse, user?.monthlyIncome, user?.sourceOfIncome, user?.occupation, user?.contact, user?.address, user?.birthcert, user?.isVerified]);
+  }, [user?.id, user?.token, user?.firstName, user?.lastName, user?.email, user?.middleName, user?.dob, user?.placeOfBirth, user?.gender, user?.civilStatus, user?.category, user?.spouse, user?.monthlyIncome, user?.sourceOfIncome, user?.occupation, user?.contact, user?.address, user?.birthcert, user?.isVerified]);
 
   // ── Birth certificate ──
   const handleBirthCertificatePick = async () => {
-    if (!user?.id) return;
+    if (!user?.id || !user.token) return;
 
     const result = await DocumentPicker.getDocumentAsync({
       type: ['application/pdf', 'image/png', 'image/jpeg'],
@@ -457,12 +462,12 @@ export default function ProfileScreen() {
     setBirthcertUploading(true);
     try {
       const base64File = await readFileAsBase64(asset.uri);
-      const response = await uploadBirthCertificate(user.id, base64File, mimeType, asset.name);
+      const response = await uploadBirthCertificate(user.id, user.token, base64File, mimeType, asset.name);
       const freshUrl = response.birthcert
         ? `${response.birthcert}${response.birthcert.includes('?') ? '&' : '?'}t=${Date.now()}`
         : response.birthcert;
       setBirthcert(freshUrl);
-      await updateProfile({ birthcert: freshUrl });
+      await updateProfile({ birthcert: freshUrl, hasBirthCertificate: true });
       Alert.alert('Success', birthcert ? 'Birth certificate replaced successfully.' : 'Birth certificate uploaded successfully.');
     } catch (error) {
       Alert.alert('Upload failed', error instanceof Error ? error.message : 'Could not upload the birth certificate.');
@@ -472,7 +477,8 @@ export default function ProfileScreen() {
   };
 
   const handleDeleteBirthCertificate = () => {
-    if (!user?.id || !birthcert) return;
+    if (!user?.id || !user.token || !birthcert) return;
+    const sessionToken = user.token;
 
     Alert.alert(
       'Delete birth certificate',
@@ -485,8 +491,8 @@ export default function ProfileScreen() {
           onPress: async () => {
             setBirthcertDeleting(true);
             try {
-              await deleteBirthCertificate(user.id);
-              await updateProfile({ birthcert: null });
+              await deleteBirthCertificate(user.id, sessionToken);
+              await updateProfile({ birthcert: null, hasBirthCertificate: false });
               setBirthcert(null);
               setViewerVisible(false);
               Alert.alert('Deleted', 'Your birth certificate has been removed.');
@@ -499,6 +505,22 @@ export default function ProfileScreen() {
         },
       ]
     );
+  };
+
+  const openBirthCertificate = async () => {
+    if (!user?.id || !user.token) return;
+    try {
+      const { user: freshProfile } = await getUser(user.id, user.token);
+      if (!freshProfile.birthcert) {
+        setBirthcert(null);
+        Alert.alert('Document unavailable', 'Upload the birth certificate again to view it securely.');
+        return;
+      }
+      setBirthcert(freshProfile.birthcert);
+      setViewerVisible(true);
+    } catch (error) {
+      Alert.alert('Could not open document', error instanceof Error ? error.message : 'Please try again.');
+    }
   };
 
   // ── Children ──
@@ -542,7 +564,7 @@ export default function ProfileScreen() {
     if (result.canceled || !result.assets?.[0]) return;
 
     const asset = result.assets[0];
-    if (!user?.id) return;
+    if (!user?.id || !user.token) return;
 
     // Instantly show selected photo locally so user sees feedback right away
     setAvatarUri(asset.uri);
@@ -559,7 +581,7 @@ export default function ProfileScreen() {
       }
 
       const mimeType = asset.mimeType ?? 'image/jpeg';
-      const { avatarUrl } = await uploadAvatar(user.id, b64, mimeType);
+      const { avatarUrl } = await uploadAvatar(user.id, user.token, b64, mimeType);
       const cacheBusted = avatarUrl
         ? `${avatarUrl}${avatarUrl.includes('?') ? '&' : '?'}t=${Date.now()}`
         : asset.uri;
@@ -602,12 +624,14 @@ export default function ProfileScreen() {
 
     setLoading(true);
     try {
-      const { user: updated } = await updateUser(user.id, {
+      if (!user.token) throw new Error('Your session has expired. Please log in again.');
+      const { user: updated } = await updateUser(user.id, user.token, {
         firstName: form.firstName.trim(),
         lastName: form.lastName.trim(),
         email: form.email.trim().toLowerCase(),
         middleName: form.middleName.trim(),
         dob: form.dob.trim(),
+        placeOfBirth: form.placeOfBirth.trim(),
         gender: form.gender.trim(),
         civilStatus: form.civilStatus.trim(),
         category: form.category,
@@ -659,7 +683,7 @@ export default function ProfileScreen() {
   const canHaveSeniorQr = profileAge !== null && profileAge >= 60;
   const birthcertIsPdf = !!birthcert && birthcert.toLowerCase().includes('.pdf');
 
-  const completion = getProfileCompletion({ ...form, birthcert });
+  const completion = getProfileCompletion(form);
   const completeCount = completion.filter((c) => c.done).length;
   const completePct = Math.round((completeCount / completion.length) * 100);
   const nextHint = completion.find((c) => !c.done)?.hint;
@@ -860,6 +884,13 @@ export default function ProfileScreen() {
                     onPress={() => setCivilStatusOpen(true)}
                   />
                 </View>
+                <TextField
+                  label="Place of birth"
+                  value={form.placeOfBirth}
+                  onChangeText={(value) => updateField('placeOfBirth', value)}
+                  placeholder="City or municipality, province, country"
+                  autoCapitalize="words"
+                />
                 <SelectField
                   label="Source of income"
                   value={form.sourceOfIncome}
@@ -952,7 +983,7 @@ export default function ProfileScreen() {
                   <View style={styles.docCard}>
                     <TouchableOpacity
                       style={[styles.docMain, webPointer]}
-                      onPress={() => setViewerVisible(true)}
+                      onPress={openBirthCertificate}
                       activeOpacity={0.8}
                       accessibilityRole="button"
                       accessibilityLabel="View birth certificate"

@@ -34,6 +34,8 @@ export type OscaDocumentApplication = {
 };
 
 export type OscaDocumentRequirements = {
+  hasPriorApplication?: boolean;
+  formDefaults?: Record<string, string>;
   previousDestination?: string;
   previousBeneficiary?: string;
   missingProfile: string[];

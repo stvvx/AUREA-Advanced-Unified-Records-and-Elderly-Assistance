@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../../context/AuthContext';
 import ApplicationLayout, { FIELD_STYLE, s, type ApplicationToast } from './ApplicationLayout';
+import { ServiceReceiptCard } from '../ServiceApplicationUI';
 
 export default function GeneralBenefitApplication({
   benefitId,
@@ -19,6 +20,7 @@ export default function GeneralBenefitApplication({
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
   const [savedRequestId, setSavedRequestId] = useState<number | null>(null);
+  const [savedRequestDate, setSavedRequestDate] = useState<string | null>(null);
   const [toast, setToast] = useState<ApplicationToast>({ visible: false, message: '', type: 'error' });
   const [form, setForm] = useState({
     applicantName: user ? `${user.firstName} ${user.lastName}`.trim() : '',
@@ -60,6 +62,7 @@ export default function GeneralBenefitApplication({
       await AsyncStorage.setItem('@aurea_benefit_applications', JSON.stringify([...existing, application]));
 
       setSavedRequestId(application.id);
+      setSavedRequestDate(application.createdAt);
     } catch (error) {
       setToast({
         visible: true,
@@ -74,11 +77,15 @@ export default function GeneralBenefitApplication({
   if (savedRequestId !== null) {
     return (
       <ApplicationLayout key="saved-request" label={label} toast={toast} hideToast={() => setToast((prev) => ({ ...prev, visible: false }))} requiresEligibility={false}>
-        <Text style={s.formCaption} accessibilityRole="alert">Naka-save na ang request mo sa device na ito.</Text>
-        <Text selectable style={s.label}>Local reference · {savedRequestId}</Text>
-        <TouchableOpacity style={s.submitButton} accessibilityRole="button" onPress={() => router.back()}>
-          <Text style={s.submitText}>Tapos na</Text>
-        </TouchableOpacity>
+        <ServiceReceiptCard title={label} status="Saved" statusLabel="Naka-save sa device" reference={savedRequestId} date={savedRequestDate} details={[
+          { label: 'Applicant', value: form.applicantName },
+          { label: 'Contact number', value: form.contactNumber },
+        ]}>
+          <Text style={s.formCaption}>Naka-save ang request na ito sa device na ito.</Text>
+          <TouchableOpacity style={s.submitButton} accessibilityRole="button" onPress={() => router.back()}>
+            <Text style={s.submitText}>Tapos na</Text>
+          </TouchableOpacity>
+        </ServiceReceiptCard>
       </ApplicationLayout>
     );
   }

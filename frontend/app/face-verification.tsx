@@ -24,10 +24,10 @@ import {
   requiresFaceVerification,
   verifyFace,
   enrollFace,
-  getUser,
   MultiAngleImages,
 } from '../lib/authApi';
 import { useAuth } from '../context/AuthContext';
+import { consumeFaceEnrollmentChallenge } from '../lib/faceEnrollmentChallenge';
 
 // ---------------------------------------------------------------------------
 // Design Tokens & Colors
@@ -91,6 +91,15 @@ export default function FaceVerificationScreen() {
   const [confidenceScore, setConfidenceScore] = useState<number | null>(null);
   const [livenessPassed, setLivenessPassed] = useState<boolean | null>(null);
   const [retryCountdown, setRetryCountdown] = useState<number | null>(null);
+  const [faceEnrollmentToken, setFaceEnrollmentToken] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    consumeFaceEnrollmentChallenge()
+      .then((token) => { if (active) setFaceEnrollmentToken(token); })
+      .catch(() => { if (active) setFaceEnrollmentToken(null); });
+    return () => { active = false; };
+  }, []);
 
   // Stored multi-angle captures (base64)
   const [capturedImages, setCapturedImages] = useState<{
@@ -195,25 +204,12 @@ export default function FaceVerificationScreen() {
     ).start();
   }, [pulseAnim, scanAnim, arrowAnim, ringRotateAnim]);
 
-  // Check enrollment state if initialAvatar was empty
+  // Login supplies the saved avatar URL; an empty value means enrollment is needed.
   useEffect(() => {
     if (!faceVerificationRequired) {
       router.replace(isAdministrativeRole(userRole) ? '/admin-dashboard' : '/(tabs)');
-      return;
     }
-
-    if (userId && !initialAvatar && params.isEnrollment !== 'true') {
-      getUser(userId)
-        .then(({ user }) => {
-          if (user.avatarUrl || user.profilePhoto) {
-            setHasRegisteredFace(true);
-          } else {
-            setHasRegisteredFace(false);
-          }
-        })
-        .catch(() => undefined);
-    }
-  }, [faceVerificationRequired, initialAvatar, params.isEnrollment, router, userId, userRole]);
+  }, [faceVerificationRequired, router, userRole]);
 
   // Request camera permissions on mount
   useEffect(() => {
@@ -306,9 +302,13 @@ export default function FaceVerificationScreen() {
 
     try {
       if (!hasRegisteredFace) {
+        if (!faceEnrollmentToken) {
+          throw new Error('Face enrollment timed out. Please log in again to continue.');
+        }
         // First-Time Biometric Enrollment Mode using Center Face
         const enrollRes = await enrollFace({
           userId,
+          faceEnrollmentToken,
           image: captures.center,
           mimeType: 'image/jpeg',
         });

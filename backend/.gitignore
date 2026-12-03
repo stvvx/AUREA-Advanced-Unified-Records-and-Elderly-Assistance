@@ -12,3 +12,7 @@ __pycache__/
 .pytest_cache/
 tts_cache/
 .cache/
+
+# Local databases may contain personal profiles and private conversations.
+*.db
+*.db-*

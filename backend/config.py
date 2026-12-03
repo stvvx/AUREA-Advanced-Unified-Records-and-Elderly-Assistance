@@ -52,6 +52,11 @@ class Config:
         os.environ.get("SUPABASE_STORAGE_BUCKET", "avatars").strip() or "avatars"
     )
 
+    SUPABASE_DOCUMENTS_BUCKET: str = (
+        os.environ.get("SUPABASE_DOCUMENTS_BUCKET", "senior-documents").strip()
+        or "senior-documents"
+    )
+
     # ── AI / Gemini ───────────────────────────────────────────────────────────
     GEMINI_API_KEY: str = os.environ.get("GEMINI_API_KEY", "").strip()
 

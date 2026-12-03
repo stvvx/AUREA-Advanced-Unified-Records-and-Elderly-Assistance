@@ -1,5 +1,36 @@
 # AUREA backend
 
+## Private birth certificate storage
+
+Keep `SUPABASE_STORAGE_BUCKET=avatars` public for profile photos. Set
+`SUPABASE_DOCUMENTS_BUCKET=senior-documents` for birth certificates, and create
+that bucket as private in Supabase. The Flask service uses its service-role key
+to upload and creates 15-minute signed links only for the signed-in user's own
+profile. Do not add `anon` or `authenticated` Storage policies for this bucket.
+
+For an existing project, run this in the Supabase SQL editor:
+
+```sql
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('senior-documents', 'senior-documents', false)
+ON CONFLICT (id) DO UPDATE SET public = false;
+```
+
+Then set `SUPABASE_DOCUMENTS_BUCKET=senior-documents` in the backend deployment
+environment and restart the API. Migrate certificates that were previously
+stored in the public `avatars` bucket from PowerShell in the repository root:
+
+```powershell
+python .\backend\scripts\migrate_public_birth_certificates.py
+python .\backend\scripts\migrate_public_birth_certificates.py --apply
+```
+
+The first command lists the matching records without changing anything. The
+`--apply` command copies each supported file to the private bucket, verifies the
+copy, updates its `users.birth_certificate` value to a storage path, and then
+deletes the old public object. Leave `--keep-public-copy` off to remove the
+exposure. Keep the bucket public setting unchanged for avatars.
+
 ## Email notifications
 
 Configure the SMTP relay in `backend/.env` using a sender verified by your provider.

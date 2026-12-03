@@ -220,7 +220,7 @@ export default function AssistantScreen() {
 
     const greetingText = `Magandang araw po${
       fullName ? `, ${fullName}` : ''
-    }! Ako po si Lolo Aurea, ang inyong 3D AI companion sa AUREA. Nandito po ako upang ipaliwanag ang mga serbisyo sa Pateros. Magsalita lamang po kayo, nakikinig po ako.`;
+    }! Ako po si Lolo Pat, ang inyong companion sa AUREA. Nandito po ako upang ipaliwanag ang mga serbisyo sa Pateros. Magsalita lamang po kayo, nakikinig po ako.`;
 
     setCurrentSpeech(greetingText);
 
@@ -292,7 +292,7 @@ export default function AssistantScreen() {
     setCurrentEmotion(topic.emotion || 'happy');
 
     setCurrentSpeech(
-      'Sandali lang po, inihahanda ni Lolo Aurea ang sagot...'
+      'Sandali lang po, inihahanda ni Lolo Pat ang sagot...'
     );
 
     // Send the AI request immediately; avoid a competing TTS request.
@@ -352,7 +352,7 @@ export default function AssistantScreen() {
     setCurrentEmotion('thinking');
 
     setCurrentSpeech(
-      'Sandali lang po, iniisip ni Lolo Aurea ang inyong tanong...'
+      'Sandali lang po, iniisip ni Lolo Pat ang inyong tanong...'
     );
 
     try {
@@ -495,7 +495,7 @@ export default function AssistantScreen() {
             <View style={styles.headerTitleRow}>
 
               <Text style={styles.headerTitle}>
-                Lolo Aurea
+                Lolo Pat
               </Text>
 
               <View style={styles.barongTag}>

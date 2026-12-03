@@ -34,6 +34,7 @@ ACTIVITY_LABELS = {
     "community_post_likes": "community reaction",
 }
 ACTIVITY_ACTIONS = {"POST": "Natanggap na", "PATCH": "Na-update na", "DELETE": "Na-remove na"}
+# Community Forum activity should never generate email notifications.
 STATUS_LABELS = {
     "Pending": "Naghihintay ng review", "Under Review": "Nire-review na",
     "Eligible": "Qualified", "Ineligible": "Hindi qualified", "Approved": "Approved na",
@@ -312,6 +313,7 @@ def notify_activity(method, table, rows, *, owner_id=None, changes=None, previou
         if row.get("id") and method != "DELETE":
             lines.append(f"Reference: {row['id']}")
         lines.append("Buksan ang AUREA para makita ang buong details.")
-        notify_user(row.get("user_id") or owner_id, subject, "\n".join(lines),
-                    requirements=service_requirements(table, row.get("request_type")) if method != "DELETE" else ())
+        if not table.startswith("community_"):
+            notify_user(row.get("user_id") or owner_id, subject, "\n".join(lines),
+                        requirements=service_requirements(table, row.get("request_type")) if method != "DELETE" else ())
         notify_push_and_sms(row.get("user_id") or owner_id, subject, "\n".join(lines))

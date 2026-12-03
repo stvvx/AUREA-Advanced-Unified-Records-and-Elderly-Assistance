@@ -139,10 +139,10 @@ export default function ChatScreen() {
 
   // ── 1. Poll threads for Admin ─────────────────────────────────────────────
   const loadThreads = async () => {
-    if (!isAdmin || threadsInFlight.current) return;
+    if (!isAdmin || !user?.token || threadsInFlight.current) return;
     threadsInFlight.current = true;
     try {
-      const data = await fetchChatThreads();
+      const data = await fetchChatThreads(user.token);
       setThreads(data);
       setThreadError(false);
     } catch {
@@ -160,13 +160,13 @@ export default function ChatScreen() {
 
     const interval = setInterval(loadThreads, 3000);
     return () => clearInterval(interval);
-  }, [isAdmin]);
+  }, [isAdmin, user?.token]);
 
   // ── 2. Poll messages for active conversation ──────────────────────────────
   const loadMessages = async () => {
-    if (!activeUserId) return;
+    if (!activeUserId || !user?.token) return;
     try {
-      const msgs = await fetchChatMessages(activeUserId, userRole);
+      const msgs = await fetchChatMessages(activeUserId, user.token);
       setMessages(msgs);
     } catch (err) {
       console.warn('[Chat] Failed to load messages:', err);
@@ -174,7 +174,7 @@ export default function ChatScreen() {
   };
 
   useEffect(() => {
-    if (!activeUserId) {
+    if (!activeUserId || !user?.token) {
       setLoadingMessages(false);
       return;
     }
@@ -184,12 +184,12 @@ export default function ChatScreen() {
 
     const interval = setInterval(loadMessages, 2500);
     return () => clearInterval(interval);
-  }, [activeUserId]);
+  }, [activeUserId, user?.token]);
 
   // ── 3. Send message handler ───────────────────────────────────────────────
   const handleSend = async (textToSend?: string) => {
     const text = (textToSend ?? inputText).trim();
-    if (!text || !activeUserId || !user?.id) return;
+    if (!text || !activeUserId || !user?.id || !user.token) return;
 
     const senderName = [user.firstName, user.lastName].filter(Boolean).join(' ') || (isAdmin ? 'OSCA Admin' : 'Senior Citizen');
     const optimisticMsg: ChatMessage = {
@@ -211,10 +211,8 @@ export default function ChatScreen() {
     setSending(true);
     try {
       await sendChatMessage({
+        token: user.token,
         userId: activeUserId,
-        senderId: user.id,
-        senderRole: isAdmin ? 'osca admin' : 'user',
-        senderName,
         message: text,
       });
       await loadMessages();

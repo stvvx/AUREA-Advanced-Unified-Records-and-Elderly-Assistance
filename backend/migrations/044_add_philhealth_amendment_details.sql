@@ -1,0 +1,16 @@
+ALTER TABLE public.philhealth_applications
+  ADD COLUMN amendment_change_name BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN amendment_correct_birth_date BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN amendment_correct_sex BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN amendment_change_civil_status BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN amendment_update_personal_info BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN amendment_name_from TEXT,
+  ADD COLUMN amendment_name_to TEXT,
+  ADD COLUMN amendment_birth_date_from TEXT,
+  ADD COLUMN amendment_birth_date_to TEXT,
+  ADD COLUMN amendment_sex_from TEXT,
+  ADD COLUMN amendment_sex_to TEXT,
+  ADD COLUMN amendment_civil_status_from TEXT,
+  ADD COLUMN amendment_civil_status_to TEXT,
+  ADD COLUMN amendment_personal_info_from TEXT,
+  ADD COLUMN amendment_personal_info_to TEXT;

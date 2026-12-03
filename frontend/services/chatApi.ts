@@ -23,9 +23,11 @@ export type ChatThread = {
   unreadCount: number;
 };
 
-export async function fetchChatMessages(userId: number, readerRole: string = 'user'): Promise<ChatMessage[]> {
+export async function fetchChatMessages(userId: number, token: string): Promise<ChatMessage[]> {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/chat/messages?userId=${userId}&readerRole=${encodeURIComponent(readerRole)}`);
+    const res = await fetch(`${API_BASE_URL}/api/chat/messages?userId=${userId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
     if (!res.ok) {
       throw new Error(`Failed to load messages (${res.status})`);
     }
@@ -38,17 +40,15 @@ export async function fetchChatMessages(userId: number, readerRole: string = 'us
 }
 
 export async function sendChatMessage(params: {
+  token: string;
   userId: number;
-  senderId: number;
-  senderRole: string;
-  senderName: string;
   message: string;
 }): Promise<ChatMessage | null> {
   try {
     const res = await fetch(`${API_BASE_URL}/api/chat/messages`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${params.token}` },
+      body: JSON.stringify({ userId: params.userId, message: params.message }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -62,11 +62,14 @@ export async function sendChatMessage(params: {
   }
 }
 
-export async function fetchChatThreads(): Promise<ChatThread[]> {
+export async function fetchChatThreads(token: string): Promise<ChatThread[]> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
-    const res = await fetch(`${API_BASE_URL}/api/chat/threads`, { signal: controller.signal });
+    const res = await fetch(`${API_BASE_URL}/api/chat/threads`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
     if (!res.ok) throw new Error('Could not load conversations. Please try again.');
     const data = await res.json();
     return data.threads ?? [];
@@ -75,13 +78,11 @@ export async function fetchChatThreads(): Promise<ChatThread[]> {
   }
 }
 
-export async function fetchUnreadCount(userId?: number, role: string = 'user'): Promise<number> {
+export async function fetchUnreadCount(token: string): Promise<number> {
   try {
-    const query = new URLSearchParams();
-    query.set('role', role);
-    if (userId) query.set('userId', userId.toString());
-
-    const res = await fetch(`${API_BASE_URL}/api/chat/unread-count?${query.toString()}`);
+    const res = await fetch(`${API_BASE_URL}/api/chat/unread-count`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
     if (!res.ok) return 0;
     const data = await res.json();
     return data.unreadCount ?? 0;

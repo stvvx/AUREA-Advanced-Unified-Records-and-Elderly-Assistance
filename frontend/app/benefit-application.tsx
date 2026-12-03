@@ -7,6 +7,7 @@ import BirthdayBenefitApplication from '../components/applications/BirthdayBenef
 import CheckupApplication from '../components/applications/CheckupApplication';
 import GeneralBenefitApplication from '../components/applications/GeneralBenefitApplication';
 import OscaDocumentApplication from '../components/OscaDocumentApplication';
+import PhilHealthApplication from '../components/PhilHealthApplication';
 import physicalId from '../components/applications/osca/osca-physical-id';
 import philHealth from '../components/applications/osca/osca-philhealth';
 import socialPension from '../components/applications/osca/osca-social-pension';
@@ -30,10 +31,18 @@ export default function BenefitApplicationScreen() {
       <BirthdayBenefitTracker
         key={user.id}
         userId={user.id}
-        renderForm={(onBirthdaySubmitted) => <BirthdayBenefitApplication onBirthdaySubmitted={onBirthdaySubmitted} />}
+        token={user.token ?? ''}
+        renderForm={(onBirthdaySubmitted, canApply, eligibilityMessage) => (
+          <BirthdayBenefitApplication
+            onBirthdaySubmitted={onBirthdaySubmitted}
+            canApply={canApply}
+            eligibilityMessage={eligibilityMessage}
+          />
+        )}
       />
     );
   }
+  if (benefitId === 'philhealth') return <PhilHealthApplication key={`${user?.id}:philhealth`} />;
   const oscaOptions = benefitId ? oscaApplications.get(benefitId) : undefined;
   if (oscaOptions) return <OscaDocumentApplication key={`${user?.id}:${benefitId}`} options={oscaOptions} />;
   const definition = getBenefitById(benefitId);

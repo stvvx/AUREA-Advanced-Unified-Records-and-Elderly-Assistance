@@ -72,6 +72,50 @@ def upload_benefit_document(user_id: int, document_type: str, image_b64: str, mi
     return f"{Config.SUPABASE_URL}/storage/v1/object/public/{Config.SUPABASE_STORAGE_BUCKET}/{file_path}"
 
 
+def require_benefit_user(user_id=None, admin=False):
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer":
+        token = ""
+    profile, auth_error = authenticated_user_from_token(token, _supabase)
+    if auth_error:
+        message, status = auth_error
+        return None, (jsonify({"success": False, "error": message}), status)
+    role = str(profile.get("role") or "user").strip().lower()
+    if admin and role not in {"osca admin", "super admin"}:
+        return None, (jsonify({"success": False, "error": "Administrator access is required."}), 403)
+    if user_id is not None and int(profile.get("id") or 0) != int(user_id):
+        return None, (jsonify({"success": False, "error": "You can only access your own applications."}), 403)
+    return profile, None
+
+
+def signed_birth_certificate(value):
+    if not value:
+        return None
+    value = str(value)
+    if value.startswith(("http://", "https://")):
+        return value  # Legacy public URL; remove it by running the migration script.
+    response = requests.post(
+        f"{Config.SUPABASE_URL}/storage/v1/object/sign/{Config.SUPABASE_DOCUMENTS_BUCKET}/{value.lstrip('/')}",
+        headers={
+            "apikey": Config.SUPABASE_SERVICE_ROLE_KEY,
+            "Authorization": f"Bearer {Config.SUPABASE_SERVICE_ROLE_KEY}",
+            "Content-Type": "application/json",
+        },
+        json={"expiresIn": 900},
+        timeout=15,
+    )
+    if not response.ok:
+        raise RuntimeError("Could not create a private birth certificate link.")
+    signed_path = response.json().get("signedURL") or response.json().get("signedUrl")
+    if not signed_path:
+        raise RuntimeError("Storage returned no signed document link.")
+    if signed_path.startswith(("http://", "https://")):
+        return signed_path
+    if signed_path.startswith("/object/"):
+        signed_path = "/storage/v1" + signed_path
+    return f"{Config.SUPABASE_URL}{signed_path if signed_path.startswith('/') else '/' + signed_path}"
+
+
 def classify_benefit_type(date_of_birth: str) -> str | None:
     try:
         normalized_date = str(date_of_birth or "").strip()
@@ -111,16 +155,25 @@ def missing_schema_column(error: Exception) -> str | None:
 
 
 def birthday_benefit_milestone(dob, on_date=None):
+    age = birthday_age(dob, on_date)
+    return next((milestone for milestone in (100, 95, 90, 85, 80) if age is not None and age >= milestone), None)
+
+
+def birthday_age(dob, on_date=None):
     try:
         try:
             birth = datetime.strptime(str(dob).strip(), "%Y-%m-%d").date()
         except ValueError:
             birth = datetime.strptime(str(dob).strip(), "%m/%d/%Y").date()
         today = date.fromisoformat(str(on_date)[:10]) if on_date else date.today()
-        age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
-        return next((milestone for milestone in (100, 95, 90, 85, 80) if age >= milestone), None)
+        return today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
     except (ValueError, TypeError):
         return None
+
+
+def qualifying_birthday_milestone(dob, on_date=None):
+    age = birthday_age(dob, on_date)
+    return age if age in (80, 85, 90, 95, 100) else None
 
 
 def application_milestone(application, dob):
@@ -138,7 +191,12 @@ def birthday_application_eligibility(dob, applications, reviewed_ids):
     # The tracking view and feedback requirement both refer to the latest application.
     if applications and str(applications[0].get("id")) not in reviewed_ids:
         return {"can_apply": False, "benefit_type": benefit_type, "message": "Magbigay muna ng feedback tungkol sa na-release na benefit bago mag-apply ulit."}
-    milestone = birthday_benefit_milestone(dob)
+    milestone = qualifying_birthday_milestone(dob)
+    if milestone is None:
+        age = birthday_age(dob)
+        next_age = next((value for value in (80, 85, 90, 95, 100) if age is not None and value > age), None)
+        message = f"Maaari kang mag-apply sa Birthday Benefits kapag eksaktong edad {next_age} ka na." if next_age else "Ang mga qualifying age para sa Birthday Benefits ay 80, 85, 90, 95, at 100 lamang."
+        return {"can_apply": False, "benefit_type": benefit_type, "message": message}
     if any(application_milestone(item, dob) == milestone for item in applications):
         next_age = {80: 85, 85: 90, 90: 95, 95: 100}.get(milestone)
         message = f"Puwede kang mag-apply ulit sa Birthday Benefits kapag edad {next_age} ka na." if next_age else "Nakapag-apply ka na para sa Centenarian benefit."
@@ -236,7 +294,7 @@ def create_benefit_application():
     payload["user_id"] = user_id
     payload["osca_id_number"] = format_senior_id({**profile, "id": user_id})
     payload["benefit_type"] = benefit_type
-    payload["benefit_milestone"] = birthday_benefit_milestone(date_of_birth)
+    payload["benefit_milestone"] = qualifying_birthday_milestone(date_of_birth)
     profile_birth_certificate = (
         profile.get("birth_certificate")
         or profile.get("birthcert")
@@ -312,6 +370,10 @@ def list_admin_benefit_applications():
     if request.method == "OPTIONS":
         return ("", 204)
 
+    _, auth_error = require_benefit_user(admin=True)
+    if auth_error:
+        return auth_error
+
     try:
         applications = _supabase(
             "GET",
@@ -330,12 +392,13 @@ def list_admin_benefit_applications():
     result = []
     for application in applications:
         user = user_map.get(str(application.get("user_id")), {})
-        birth_cert_url = (
+        birth_cert_value = (
             user.get("birth_certificate")
             or user.get("birthcert")
             or user.get("birthCertificate")
             or None
         )
+        birth_cert_url = signed_birth_certificate(birth_cert_value)
         valid_id_url = (
             user.get("valid_id")
             or user.get("valid_id_url")
@@ -391,13 +454,19 @@ def list_admin_benefit_applications():
             },
         })
 
-    return jsonify({"success": True, "applications": result}), 200
+    response = jsonify({"success": True, "applications": result})
+    response.headers["Cache-Control"] = "no-store"
+    return response, 200
 
 
 @benefit_applications_bp.route("/user/<int:user_id>", methods=["GET", "OPTIONS"])
 def get_user_benefit_applications(user_id: int):
     if request.method == "OPTIONS":
         return ("", 204)
+
+    _, auth_error = require_benefit_user(user_id=user_id)
+    if auth_error:
+        return auth_error
 
     try:
         applications = _supabase(
@@ -423,6 +492,10 @@ def get_user_benefit_applications(user_id: int):
 def update_admin_benefit_application(application_id: str):
     if request.method == "OPTIONS":
         return ("", 204)
+
+    _, auth_error = require_benefit_user(admin=True)
+    if auth_error:
+        return auth_error
 
     data = request.get_json(silent=True) or {}
     try:

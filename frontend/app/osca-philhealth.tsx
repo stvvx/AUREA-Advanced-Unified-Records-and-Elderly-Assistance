@@ -1,6 +1,6 @@
 import React from 'react';
-import OscaDocumentQueue from '../components/OscaDocumentQueue';
+import PhilHealthManagement from '../components/PhilHealthManagement';
 
 export default function OscaPhilHealthScreen() {
-  return <OscaDocumentQueue service="philhealth" title="PhilHealth coverage requests" />;
+  return <PhilHealthManagement />;
 }

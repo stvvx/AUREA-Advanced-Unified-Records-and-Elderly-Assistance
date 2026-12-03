@@ -8,6 +8,10 @@ const { getDefaultConfig } = require('expo/metro-config');
 
 const config = getDefaultConfig(__dirname);
 
+// Serialize transforms on Windows to avoid exhausting file handles while
+// Metro reads cached transform files from the temp directory.
+config.maxWorkers = 1;
+
 // Add .glb and .html to the list of asset extensions so Metro bundles them
 config.resolver.assetExts.push('glb', 'gltf', 'html', 'bin', 'hdr');
 

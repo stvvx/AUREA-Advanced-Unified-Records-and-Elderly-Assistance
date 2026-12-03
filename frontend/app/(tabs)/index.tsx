@@ -21,9 +21,10 @@ import { Text, TextInput } from '../../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { getProfileCompletion } from '../../lib/profileCompletion';
+import { getUser } from '../../lib/authApi';
 import Toast from '../../components/Toast';
 import { BENEFIT_ITEMS, type BenefitDefinition } from '../../data/benefits';
 import { emergencyBenefit } from '../../data/benefits/emergency';
@@ -277,21 +278,36 @@ export default function DashboardScreen() {
   const [reviewRating, setReviewRating] = React.useState(0);
   const [reviewComments, setReviewComments] = React.useState('');
   const [reviewSaving, setReviewSaving] = React.useState(false);
+  const [dashboardProfile, setDashboardProfile] = React.useState<any>(null);
   const displayedUnreadChatCount = user?.id ? unreadChatCount : 0;
+  useFocusEffect(React.useCallback(() => {
+    let active = true;
+    if (!user?.id || !user.token) {
+      setDashboardProfile(null);
+      return () => { active = false; };
+    }
+    void getUser(user.id, user.token)
+      .then(({ user: profile }) => { if (active) setDashboardProfile(profile); })
+      .catch(() => { if (active) setDashboardProfile(null); });
+    return () => { active = false; };
+  }, [user?.id, user?.token]));
+
   const missingProfileFields = React.useMemo(() => {
     if (!user) return [];
-    return getProfileCompletion(user).filter(({ done }) => !done).map(({ label }) => label);
-  }, [user]);
+    const currentProfile = dashboardProfile?.id === user.id ? dashboardProfile : user;
+    return getProfileCompletion(currentProfile).filter(({ done }) => !done).map(({ label }) => label);
+  }, [user, dashboardProfile]);
 
   React.useEffect(() => {
-    if (!user?.id) {
+    if (!user?.id || !user.token) {
       return;
     }
 
+    const sessionToken = user.token;
     let active = true;
 
     const checkUnread = async () => {
-      const count = await fetchUnreadCount(user.id, user.role || 'user');
+      const count = await fetchUnreadCount(sessionToken);
       if (active) {
         setUnreadChatCount(count);
       }
@@ -304,7 +320,7 @@ export default function DashboardScreen() {
       active = false;
       clearInterval(interval);
     };
-  }, [user?.id, user?.role]);
+  }, [user?.id, user?.token]);
 
   const filteredBenefits = React.useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -595,6 +611,20 @@ export default function DashboardScreen() {
                       </View>
                     ))}
                   <View style={s.headerMenuDivider} />
+                  <TouchableOpacity
+                    style={[s.headerMenuItem, webPointer]}
+                    onPress={() => {
+                      setMenuOpen(false);
+                      router.push('/service-history');
+                    }}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open service history"
+                  >
+                    <Ionicons name="time-outline" size={18} color={C.ink} />
+                    <Text style={s.headerMenuText}>History</Text>
+                  </TouchableOpacity>
+                  <View style={s.headerMenuDivider} />
                   {user.role === 'user' && (
                     <>
                       <TouchableOpacity
@@ -880,7 +910,7 @@ export default function DashboardScreen() {
                   onPress={() => router.push('/assistant')}
                   activeOpacity={0.88}
                   accessibilityRole="button"
-                  accessibilityLabel="Lolo Aurea AI Assistant"
+                  accessibilityLabel="Lolo Pat AI Assistant"
                 >
                   <LinearGradient
                     colors={[C.aiSoft, dark ? '#172133' : '#F8FAFF']}
@@ -892,7 +922,7 @@ export default function DashboardScreen() {
                       <MaterialCommunityIcons name="creation" size={28} color={C.white} />
                     </View>
                     <View style={{ flex: 1 }}>
-                      <Text style={s.aiTitle}>Lolo Aurea AI</Text>
+                      <Text style={s.aiTitle}>Lolo Pat AI</Text>
                       <Text style={s.aiDesc}>Ask about benefits and services. Get help in simple words.</Text>
                     </View>
                     <View style={s.aiArrow}>

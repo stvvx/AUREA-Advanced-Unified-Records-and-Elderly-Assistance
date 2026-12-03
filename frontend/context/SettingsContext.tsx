@@ -31,9 +31,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       .then((stored) => {
         if (!active || !stored) return;
         const parsed = JSON.parse(stored) as Partial<Preferences> | null;
-        const theme = parsed?.theme === 'light' || parsed?.theme === 'dark' ? parsed.theme : DEFAULTS.theme;
-        const language = parsed?.language === 'filipino' ? 'filipino' : DEFAULTS.language;
-        const fontSize = parsed?.fontSize === 'large' || parsed?.fontSize === 'extraLarge'
+        const theme = parsed?.theme === 'system' || parsed?.theme === 'light' || parsed?.theme === 'dark'
+          ? parsed.theme : DEFAULTS.theme;
+        const language = parsed?.language === 'english' || parsed?.language === 'filipino'
+          ? parsed.language : DEFAULTS.language;
+        const fontSize = parsed?.fontSize === 'standard' || parsed?.fontSize === 'large' || parsed?.fontSize === 'extraLarge'
           ? parsed.fontSize : DEFAULTS.fontSize;
         setPreferences({ theme, language, fontSize });
         if (Platform.OS !== 'web') Appearance.setColorScheme(theme === 'system' ? 'unspecified' : theme);

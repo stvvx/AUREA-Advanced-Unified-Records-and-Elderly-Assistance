@@ -28,11 +28,40 @@ import requests
 
 from config import Config
 from services.memory_service import _supabase
+from services.user_sessions import authenticated_user_from_token
 
 osca_chat_bp = Blueprint("osca_chat", __name__, url_prefix="/api/chat")
 
 TABLE_NAME = "osca_chat_messages"
 DB_PATH = Path(__file__).resolve().parent.parent / "osca_chat.db"
+CHAT_ADMIN_ROLES = {"osca admin", "super admin"}
+RESIDENT_ROLES = {"user", "senior", "senior citizen"}
+
+
+def _authenticated_user():
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer":
+        token = ""
+    try:
+        user, error = authenticated_user_from_token(token, _supabase)
+    except Exception:
+        return None, (jsonify({"message": "Could not verify your session. Please try again."}), 503)
+    if error:
+        message, status = error
+        return None, (jsonify({"message": message}), status)
+    return user, None
+
+
+def _is_chat_admin(user):
+    return str(user.get("role") or "user").strip().lower() in CHAT_ADMIN_ROLES
+
+
+def _positive_int(value):
+    try:
+        parsed = int(value)
+        return parsed if parsed > 0 else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _get_local_db():
@@ -121,18 +150,25 @@ def messages():
     if request.method == "OPTIONS":
         return ("", 204)
 
+    requester, auth_error = _authenticated_user()
+    if auth_error:
+        return auth_error
+    is_admin = _is_chat_admin(requester)
+    requester_role = str(requester.get("role") or "user").strip().lower()
+    if not is_admin and requester_role not in RESIDENT_ROLES:
+        return jsonify({"message": "You do not have permission to use OSCA chat."}), 403
+
     # ── GET: Fetch messages for a specific user thread ──────────────────────
     if request.method == "GET":
         user_id_raw = request.args.get("userId")
         if not user_id_raw:
             return jsonify({"message": "userId query parameter is required."}), 400
 
-        try:
-            user_id = int(user_id_raw)
-        except ValueError:
+        user_id = _positive_int(user_id_raw)
+        if user_id is None:
             return jsonify({"message": "Invalid userId."}), 400
-
-        reader_role = (request.args.get("readerRole") or "user").strip().lower()
+        if not is_admin and user_id != int(requester["id"]):
+            return jsonify({"message": "You can only access your own conversation."}), 403
 
         # Try Supabase first
         data = None
@@ -161,7 +197,7 @@ def messages():
                 data = [_serialize_message(r) for r in cursor.fetchall()]
 
         # Trigger background read receipt marking
-        if reader_role in ("osca admin", "super admin", "admin"):
+        if is_admin:
             _mark_as_read(user_id, "admin_inbound")
         else:
             _mark_as_read(user_id, "user_inbound")
@@ -170,20 +206,21 @@ def messages():
 
     # ── POST: Send a new message ────────────────────────────────────────────
     body = request.get_json(silent=True) or {}
-    user_id = body.get("userId")
-    sender_id = body.get("senderId")
-    sender_role = (body.get("senderRole") or "user").strip().lower()
-    sender_name = (body.get("senderName") or "").strip()
-    message_text = (body.get("message") or "").strip()
+    user_id = _positive_int(body.get("userId"))
+    message_text = body.get("message")
+    if user_id is None or not isinstance(message_text, str) or not message_text.strip():
+        return jsonify({"message": "A valid userId and message are required."}), 400
+    message_text = message_text.strip()
+    if len(message_text) > 4000:
+        return jsonify({"message": "Messages must be 4,000 characters or fewer."}), 400
+    if not is_admin and user_id != int(requester["id"]):
+        return jsonify({"message": "You can only message OSCA in your own conversation."}), 403
 
-    if not user_id or not sender_id or not message_text:
-        return jsonify({"message": "userId, senderId, and message are required."}), 400
-
-    try:
-        user_id = int(user_id)
-        sender_id = int(sender_id)
-    except ValueError:
-        return jsonify({"message": "Invalid userId or senderId."}), 400
+    sender_id = int(requester["id"])
+    sender_role = "osca admin" if is_admin else "user"
+    sender_name = " ".join(filter(None, [requester.get("first_name"), requester.get("last_name")]))
+    if not sender_name:
+        sender_name = "OSCA Admin" if is_admin else "Senior Citizen"
 
     msg_id = str(uuid.uuid4())
     created_at = datetime.now(timezone.utc).isoformat()
@@ -230,6 +267,12 @@ def threads():
     """Returns conversation summaries grouped by senior citizen for OSCA Admin."""
     if request.method == "OPTIONS":
         return ("", 204)
+
+    requester, auth_error = _authenticated_user()
+    if auth_error:
+        return auth_error
+    if not _is_chat_admin(requester):
+        return jsonify({"message": "Administrator access is required."}), 403
 
     rows = None
     try:
@@ -312,8 +355,15 @@ def unread_count():
     if request.method == "OPTIONS":
         return ("", 204)
 
-    role = (request.args.get("role") or "user").strip().lower()
-    user_id_raw = request.args.get("userId")
+    requester, auth_error = _authenticated_user()
+    if auth_error:
+        return auth_error
+    is_admin = _is_chat_admin(requester)
+    requester_role = str(requester.get("role") or "user").strip().lower()
+    if not is_admin and requester_role not in RESIDENT_ROLES:
+        return jsonify({"message": "You do not have permission to use OSCA chat."}), 403
+
+    user_id = int(requester["id"])
 
     # Try Supabase first
     try:
@@ -321,12 +371,9 @@ def unread_count():
             "read": "eq.false",
             "select": "id",
         }
-        if role in ("osca admin", "super admin", "admin"):
+        if is_admin:
             params["sender_role"] = "eq.user"
         else:
-            if not user_id_raw:
-                return jsonify({"unreadCount": 0}), 200
-            user_id = int(user_id_raw)
             params["user_id"] = f"eq.{user_id}"
             params["sender_role"] = "neq.user"
 
@@ -339,12 +386,9 @@ def unread_count():
     # Fallback to local DB
     try:
         with _get_local_db() as conn:
-            if role in ("osca admin", "super admin", "admin"):
+            if is_admin:
                 cursor = conn.execute("SELECT COUNT(*) FROM osca_chat_messages WHERE sender_role = 'user' AND read = 0")
             else:
-                if not user_id_raw:
-                    return jsonify({"unreadCount": 0}), 200
-                user_id = int(user_id_raw)
                 cursor = conn.execute(
                     "SELECT COUNT(*) FROM osca_chat_messages WHERE user_id = ? AND sender_role != 'user' AND read = 0",
                     (user_id,),

@@ -96,6 +96,7 @@ function AppNavigator() {
             <Stack.Screen name="face-verification" options={{ headerShown: false }} />
             <Stack.Screen name="register" options={{ headerShown: false }} />
             <Stack.Screen name="profile" options={{ headerShown: false }} />
+            <Stack.Screen name="service-history" options={{ headerShown: false }} />
             <Stack.Screen name="chat" options={{ headerShown: false }} />
             <Stack.Screen name="forum" options={{ headerShown: false }} />
             <Stack.Screen name="digital-id" options={{ headerShown: false }} />
@@ -117,6 +118,7 @@ function AppNavigator() {
             <Stack.Screen name="admin-dashboard" options={{ headerShown: false }} />
             <Stack.Screen name="admin-management" options={{ headerShown: false }} />
             <Stack.Screen name="admin-senior-citizens" options={{ headerShown: false }} />
+            <Stack.Screen name="osca-feedback" options={{ headerShown: false }} />
             <Stack.Screen name="admin-records" options={{ headerShown: false }} />
             <Stack.Screen name="admin-community-reports" options={{ headerShown: false }} />
             <Stack.Screen name="admin-benefits" options={{ headerShown: false }} />

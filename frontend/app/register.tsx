@@ -21,6 +21,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import Toast from '../components/Toast';
 import { registerUser, scanSeniorId } from '../lib/authApi';
+import { storeFaceEnrollmentChallenge } from '../lib/faceEnrollmentChallenge';
 import * as ImagePicker from 'expo-image-picker';
 import { File } from 'expo-file-system';
 import { useAuth } from '../context/AuthContext';
@@ -440,6 +441,7 @@ export default function RegisterScreen() {
         password: form.password,
       });
 
+      await storeFaceEnrollmentChallenge(data.faceEnrollmentToken);
       showToast('Account created! Please set up your Biometric Face ID…', 'success');
       setTimeout(() => {
         router.replace({

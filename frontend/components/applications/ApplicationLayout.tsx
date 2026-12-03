@@ -7,6 +7,8 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { getUser } from '../../lib/authApi';
 import Toast from '../Toast';
+import { ServiceHero } from '../ServiceApplicationUI';
+import { PhysicalIdBackButton } from '../PhysicalIdControls';
 
 export function calculateAgeFromDob(dob?: string): string {
   if (!dob) return '';
@@ -78,9 +80,9 @@ export default function ApplicationLayout({
       : 'loading';
 
   useEffect(() => {
-    if (!requiresEligibility || userId === undefined) return;
+    if (!requiresEligibility || userId === undefined || !user?.token) return;
     let active = true;
-    getUser(userId)
+    getUser(userId, user.token)
       .then(({ user: profile }) => {
         if (!active) return;
         if (Number(calculateAgeFromDob(profile.dob)) < 60) {
@@ -99,7 +101,7 @@ export default function ApplicationLayout({
     return () => {
       active = false;
     };
-  }, [requiresEligibility, userId, verificationRetry]);
+  }, [requiresEligibility, userId, user?.token, verificationRetry]);
 
   if ((!user || eligibility !== 'verified') && requiresEligibility) {
     const heading = !user
@@ -159,18 +161,8 @@ export default function ApplicationLayout({
       <Toast visible={toast.visible} message={toast.message} type={toast.type} onHide={hideToast} />
 
       <ScrollView style={s.scroll} contentContainerStyle={s.container} showsVerticalScrollIndicator={false}>
-        <View style={s.headerRow}>
-          <TouchableOpacity
-            style={s.backButton}
-            onPress={() => router.back()}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="Bumalik"
-          >
-            <Ionicons name="arrow-back" size={18} color="#132018" />
-          </TouchableOpacity>
-          <Text style={s.headerTitle}>Mag-apply para sa benefit</Text>
-        </View>
+        <PhysicalIdBackButton onPress={() => router.back()} />
+        <ServiceHero eyebrow="SERVICE APPLICATION" title={label} description="Ilagay ang mga detalye sa form at isumite ito sa OSCA." />
 
         {!user ? (
           <View style={s.lockCard}>
@@ -188,15 +180,7 @@ export default function ApplicationLayout({
             </TouchableOpacity>
           </View>
         ) : (
-          <View style={s.card}>
-            <Text style={s.label}>Napiling benefit</Text>
-            <View style={s.selectedPill}>
-              <Ionicons name="gift-outline" size={16} color="#1F5C3E" />
-              <Text style={s.selectedText}>{label}</Text>
-            </View>
-
-            {children}
-          </View>
+          <View style={s.card}>{children}</View>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -213,10 +197,14 @@ export const s = StyleSheet.create({
     backgroundColor: '#F6F8F2',
   },
   container: {
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
     flexGrow: 1,
-    paddingHorizontal: 20,
-    paddingTop: Platform.OS === 'android' ? 12 : 8,
+    paddingHorizontal: 18,
+    paddingTop: 14,
     paddingBottom: 32,
+    gap: 12,
   },
   headerRow: {
     flexDirection: 'row',

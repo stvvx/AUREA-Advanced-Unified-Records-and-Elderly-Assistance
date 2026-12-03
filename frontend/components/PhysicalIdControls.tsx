@@ -16,18 +16,38 @@ export function PhysicalIdButton({ label, onPress, secondary, disabled }: {
   );
 }
 
+export function PhysicalIdBackButton({ onPress }: { onPress: () => void }) {
+  const styles = usePhysicalIdStyles();
+  return (
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel="Go back" onPress={onPress}
+      style={[styles.backButton, styles.secondary]}>
+      <Text style={styles.backButtonText}>Bumalik</Text>
+    </TouchableOpacity>
+  );
+}
+
 const physicalIdStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#F4F7EE' },
-  content: { width: '100%', maxWidth: 680, alignSelf: 'center', padding: 22, paddingBottom: 48, gap: 16 },
-  title: { fontFamily: 'FraunTitle', fontSize: 32, color: '#132018' },
-  card: { borderRadius: 20, backgroundColor: '#FFFFFF', padding: 16, gap: 12, borderWidth: 1, borderColor: '#D9E4D7' },
-  heading: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 19, color: '#132018' },
-  body: { fontFamily: 'InterBody', fontSize: 15, lineHeight: 22, color: '#35473B' },
+  content: { width: '100%', maxWidth: 680, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 14, paddingBottom: 40, gap: 12 },
+  title: { fontFamily: 'FraunTitle', fontSize: 27, lineHeight: 34, color: '#132018' },
+  card: { borderRadius: 16, backgroundColor: '#FFFFFF', padding: 16, gap: 10, borderWidth: 1, borderColor: '#D9E4D7' },
+  heading: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 17, lineHeight: 23, color: '#132018' },
+  body: { fontFamily: 'InterBody', fontSize: 14, lineHeight: 20, color: '#35473B' },
   error: { fontFamily: 'InterBody', fontSize: 15, color: '#9C3729' },
   choice: { minHeight: 44, justifyContent: 'center' },
-  input: { backgroundColor: '#F4F7EE', borderWidth: 1, borderColor: '#D9E4D7', borderRadius: 12, padding: 12, color: '#132018', fontFamily: 'InterBody' },
-  button: { backgroundColor: '#1F5C3E', borderRadius: 14, padding: 13, minHeight: 44, justifyContent: 'center' },
-  buttonText: { color: '#FFFFFF', fontFamily: 'InterBody', fontWeight: '700', fontSize: 15 },
+  input: { minHeight: 46, backgroundColor: '#F4F7EE', borderWidth: 1, borderColor: '#D9E4D7', borderRadius: 12, padding: 12, color: '#132018', fontFamily: 'InterBody' },
+  eyebrow: { color: '#71857A', fontSize: 11, fontWeight: '700', letterSpacing: 0.7 },
+  referenceBox: { padding: 10, borderRadius: 10, backgroundColor: '#F4F7EE', gap: 3 },
+  statusChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20, backgroundColor: '#E6F0E5' },
+  statusChipText: { color: '#1F5C3E', fontSize: 12, fontWeight: '700' },
+  statusChipPending: { backgroundColor: '#FFF2D6' },
+  statusChipPendingText: { color: '#8A5A00' },
+  statusChipReturned: { backgroundColor: '#FCE9E6' },
+  statusChipReturnedText: { color: '#9C3729' },
+  button: { backgroundColor: '#1F5C3E', borderRadius: 12, padding: 12, minHeight: 44, justifyContent: 'center' },
+  buttonText: { color: '#FFFFFF', fontFamily: 'InterBody', fontWeight: '700', fontSize: 14 },
+  backButton: { alignSelf: 'flex-start', minHeight: 38, borderRadius: 11, paddingHorizontal: 13, justifyContent: 'center' },
+  backButtonText: { color: '#1F5C3E', fontFamily: 'InterBody', fontWeight: '700', fontSize: 14 },
   secondary: { backgroundColor: '#E6F0E5' },
   secondaryText: { color: '#1F5C3E' },
   disabled: { opacity: 0.45 },
@@ -43,8 +63,17 @@ const darkStyles = StyleSheet.create({
   body: { ...physicalIdStyles.body, color: DARK_SURFACES.inkSoft },
   error: { ...physicalIdStyles.error, color: '#FFAB9C' },
   input: { ...physicalIdStyles.input, backgroundColor: DARK_SURFACES.bg, borderColor: DARK_SURFACES.line, color: DARK_SURFACES.ink },
+  eyebrow: { ...physicalIdStyles.eyebrow, color: DARK_SURFACES.inkSoft },
+  referenceBox: { ...physicalIdStyles.referenceBox, backgroundColor: DARK_SURFACES.bg },
+  statusChip: { ...physicalIdStyles.statusChip, backgroundColor: DARK_SURFACES.primarySoft },
+  statusChipText: { ...physicalIdStyles.statusChipText, color: DARK_SURFACES.accent },
+  statusChipPending: { ...physicalIdStyles.statusChipPending, backgroundColor: '#493A1B' },
+  statusChipPendingText: { ...physicalIdStyles.statusChipPendingText, color: '#F1CB78' },
+  statusChipReturned: { ...physicalIdStyles.statusChipReturned, backgroundColor: '#4B2724' },
+  statusChipReturnedText: { ...physicalIdStyles.statusChipReturnedText, color: '#FFAB9C' },
   secondary: { backgroundColor: DARK_SURFACES.primarySoft },
   secondaryText: { color: DARK_SURFACES.accent },
+  backButtonText: { color: DARK_SURFACES.accent },
   document: { ...physicalIdStyles.document, backgroundColor: DARK_SURFACES.bg },
 });
 

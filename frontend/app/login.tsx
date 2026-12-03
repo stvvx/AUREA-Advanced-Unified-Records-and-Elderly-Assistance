@@ -18,6 +18,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import Toast from '../components/Toast';
 import { isAdministrativeRole, loginUser, requiresFaceVerification } from '../lib/authApi';
+import { storeFaceEnrollmentChallenge } from '../lib/faceEnrollmentChallenge';
 import { useAuth } from '../context/AuthContext';
 
 // ---------------------------------------------------------------------------
@@ -124,6 +125,7 @@ export default function LoginScreen() {
           : data.user.requiresFaceVerification ?? requiresFaceVerification(data.user.role);
 
       if (!needsFaceVerification) {
+        await storeFaceEnrollmentChallenge(null);
         await login(data.user);
         showToast('Login successful!', 'success');
         setTimeout(() => {
@@ -132,6 +134,7 @@ export default function LoginScreen() {
         return;
       }
 
+      await storeFaceEnrollmentChallenge(data.user.faceEnrollmentToken);
       showToast('Credentials verified! Please verify your face…', 'success');
 
       setTimeout(() => {

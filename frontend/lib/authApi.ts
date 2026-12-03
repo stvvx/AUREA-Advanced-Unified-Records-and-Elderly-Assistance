@@ -102,11 +102,11 @@ async function request<T>(path: string, body: unknown): Promise<T> {
   return data as T;
 }
 
-export async function registerUser(payload: RegisterPayload): Promise<{ message: string; userId: number }> {
+export async function registerUser(payload: RegisterPayload): Promise<{ message: string; userId: number; faceEnrollmentToken: string }> {
   return request('/api/auth/register', payload);
 }
 
-export async function loginUser(payload: LoginPayload): Promise<{ message: string; user: { id: number; firstName: string; middleName?: string; lastName: string; dob?: string; gender?: string; civilStatus?: string; contact?: string; address?: string; email: string; avatarUrl?: string | null; profilePhoto?: string | null; oscaIdNumber?: string; role?: string; requiresFaceVerification?: boolean; children?: ChildProfile[]; token?: string; tokenExpiresAt?: string } }> {
+export async function loginUser(payload: LoginPayload): Promise<{ message: string; user: { id: number; firstName: string; middleName?: string; lastName: string; dob?: string; placeOfBirth?: string; gender?: string; civilStatus?: string; contact?: string; address?: string; email: string; avatarUrl?: string | null; profilePhoto?: string | null; hasBirthCertificate?: boolean; oscaIdNumber?: string; role?: string; requiresFaceVerification?: boolean; faceEnrollmentToken?: string; children?: ChildProfile[]; token?: string; tokenExpiresAt?: string } }> {
   return request('/api/auth/login', payload);
 }
 
@@ -116,6 +116,7 @@ export type UserProfile = {
   middleName: string;
   lastName: string;
   dob: string;
+  placeOfBirth?: string;
   gender?: string;
   civilStatus?: string;
   contact: string;
@@ -124,6 +125,7 @@ export type UserProfile = {
   avatarUrl?: string | null;
   profilePhoto?: string | null;
   birthcert?: string | null;
+  hasBirthCertificate?: boolean;
   isVerified?: boolean;
   verifiedAt?: string | null;
   verifiedBy?: number | null;
@@ -141,13 +143,13 @@ export type UserProfile = {
   category?: string;
 };
 
-export async function getUser(userId: number): Promise<{ user: UserProfile }> {
+export async function getUser(userId: number, token: string): Promise<{ user: UserProfile }> {
   let response: Response;
 
   try {
     response = await fetch(`${API_BASE_URL}/api/user/${userId}`, {
       method: 'GET',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     });
   } catch {
     throw new Error(
@@ -162,6 +164,7 @@ export async function getUser(userId: number): Promise<{ user: UserProfile }> {
 
 export async function uploadBirthCertificate(
   userId: number,
+  token: string,
   base64File: string,
   mimeType: string,
   fileName?: string,
@@ -171,7 +174,7 @@ export async function uploadBirthCertificate(
   try {
     response = await fetch(`${API_BASE_URL}/api/user/${userId}/birthcert`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ image: base64File, mimeType, fileName }),
     });
   } catch {
@@ -183,13 +186,13 @@ export async function uploadBirthCertificate(
   return data as { birthcert: string };
 }
 
-export async function deleteBirthCertificate(userId: number): Promise<{ message: string; birthcert: null }> {
+export async function deleteBirthCertificate(userId: number, token: string): Promise<{ message: string; birthcert: null }> {
   let response: Response;
 
   try {
     response = await fetch(`${API_BASE_URL}/api/user/${userId}/birthcert`, {
       method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     });
   } catch {
     throw new Error(`Cannot reach API server at ${API_BASE_URL}. Ensure the backend is running.`);
@@ -202,6 +205,7 @@ export async function deleteBirthCertificate(userId: number): Promise<{ message:
 
 export async function updateUser(
   userId: number,
+  token: string,
   updates: Partial<Omit<UserProfile, 'id' | 'createdAt'>>
 ): Promise<{ message: string; user: UserProfile }> {
   let response: Response;
@@ -209,7 +213,7 @@ export async function updateUser(
   try {
     response = await fetch(`${API_BASE_URL}/api/user/${userId}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(updates),
     });
   } catch {
@@ -225,6 +229,7 @@ export async function updateUser(
 
 export async function uploadAvatar(
   userId: number,
+  token: string,
   base64Image: string,
   mimeType: string
 ): Promise<{ avatarUrl: string }> {
@@ -233,7 +238,7 @@ export async function uploadAvatar(
   try {
     response = await fetch(`${API_BASE_URL}/api/user/${userId}/avatar`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ image: base64Image, mimeType }),
     });
   } catch {
@@ -249,6 +254,7 @@ export async function uploadAvatar(
 
 export async function saveSignature(
   userId: number,
+  token: string,
   signatureData: string
 ): Promise<{ success: boolean; signature: string; message: string; user?: UserProfile }> {
   let response: Response;
@@ -256,12 +262,12 @@ export async function saveSignature(
   try {
     response = await fetch(`${API_BASE_URL}/api/user/${userId}/signature`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ signature: signatureData, digitalSignature: signatureData }),
     });
   } catch {
     // Fallback directly to PUT /api/user/:id
-    return updateUser(userId, { signature: signatureData, digitalSignature: signatureData }).then(
+    return updateUser(userId, token, { signature: signatureData, digitalSignature: signatureData }).then(
       (res) => ({
         success: true,
         signature: signatureData,
@@ -274,7 +280,7 @@ export async function saveSignature(
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     // Attempt fallback update
-    return updateUser(userId, { signature: signatureData, digitalSignature: signatureData }).then(
+    return updateUser(userId, token, { signature: signatureData, digitalSignature: signatureData }).then(
       (res) => ({
         success: true,
         signature: signatureData,
@@ -329,6 +335,7 @@ export type EnrollFaceResponse = {
 
 export async function enrollFace(payload: {
   userId: number;
+  faceEnrollmentToken: string;
   image: string;
   mimeType?: string;
 }): Promise<EnrollFaceResponse> {

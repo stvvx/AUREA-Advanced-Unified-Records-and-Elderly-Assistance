@@ -3,7 +3,7 @@ import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, 
 import { Text, TextInput } from '../components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { downloadSeniorTable, type ExportCell } from '../services/seniorTableExport';
 import { API_BASE_URL } from '../services/loloApi';
@@ -252,7 +252,6 @@ function RecordsTable({ records, sort, ascending, onSort }: {
 }
 
 export default function AdminRecords() {
-  const router = useRouter();
   const { width } = useWindowDimensions();
   const compact = width < 700;
   const { user, loading: authLoading } = useAuth();
@@ -361,7 +360,6 @@ export default function AdminRecords() {
   return <SafeAreaView style={s.page} edges={['top']}>
     <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={[s.content, compact && { padding: 16 }]}>
       <View style={[s.hero, compact && s.heroCompact]}>
-        <Pressable style={({ pressed }) => [s.heroButton, pressed && s.pressed]} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Go back"><Ionicons name="arrow-back" size={19} color="#FFF" /></Pressable>
         {!compact && <View style={s.heroBadge}><Ionicons name="documents" size={22} color={C.goldBright} /></View>}
         <View style={s.headerCopy}>
           {!compact && <Text style={s.eyebrow}>OSCA · Admin</Text>}

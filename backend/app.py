@@ -1,6 +1,9 @@
 import base64
+import hashlib
+import json
 import secrets
 import ipaddress
+from io import BytesIO
 from decimal import Decimal, InvalidOperation
 import mimetypes
 import os
@@ -23,7 +26,7 @@ import assistant_service
 from routes import register_lolo_routes
 from services.senior_categories import SENIOR_CATEGORIES
 from services.senior_profiles import with_senior_fields, income_source_patch
-from services import checkup_appointments, emergency_reports, financial_assistance, osca_transfer_applications, philhealth_applications, physical_ids, purchase_booklet_applications, social_pension_applications
+from services import checkup_appointments, emergency_reports, financial_assistance, osca_transfer_applications, philhealth_applications, philhealth_pmrf_pdf, physical_ids, purchase_booklet_applications, social_pension_applications
 from services.senior_eligibility import senior_service_eligibility_message
 from services.service_records import service_records
 from services.psa_population import get_population
@@ -492,6 +495,7 @@ def register():
     return jsonify({
         "message": "Account created successfully.",
         "userId": user.get("id"),
+        "faceEnrollmentToken": issue_face_enrollment_challenge(user["id"]),
     }), 201
 
 
@@ -504,6 +508,16 @@ def client_ip_address():
         return str(ipaddress.ip_address(value))
     except ValueError:
         return None
+
+
+def issue_face_enrollment_challenge(user_id):
+    token = secrets.token_urlsafe(32)
+    expires = datetime.now(timezone.utc) + timedelta(minutes=10)
+    supabase_rest("PATCH", SUPABASE_USERS_TABLE, params={"id": f"eq.{user_id}"}, payload={
+        "face_enrollment_token": token,
+        "face_enrollment_expires_at": expires.isoformat(),
+    })
+    return token
 
 
 def issue_user_session(user):
@@ -542,6 +556,16 @@ def current_session():
     except (ValueError, TypeError):
         return jsonify({"message": "Your session has expired. Please log in again."}), 401
     return jsonify({"user": _serialize_user(rows[0])}), 200
+
+
+def require_own_user_session(user_id):
+    session_response, status = current_session()
+    if status != 200:
+        return None, (session_response, status)
+    user = session_response.get_json().get("user", {})
+    if int(user.get("id") or 0) != int(user_id):
+        return None, (jsonify({"message": "You can only access your own profile."}), 403)
+    return user, None
 
 
 @app.route("/api/auth/logout", methods=["POST"])
@@ -644,6 +668,8 @@ def login():
             "requiresFaceVerification": requires_face_verification(user.get("role")),
             "hasEnrolledFace": bool(user.get("avatar_url")),
         })
+        if response_user["requiresFaceVerification"] and not response_user["hasEnrolledFace"]:
+            response_user["faceEnrollmentToken"] = issue_face_enrollment_challenge(user["id"])
         return jsonify({"message": "Login successful.", "user": response_user}), 200
     except RuntimeError:
         return jsonify({"message": "Could not start your session. Please try again."}), 503
@@ -808,22 +834,15 @@ def enroll_face():
         return ("", 204)
 
     data = request.get_json(silent=True) or {}
-    user_id = data.get("userId") or data.get("id")
+    enrollment_token = str(data.get("faceEnrollmentToken") or "")
     image_b64 = data.get("image")
     mime_type = data.get("mimeType", "image/jpeg")
 
-    if not user_id:
-        return jsonify({"message": "User ID is required."}), 400
+    if not enrollment_token:
+        return jsonify({"message": "Face enrollment must be started from a verified account flow."}), 401
 
     if not image_b64:
         return jsonify({"message": "No image provided for enrollment."}), 400
-
-    validation = face_verifier.validate_enrollment_photo(image_b64)
-    if not validation["valid"]:
-        return jsonify({
-            "success": False,
-            "message": validation["message"],
-        }), 400
 
     try:
         ensure_users_table()
@@ -832,18 +851,46 @@ def enroll_face():
             "GET",
             SUPABASE_USERS_TABLE,
             params={
-                "select": "id,role",
-                "id": f"eq.{user_id}",
+                "select": "id,role,face_enrollment_expires_at",
+                "face_enrollment_token": f"eq.{enrollment_token}",
                 "limit": "1",
             },
         )
         if not user_result:
-            return jsonify({"message": "User not found."}), 404
+            return jsonify({"message": "Face enrollment challenge is invalid or expired. Please log in again."}), 401
+        user_id = int(user_result[0]["id"])
+        try:
+            challenge_expires = datetime.fromisoformat(str(user_result[0].get("face_enrollment_expires_at") or "").replace("Z", "+00:00"))
+            if challenge_expires <= datetime.now(timezone.utc):
+                raise ValueError()
+        except (TypeError, ValueError):
+            return jsonify({"message": "Face enrollment challenge is invalid or expired. Please log in again."}), 401
         if not requires_face_verification(user_result[0].get("role")):
             return jsonify({
                 "success": False,
                 "message": "Face enrollment is not required for this account.",
             }), 403
+
+        validation = face_verifier.validate_enrollment_photo(image_b64)
+        if not validation["valid"]:
+            return jsonify({"success": False, "message": validation["message"]}), 400
+
+        # Atomically consume the challenge before changing the stored biometric.
+        consume_response = requests.patch(
+            f"{SUPABASE_URL}/rest/v1/{SUPABASE_USERS_TABLE}",
+            headers=_rest_headers(prefer_return=True),
+            params={
+                "id": f"eq.{user_id}",
+                "face_enrollment_token": f"eq.{enrollment_token}",
+                "face_enrollment_expires_at": f"gt.{datetime.now(timezone.utc).isoformat()}",
+            },
+            json={"face_enrollment_token": None, "face_enrollment_expires_at": None},
+            timeout=15,
+        )
+        if not consume_response.ok:
+            return jsonify({"message": "Could not verify face enrollment challenge."}), 503
+        if not consume_response.content or not consume_response.json():
+            return jsonify({"message": "Face enrollment challenge was already used or expired. Please log in again."}), 401
 
         # Decode image
         try:
@@ -906,7 +953,7 @@ def enroll_face():
 # Get / Update User
 # ---------------------------------------------------------------------------
 
-SELECT_FIELDS = "id,first_name,middle_name,last_name,dob,gender,civil_status,contact,address,email,avatar_url,birth_certificate,children,role,created_at"
+SELECT_FIELDS = "id,first_name,middle_name,last_name,dob,place_of_birth,gender,civil_status,contact,address,email,avatar_url,birth_certificate,children,role,created_at"
 
 
 def _serialize_user(u: dict) -> dict:
@@ -917,13 +964,15 @@ def _serialize_user(u: dict) -> dict:
         or u.get("digital_signature_url")
         or ""
     )
-    birth_cert = u.get("birth_certificate") or u.get("birthcert") or None
+    # Storage paths and legacy public links must not escape via generic serializers.
+    birth_cert = None
     return {
         "id": u.get("id"),
         "firstName": u.get("first_name") or "",
         "middleName": u.get("middle_name") or "",
         "lastName": u.get("last_name") or "",
         "dob": u.get("dob") or "",
+        "placeOfBirth": u.get("place_of_birth") or "",
         "gender": u.get("gender") or "",
         "civilStatus": u.get("civil_status") or "",
         "contact": u.get("contact") or "",
@@ -932,6 +981,7 @@ def _serialize_user(u: dict) -> dict:
         "avatarUrl": u.get("avatar_url") or "",
         "birthcert": birth_cert,
         "birthCertificate": birth_cert,
+        "hasBirthCertificate": bool(u.get("birth_certificate") or u.get("birthcert")),
         "children": u.get("children") or [],
         "signature": sig,
         "digitalSignature": sig,
@@ -956,6 +1006,10 @@ def user_profile(user_id):
     if request.method == "OPTIONS":
         return ("", 204)
 
+    _, auth_error = require_own_user_session(user_id)
+    if auth_error:
+        return auth_error
+
     try:
         ensure_users_table()
     except RuntimeError as exc:
@@ -970,6 +1024,13 @@ def user_profile(user_id):
         if not result:
             return jsonify({"message": "User not found."}), 404
         serialized = _serialize_user(result[0])
+        try:
+            serialized["birthcert"] = _birth_certificate_signed_url(
+                result[0].get("birth_certificate") or result[0].get("birthcert")
+            )
+            serialized["birthCertificate"] = serialized["birthcert"]
+        except RuntimeError as exc:
+            return jsonify({"message": str(exc)}), 502
         profiles = supabase_rest("GET", "seniors", params={
             "select": "is_verified,verified_at,verified_by", "user_id": f"eq.{user_id}", "limit": "1",
         })
@@ -977,7 +1038,9 @@ def user_profile(user_id):
             serialized["isVerified"] = bool(profiles[0].get("is_verified"))
             serialized["verifiedAt"] = profiles[0].get("verified_at")
             serialized["verifiedBy"] = profiles[0].get("verified_by")
-        return jsonify({"user": serialized}), 200
+        response = jsonify({"user": serialized})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
 
     # --- PUT ---
     data = request.get_json(silent=True) or {}
@@ -1000,6 +1063,7 @@ def user_profile(user_id):
         "middleName": "middle_name",
         "lastName": "last_name",
         "dob": "dob",
+        "placeOfBirth": "place_of_birth",
         "contact": "contact",
         "email": "email",
         "avatarUrl": "avatar_url",
@@ -1010,9 +1074,6 @@ def user_profile(user_id):
         "category": "category",
         "monthlyIncome": "monthly_income",
         "children": "children",
-        "birthcert": "birth_certificate",
-        "birthCertificate": "birth_certificate",
-        "birth_certificate": "birth_certificate",
     }
     for key, col in field_map.items():
         if key in data:
@@ -1099,6 +1160,87 @@ def user_profile(user_id):
     return jsonify({"message": "Profile updated.", "user": _serialize_user(u)}), 200
 
 
+@app.route("/api/user/service-history", methods=["GET", "OPTIONS"])
+def user_service_history():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    session_response, status = current_session()
+    if status != 200:
+        return session_response, status
+    user = session_response.get_json().get("user", {})
+    user_id = int(user.get("id") or 0)
+    if not user_id or str(user.get("role") or "").strip().lower() not in {"user", "senior", "senior citizen"}:
+        return jsonify({"message": "Senior citizen account lang ang puwedeng tumingin sa service history."}), 403
+
+    def fetch(table, select="*"):
+        return supabase_rest("GET", table, params={
+            "user_id": f"eq.{user_id}", "select": select,
+            "order": "created_at.desc", "limit": "1000",
+        }) or []
+
+    try:
+        history = []
+        document_services = (
+            ("Physical ID", "physical_id_applications"),
+            ("PhilHealth", "philhealth_applications"),
+            ("Social Pension", "social_pension_applications"),
+            ("Financial Assistance", "financial_assistance_applications"),
+            ("Purchase Booklet", "purchase_booklet_applications"),
+            ("Certificate of Transfer", "osca_transfer_applications"),
+        )
+        for service_name, table in document_services:
+            for row in fetch(table, "id,request_type,status,review_note,created_at"):
+                request_type = str(row.get("request_type") or "").replace("_", " ").strip().title()
+                history.append({
+                    "id": f"{table}:{row['id']}", "service": service_name,
+                    "title": f"{request_type} · {service_name}" if request_type else service_name,
+                    "reference": str(row["id"]), "status": row.get("status") or "Pending",
+                    "submitted_at": row.get("created_at"), "details": row.get("review_note"),
+                })
+
+        for row in fetch("octogenarian_benefit_applications", "id,benefit_type,benefit_status,validation_status,created_at,date_of_application,findings_concerns_recommendations"):
+            history.append({
+                "id": f"birthday:{row['id']}", "service": "Birthday Benefits",
+                "title": row.get("benefit_type") or "Birthday Benefits", "reference": str(row["id"]),
+                "status": row.get("benefit_status") or row.get("validation_status") or "Pending",
+                "submitted_at": row.get("created_at") or row.get("date_of_application"),
+                "details": row.get("findings_concerns_recommendations"),
+            })
+
+        for row in fetch("checkup_appointments", "id,center_id,status,scheduled_at,review_note,created_at"):
+            history.append({
+                "id": f"checkup:{row['id']}", "service": "Check-up",
+                "title": "Check-up appointment", "reference": str(row["id"]),
+                "status": row.get("status") or "Pending", "submitted_at": row.get("created_at"),
+                "details": row.get("review_note") or row.get("scheduled_at"),
+            })
+
+        for row in fetch("emergency_reports", "id,status,review_note,created_at,category:details->>category"):
+            history.append({
+                "id": f"emergency:{row['id']}", "service": "Emergency Assistance",
+                "title": row.get("category") or "Emergency report", "reference": str(row["id"]),
+                "status": row.get("status") or "Submitted", "submitted_at": row.get("created_at"),
+                "details": row.get("review_note"),
+            })
+
+        for row in fetch("movie_reservations", "id,status,confirmation_code,attendee_count,created_at"):
+            history.append({
+                "id": f"movie:{row['id']}", "service": "Movie Center",
+                "title": "Movie screening reservation",
+                "reference": str(row.get("confirmation_code") or row["id"]),
+                "status": row.get("status") or "Pending", "submitted_at": row.get("created_at"),
+                "details": f"{row.get('attendee_count') or 1} attendee(s)",
+            })
+
+        history.sort(key=lambda item: item.get("submitted_at") or "", reverse=True)
+        response = jsonify({"history": history})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
+    except RuntimeError:
+        app.logger.exception("Could not load senior service history")
+        return jsonify({"message": "Hindi ma-load ang service history ngayon. Subukan ulit."}), 503
+
+
 # ---------------------------------------------------------------------------
 # Avatar Upload
 # ---------------------------------------------------------------------------
@@ -1112,11 +1254,54 @@ SUPABASE_STORAGE_BUCKET = (
     or "avatars"
 ).strip() or "avatars"
 
+SUPABASE_DOCUMENTS_BUCKET = (
+    os.environ.get("SUPABASE_DOCUMENTS_BUCKET") or "senior-documents"
+).strip() or "senior-documents"
+
+
+def _storage_headers(content_type=None):
+    headers = {
+        "apikey": SUPABASE_SERVICE_ROLE_KEY,
+        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+    }
+    if content_type:
+        headers["Content-Type"] = content_type
+    return headers
+
+
+def _birth_certificate_signed_url(storage_path):
+    if not storage_path:
+        return None
+    if str(storage_path).startswith(("http://", "https://")):
+        return None
+    path = str(storage_path).lstrip("/")
+    response = requests.post(
+        f"{SUPABASE_URL}/storage/v1/object/sign/{SUPABASE_DOCUMENTS_BUCKET}/{path}",
+        headers=_storage_headers("application/json"),
+        json={"expiresIn": 900},
+        timeout=15,
+    )
+    if not response.ok:
+        raise RuntimeError("Could not create a private birth certificate link.")
+    payload = response.json()
+    signed_path = payload.get("signedURL") or payload.get("signedUrl")
+    if not signed_path:
+        raise RuntimeError("Storage returned no signed document link.")
+    if signed_path.startswith(("http://", "https://")):
+        return signed_path
+    if signed_path.startswith("/object/"):
+        signed_path = "/storage/v1" + signed_path
+    return f"{SUPABASE_URL}{signed_path if signed_path.startswith('/') else '/' + signed_path}"
+
 
 @app.route("/api/user/<int:user_id>/avatar", methods=["POST", "OPTIONS"])
 def upload_avatar(user_id):
     if request.method == "OPTIONS":
         return ("", 204)
+
+    _, auth_error = require_own_user_session(user_id)
+    if auth_error:
+        return auth_error
 
     data = request.get_json(silent=True) or {}
     image_b64 = data.get("image")       # base64 string
@@ -1180,8 +1365,17 @@ def upload_birth_certificate(user_id):
     if request.method == "OPTIONS":
         return ("", 204)
 
+    _, auth_error = require_own_user_session(user_id)
+    if auth_error:
+        return auth_error
+
     if request.method == "DELETE":
         try:
+            current_rows = supabase_rest(
+                "GET", SUPABASE_USERS_TABLE,
+                params={"id": f"eq.{user_id}", "select": "birth_certificate", "limit": "1"},
+            )
+            stored_path = (current_rows[0].get("birth_certificate") or "") if current_rows else ""
             patch_url = f"{SUPABASE_URL}/rest/v1/{SUPABASE_USERS_TABLE}"
             headers = _rest_headers(prefer_return=True)
             patch_response = requests.patch(
@@ -1203,21 +1397,11 @@ def upload_birth_certificate(user_id):
                 detail = patch_response.json().get("message", patch_response.text) if patch_response.content else patch_response.text
                 return jsonify({"message": f"Could not remove birth certificate: {detail}"}), 500
 
-            # Try cleaning up storage file as well
-            try:
-                for ext in [".pdf", ".png", ".jpg"]:
-                    file_path = f"user_{user_id}/birth_certificate{ext}"
-                    storage_del_url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{file_path}"
-                    requests.delete(
-                        storage_del_url,
-                        headers={
-                            "apikey": SUPABASE_SERVICE_ROLE_KEY,
-                            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
-                        },
-                        timeout=10,
-                    )
-            except Exception:
-                pass
+            if stored_path and not stored_path.startswith(("http://", "https://")):
+                requests.delete(
+                    f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_DOCUMENTS_BUCKET}/{stored_path.lstrip('/')}",
+                    headers=_storage_headers(), timeout=10,
+                )
 
             if patch_response.content and (rows := patch_response.json()):
                 notify_profile(user_id, email=rows[0].get("email"))
@@ -1245,7 +1429,7 @@ def upload_birth_certificate(user_id):
         file_bytes = base64.b64decode(clean_b64.strip())
         extension = ".pdf" if mime_type == "application/pdf" else ".png" if mime_type == "image/png" else ".jpg"
         file_path = f"user_{user_id}/birth_certificate{extension}"
-        storage_url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{file_path}"
+        storage_url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_DOCUMENTS_BUCKET}/{file_path}"
         headers = {
             "apikey": SUPABASE_SERVICE_ROLE_KEY,
             "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
@@ -1256,7 +1440,8 @@ def upload_birth_certificate(user_id):
         if not response.ok:
             return jsonify({"message": f"Birth certificate upload failed: {response.text or response.reason}"}), 500
 
-        public_url = f"{SUPABASE_URL}/storage/v1/object/public/{SUPABASE_STORAGE_BUCKET}/{file_path}?v={int(time.time())}"
+        # Store only the private storage object path in the database.
+        private_path = file_path
         patch_url = f"{SUPABASE_URL}/rest/v1/{SUPABASE_USERS_TABLE}"
         headers = _rest_headers(prefer_return=True)
 
@@ -1265,7 +1450,7 @@ def upload_birth_certificate(user_id):
             patch_url,
             headers=headers,
             params={"id": f"eq.{user_id}"},
-            json={"birth_certificate": public_url},
+            json={"birth_certificate": private_path},
             timeout=15,
         )
         if not patch_response.ok:
@@ -1273,7 +1458,7 @@ def upload_birth_certificate(user_id):
                 patch_url,
                 headers=headers,
                 params={"id": f"eq.{user_id}"},
-                json={"birthcert": public_url},
+                json={"birthcert": private_path},
                 timeout=15,
             )
 
@@ -1283,11 +1468,13 @@ def upload_birth_certificate(user_id):
 
         if patch_response.content and (rows := patch_response.json()):
             notify_profile(user_id, email=rows[0].get("email"))
-        return jsonify({
-            "birthcert": public_url,
-            "birth_certificate": public_url,
-            "birthCertificate": public_url,
-        }), 200
+        signed_url = _birth_certificate_signed_url(private_path)
+        response = jsonify({
+            "birthcert": signed_url,
+            "birthCertificate": signed_url,
+        })
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
     except (ValueError, base64.binascii.Error):
         return jsonify({"message": "Invalid birth certificate file data."}), 400
     except Exception as exc:
@@ -1302,6 +1489,10 @@ def upload_birth_certificate(user_id):
 def save_digital_signature(user_id):
     if request.method == "OPTIONS":
         return ("", 204)
+
+    _, auth_error = require_own_user_session(user_id)
+    if auth_error:
+        return auth_error
 
     try:
         ensure_users_table()
@@ -1586,6 +1777,17 @@ def osca_document_application(service):
     if service in {"social-pension", "financial-assistance"} and representative:
         return jsonify({"message": "Gamitin ang sariling account ng applicant para i-submit ito."}), 400
     represented = data.get("represented") == "true" if request.method == "GET" else bool(representative)
+    if service == "physical-id":
+        try:
+            senior_rows = supabase_rest("GET", "seniors", params={
+                "user_id": f"eq.{profile['id']}",
+                "select": "birth_certificate",
+                "limit": "1",
+            }) or []
+        except RuntimeError:
+            app.logger.exception("Physical ID application could not load the senior's PSA birth certificate")
+            return jsonify({"message": "Hindi ma-load ang PSA birth certificate sa senior profile. Subukan ulit."}), 503
+        profile["birthcert"] = senior_rows[0].get("birth_certificate") if senior_rows else None
     if service == "social-pension":
         requirements, reused = social_pension_applications.requirement_check(profile)
     elif service == "philhealth":
@@ -1605,6 +1807,10 @@ def osca_document_application(service):
     try:
         rows = supabase_rest("GET", table, params=params)
         latest = rows[0] if rows else None
+        if service == "physical-id":
+            requirements["hasPriorApplication"] = bool(latest)
+            if request.method == "POST" and request_type == "new" and latest:
+                return jsonify({"message": "May nauna ka nang Physical ID application. Piliin ang replacement request para sa nawala o lumang card."}), 409
         eligibility_message = senior_service_eligibility_message(profile, supabase_rest)
         if eligibility_message:
             requirements["eligibilityMessage"] = eligibility_message
@@ -1615,6 +1821,8 @@ def osca_document_application(service):
             select = "attachments"
             if service == "osca-transfer":
                 select += ",destination:applicant->>destination"
+            elif service == "philhealth":
+                select += "," + ",".join((*philhealth_applications.FORM_COLUMNS.values(), "mailing_same_as_permanent", "mobile_same_as_profile"))
             elif financial and request_type == "burial":
                 select += ",beneficiary:applicant->>beneficiary"
             previous = supabase_rest("GET", table, params={
@@ -1623,6 +1831,11 @@ def osca_document_application(service):
             if previous:
                 previous_destination = previous[0].get("destination")
                 previous_beneficiary = previous[0].get("beneficiary")
+                if service == "philhealth":
+                    dependent_rows = supabase_rest("GET", "philhealth_application_dependents", params={
+                        "application_id": f"eq.{latest['id']}", "select": "*", "order": "dependent_number.asc",
+                    })
+                    requirements["formDefaults"].update(philhealth_applications.form_from_columns(previous[0], dependent_rows))
                 retained = {
                     key: document for key, document in previous[0]["attachments"].items()
                     if key not in {"authorization", "representative_id"} and document.get("jpeg")
@@ -1645,15 +1858,49 @@ def osca_document_application(service):
                 requirements["previousDestination"] = previous_destination
             if previous_beneficiary:
                 requirements["previousBeneficiary"] = previous_beneficiary
-            return jsonify({"requirements": requirements, "application": latest})
+            feedback = None
+            if latest:
+                feedback_rows = supabase_rest("GET", "service_feedback", params={
+                    "user_id": f"eq.{profile['id']}", "service_key": f"eq.{service}",
+                    "service_record_id": f"eq.{latest['id']}",
+                    "select": "rating,comments,created_at", "limit": "1",
+                })
+                feedback = feedback_rows[0] if feedback_rows else None
+            return jsonify({"requirements": requirements, "application": latest, "feedback": feedback})
         if latest and latest["status"] in open_statuses:
-            return jsonify({"message": "May application ka na para sa serbisyong ito. I-check ang status nito."}), 409
+            prior_feedback = supabase_rest("GET", "service_feedback", params={
+                "user_id": f"eq.{profile['id']}", "service_key": f"eq.{service}",
+                "service_record_id": f"eq.{latest['id']}",
+                "select": "id", "limit": "1",
+            })
+            if not prior_feedback:
+                return jsonify({"message": "May application ka na para sa serbisyong ito. I-check ang status nito."}), 409
         if requirements["eligibilityMessage"]:
             return jsonify({"message": requirements["eligibilityMessage"]}), 403
         if requirements["missingProfile"]:
             raise ValueError("Kumpletuhin muna ang kulang na detalye sa profile.")
         if requirements["needsSignature"]:
             raise ValueError("Lagyan muna ng pirma ang Digital ID mo.")
+        philhealth_form = None
+        if service == "philhealth":
+            philhealth_form = data.get("philhealthForm")
+            if not isinstance(philhealth_form, dict):
+                raise ValueError("Kumpletuhin muna ang digital PhilHealth form.")
+            if len(str(philhealth_form).encode("utf-8")) > 24000:
+                raise ValueError("Masyadong mahaba ang mga detalye ng PhilHealth form.")
+            if any(not isinstance(key, str) or not isinstance(value, str) or len(value) > 1800 for key, value in philhealth_form.items()):
+                raise ValueError("Suriin ang mga inilagay sa PhilHealth form.")
+            required_form_fields = ("purpose", "lastName", "firstName", "dateOfBirth", "sex", "civilStatus", "citizenship", "permanentAddress", "mobileNumber", "memberType")
+            if any(not str(philhealth_form.get(key) or "").strip() for key in required_form_fields):
+                raise ValueError("Punan ang mga kailangang detalye sa digital PhilHealth form.")
+            if philhealth_form.get("purpose") == "Updating / Amendment" and not re.fullmatch(r"\d{12}", str(philhealth_form.get("philHealthNumber") or "")):
+                raise ValueError("Ilagay ang 12-digit na kasalukuyan mong PhilHealth identification number para sa updating o amendment.")
+            if philhealth_form.get("purpose") == "Updating / Amendment":
+                checked_changes = [key for key in philhealth_applications.AMENDMENT_FIELD_PAIRS if philhealth_form.get(key) == "true"]
+                if not checked_changes:
+                    raise ValueError("Piliin kung anong impormasyon ang ia-update o itatama.")
+                if any(not str(philhealth_form.get(field) or "").strip() for key in checked_changes for field in philhealth_applications.AMENDMENT_FIELD_PAIRS[key]):
+                    raise ValueError("Punan ang FROM at TO para sa bawat napiling pagbabago.")
         beneficiary = data.get("beneficiary")
         if financial and request_type == "burial" and (
             not isinstance(beneficiary, str) or not beneficiary.strip() or len(beneficiary) > 160
@@ -1675,16 +1922,29 @@ def osca_document_application(service):
             applicant.pop("signature", None)
         if service in {"social-pension", "philhealth"}:
             applicant["indigency_declared"] = True
+        if service == "philhealth":
+            applicant.pop("philhealthForm", None)
         if service == "osca-transfer":
             applicant["destination"] = destination
         if financial and request_type == "burial":
             applicant["beneficiary"] = beneficiary.strip()
         try:
-            rows = supabase_rest("POST", table, params={"select": physical_ids.SUMMARY}, payload={
+            payload = {
                 "user_id": profile["id"], "request_type": request_type,
                 "applicant": applicant,
                 "attachments": attachments,
-            })
+            }
+            if service == "philhealth":
+                payload.update(philhealth_applications.form_to_columns(philhealth_form))
+            rows = supabase_rest("POST", table, params={"select": physical_ids.SUMMARY}, payload=payload)
+            if service == "philhealth":
+                dependent_rows = philhealth_applications.dependent_rows_from_form(philhealth_form, rows[0]["id"])
+                if dependent_rows:
+                    try:
+                        supabase_rest("POST", "philhealth_application_dependents", payload=dependent_rows)
+                    except RuntimeError:
+                        supabase_rest("DELETE", table, params={"id": f"eq.{rows[0]['id']}"})
+                        raise
         except RuntimeError:
             existing = supabase_rest("GET", table, params={
                 **params, "status": f"in.({','.join(open_statuses)})",
@@ -1716,10 +1976,14 @@ def review_osca_document_application(service, application_id):
             offset = request.args.get("offset", default=0, type=int)
             if offset < 0:
                 return jsonify({"message": "Invalid request queue page."}), 400
+            queue_statuses = ("Pending", "Endorsed", "Returned") if service == "philhealth" else tuple(transitions)
+            summary_fields = f"{physical_ids.SUMMARY},first_name:applicant->>firstName,last_name:applicant->>lastName"
+            if service == "philhealth":
+                summary_fields += ",middle_name:applicant->>middleName,osca_id_number:applicant->>oscaIdNumber,representative:applicant->>representative,purpose"
             rows = supabase_rest("GET", table, params={
-                "select": f"{physical_ids.SUMMARY},first_name:applicant->>firstName,last_name:applicant->>lastName",
+                "select": summary_fields,
                 "order": "created_at.desc,id.desc", "limit": "51", "offset": str(offset),
-                "status": f"in.({','.join(transitions)})",
+                "status": f"in.({','.join(queue_statuses)})",
             })
             return jsonify({"applications": rows[:50], "hasMore": len(rows) > 50})
         params = {"id": f"eq.{application_id}"}
@@ -1728,6 +1992,11 @@ def review_osca_document_application(service, application_id):
             return jsonify({"message": "Application not found."}), 404
         record = rows[0]
         if request.method == "GET":
+            if service == "philhealth":
+                dependents = supabase_rest("GET", "philhealth_application_dependents", params={
+                    "application_id": f"eq.{record['id']}", "select": "*", "order": "dependent_number.asc",
+                })
+                record.setdefault("applicant", {})["philhealthForm"] = philhealth_applications.form_from_columns(record, dependents)
             return jsonify({"application": record})
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -1747,6 +2016,69 @@ def review_osca_document_application(service, application_id):
     except RuntimeError:
         app.logger.exception("OSCA document application review request failed")
         return jsonify({"message": "Unable to load or review requests. Please try again."}), 503
+
+
+@app.route("/api/philhealth/admin/<uuid:application_id>/pmrf-pdf", methods=["GET", "OPTIONS"])
+def export_philhealth_pmrf(application_id):
+    if request.method == "OPTIONS":
+        return "", 204
+    _, error = require_admin_session({"osca admin", "super admin"})
+    if error:
+        return error
+    try:
+        rows = supabase_rest("GET", philhealth_applications.TABLE, params={"id": f"eq.{application_id}"})
+        if not rows:
+            return jsonify({"message": "PhilHealth application not found."}), 404
+        dependents = supabase_rest("GET", "philhealth_application_dependents", params={
+            "application_id": f"eq.{application_id}", "select": "*", "order": "dependent_number.asc",
+        })
+        form = philhealth_applications.form_from_columns(rows[0], dependents)
+        linked_users = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
+            "id": f"eq.{rows[0]['user_id']}", "select": "signature", "limit": "1",
+        })
+        signature = linked_users[0].get("signature") if linked_users else None
+        if not signature:
+            # Keep the senior profile as a fallback for accounts whose
+            # signatures were migrated out of users.signature.
+            senior_profiles = supabase_rest("GET", "seniors", params={
+                "user_id": f"eq.{rows[0]['user_id']}", "select": "signature", "limit": "1",
+            })
+            signature = senior_profiles[0].get("signature") if senior_profiles else None
+        if not signature:
+            app.logger.warning(
+                "PhilHealth PMRF export has no saved signature for applicant user_id=%s",
+                rows[0].get("user_id"),
+            )
+        if SUPABASE_URL and isinstance(signature, str) and signature.startswith(SUPABASE_URL + "/storage/"):
+            # Resolve older storage-backed signatures for the PDF renderer, but
+            # only fetch from this application's own Supabase storage host.
+            try:
+                response = requests.get(signature, headers={
+                    "apikey": SUPABASE_SERVICE_ROLE_KEY,
+                    "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+                }, timeout=10)
+                content_type = response.headers.get("Content-Type", "").split(";", 1)[0]
+                if response.ok and content_type in {"image/png", "image/jpeg", "image/gif", "image/webp"} and len(response.content) <= 5_000_000:
+                    signature = f"data:{content_type};base64," + base64.b64encode(response.content).decode("ascii")
+            except requests.RequestException:
+                app.logger.exception("PhilHealth PMRF signature image could not be loaded")
+        applicant = rows[0].get("applicant") or {}
+        applicant_name = " ".join(filter(None, (
+            str(applicant.get("firstName") or "").strip(),
+            str(applicant.get("middleName") or "").strip(),
+            str(applicant.get("lastName") or "").strip(),
+            str(applicant.get("nameExtension") or "").strip(),
+        )))
+        output = philhealth_pmrf_pdf.generate_pmrf_pdf(
+            form, signature, rows[0].get("created_at"), applicant_name,
+        )
+        return send_file(
+            BytesIO(output), mimetype="application/pdf", as_attachment=True,
+            download_name=f"PhilHealth-PMRF-{application_id}.pdf",
+        )
+    except RuntimeError:
+        app.logger.exception("PhilHealth PMRF PDF export failed")
+        return jsonify({"message": "Unable to export this PMRF. Please try again."}), 503
 
 
 @app.route("/api/admin/service-records", methods=["GET", "OPTIONS"])
@@ -1792,6 +2124,262 @@ def export_senior_table():
     except Exception:
         app.logger.exception("Senior registry export failed")
         return jsonify({"message": "Could not generate the export. Please try again."}), 500
+
+
+@app.route("/api/admin/seniors/import", methods=["POST", "OPTIONS"])
+def import_senior_table():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    actor, error = require_admin_session({"osca admin", "super admin"})
+    if error:
+        return error
+    uploaded = request.files.get("file")
+    if not uploaded or not uploaded.filename:
+        return jsonify({"message": "Choose an Excel .xlsx file to import."}), 400
+    if not uploaded.filename.lower().endswith(".xlsx"):
+        return jsonify({"message": "Only .xlsx Excel workbooks are supported."}), 400
+    content = uploaded.read(10 * 1024 * 1024 + 1)
+    if len(content) > 10 * 1024 * 1024:
+        return jsonify({"message": "The Excel file must be 10 MB or smaller."}), 413
+
+    import_stage = "opening the Excel workbook"
+    try:
+        from datetime import date
+        from openpyxl import load_workbook
+
+        workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
+        sheet = workbook.active
+        aliases = {
+            "record id": "id", "id": "id", "first name": "first_name", "firstname": "first_name",
+            "middle name": "middle_name", "middlename": "middle_name", "last name": "last_name",
+            "lastname": "last_name", "date of birth": "dob", "dob": "dob",
+            "place of birth": "place_of_birth", "birthplace": "place_of_birth", "gender": "gender",
+            "civil status": "civil_status", "contact number": "contact", "contact": "contact",
+            "residential address": "address", "address": "address", "email": "email",
+            "osca id": "osca_id_number", "osca id number": "osca_id_number", "spouse": "spouse",
+            "monthly income": "monthly_income", "source of income": "source_of_income",
+            "occupation": "occupation", "category": "category",
+        }
+        header_row = None
+        header_map = {}
+        header_values = []
+        fallback_header = None
+        for row_number, row in enumerate(sheet.iter_rows(min_row=1, max_row=15, values_only=True), 1):
+            normalized_headers = [str(value or "").strip() for value in row]
+            candidate = {}
+            for column, value in enumerate(normalized_headers):
+                label = re.sub(r"[_\-]+", " ", str(value or "").strip().lower())
+                label = re.sub(r"\s+", " ", label)
+                if label in aliases:
+                    candidate[column] = aliases[label]
+            if "id" in candidate.values() or "email" in candidate.values():
+                header_row, header_map, header_values = row_number, candidate, normalized_headers
+                break
+            if sum(bool(value) for value in normalized_headers) >= 3 and (
+                fallback_header is None or sum(bool(value) for value in normalized_headers) > fallback_header[0]
+            ):
+                fallback_header = (sum(bool(value) for value in normalized_headers), row_number, candidate, normalized_headers)
+        if not header_row and fallback_header:
+            _, header_row, header_map, header_values = fallback_header
+        if not header_row:
+            return jsonify({"message": "Could not identify a spreadsheet header row. Add column names for the senior records."}), 400
+
+        # Use the configured AI model to interpret unfamiliar spreadsheet headings.
+        # Only column labels are sent; resident names, birth dates, and row contents stay private.
+        ai_header_mapping_used = False
+        groq_key = (os.environ.get("GROQ_API_KEY") or "").strip()
+        if groq_key and groq_key != "your_groq_api_key_here":
+            try:
+                from groq import Groq
+                allowed_fields = ["id", "first_name", "middle_name", "last_name", "dob", "place_of_birth", "gender", "civil_status",
+                    "contact", "address", "email", "osca_id_number", "spouse", "monthly_income",
+                    "source_of_income", "occupation", "category"]
+                prompt = (
+                    "Map each spreadsheet column heading to a canonical field when it clearly represents one. "
+                    'Return JSON only with a "mapping" object from original heading to canonical field. '
+                    "Allowed fields: " + ", ".join(allowed_fields) + ". Ignore headings that do not match. "
+                    "Do not infer values or map unrelated columns. Headings: " + json.dumps(header_values, ensure_ascii=False)
+                )
+                ai_response = Groq(api_key=groq_key).chat.completions.create(
+                    model=(os.environ.get("GROQ_CHAT_MODEL") or "llama-3.3-70b-versatile").strip(),
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0,
+                    response_format={"type": "json_object"},
+                    max_tokens=500,
+                )
+                mapping = json.loads(ai_response.choices[0].message.content or "{}").get("mapping", {})
+                allowed_set = set(allowed_fields)
+                index_by_header = {header: index for index, header in enumerate(header_values) if header}
+                for original, canonical in mapping.items():
+                    if original in index_by_header and canonical in allowed_set:
+                        header_map[index_by_header[original]] = canonical
+                ai_header_mapping_used = True
+            except Exception:
+                app.logger.exception("AI could not interpret senior import headers; using standard header matching")
+
+        updates = []
+        row_errors = []
+        seen_matches = set()
+        allowed_columns = {"first_name", "middle_name", "last_name", "dob", "place_of_birth", "gender", "civil_status",
+                           "contact", "address", "email", "osca_id_number", "spouse", "monthly_income",
+                           "source_of_income", "occupation", "category"}
+        for row_number, row in enumerate(sheet.iter_rows(min_row=header_row + 1, values_only=True), header_row + 1):
+            values = {}
+            for column, field in header_map.items():
+                raw = row[column] if column < len(row) else None
+                if raw is None or (isinstance(raw, str) and not raw.strip()):
+                    continue
+                if field == "id":
+                    try:
+                        values["id"] = str(int(raw))
+                    except (TypeError, ValueError, OverflowError):
+                        values["id"] = str(raw).strip()
+                elif field in allowed_columns:
+                    if field == "dob" and isinstance(raw, (datetime, date)):
+                        values[field] = raw.date().isoformat() if isinstance(raw, datetime) else raw.isoformat()
+                    else:
+                        values[field] = str(raw).strip()
+            if not values:
+                continue
+            identity = "|".join(" ".join(str(values.get(key) or "").strip().casefold().split())
+                                 for key in ("first_name", "middle_name", "last_name"))
+            row_keys = [f"{key}:{values[key].strip().casefold()}" for key in ("email", "osca_id_number") if values.get(key)]
+            row_keys += [f"id:{values['id']}"] if values.get("id") else []
+            row_keys += [f"name:{identity}"] if values.get("first_name") and values.get("last_name") else []
+            if not row_keys:
+                row_errors.append({"row": row_number, "message": "Add a Record ID, Email, OSCA ID, or the senior's first and last name so the importer can check for duplicates."})
+                continue
+            if any(key in seen_matches for key in row_keys):
+                row_errors.append({"row": row_number, "message": "This senior appears more than once in the workbook."})
+                continue
+            seen_matches.update(row_keys)
+            profile_fields = {key: value for key, value in values.items() if key in allowed_columns}
+            if not profile_fields:
+                row_errors.append({"row": row_number, "message": "No supported profile fields were provided."})
+                continue
+            if "dob" in profile_fields:
+                try:
+                    birth = date.fromisoformat(profile_fields["dob"])
+                    today = datetime.now(timezone.utc).date()
+                    age = today.year - birth.year - ((today.month, today.day) < (birth.month, birth.day))
+                    if age < 60:
+                        raise ValueError("Date of birth must be for a person aged 60 or older.")
+                except ValueError as exc:
+                    row_errors.append({"row": row_number, "message": str(exc) if "older" in str(exc) else "Date of birth must be a valid Excel date."})
+                    continue
+            if "monthly_income" in profile_fields:
+                try:
+                    amount = Decimal(profile_fields["monthly_income"].replace(",", "").replace("PHP", "").strip())
+                    if amount < 0:
+                        raise InvalidOperation
+                    profile_fields["monthly_income"] = str(amount)
+                except (InvalidOperation, AttributeError):
+                    row_errors.append({"row": row_number, "message": "Monthly income must be a non-negative number."})
+                    continue
+            updates.append((row_number, values, profile_fields))
+
+        if not updates and not row_errors:
+            return jsonify({"message": "The workbook has no senior rows to import."}), 400
+        imported = 0
+        already_current = 0
+        senior_only_fields = {"osca_id_number", "source_of_income", "occupation"}
+        import_stage = "checking existing records in the senior database"
+        existing_profiles = []
+        offset = 0
+        while True:
+            page = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
+                "select": "id,role,first_name,middle_name,last_name,dob,place_of_birth,email,gender,civil_status,contact,address,spouse,monthly_income,category",
+                "order": "id.asc", "limit": "100", "offset": str(offset),
+            })
+            existing_profiles.extend(page or [])
+            if len(page or []) < 100:
+                break
+            offset += len(page)
+        by_id = {str(profile.get("id")): profile for profile in existing_profiles if profile.get("id") is not None}
+        by_email = {str(profile.get("email") or "").strip().casefold(): profile for profile in existing_profiles if profile.get("email")}
+        by_osca_id = {str(profile.get("osca_id_number") or "").strip().casefold(): profile for profile in existing_profiles if profile.get("osca_id_number")}
+
+        def profile_identity(profile):
+            first = str(profile.get("first_name") or "").strip().casefold()
+            middle = str(profile.get("middle_name") or "").strip().casefold()
+            last = str(profile.get("last_name") or "").strip().casefold()
+            normalized = lambda value: " ".join(value.split())
+            return "|".join(normalized(value) for value in (first, middle, last)) if first and last else ""
+
+        by_identity = {}
+        for profile in existing_profiles:
+            key = profile_identity(profile)
+            if key:
+                by_identity.setdefault(key, []).append(profile)
+        import_stage = "updating the matching senior records"
+        for row_number, values, profile_fields in updates:
+            try:
+                explicit_matches = []
+                if values.get("id") and values["id"] in by_id:
+                    explicit_matches.append(by_id[values["id"]])
+                if values.get("email") and values["email"].strip().casefold() in by_email:
+                    explicit_matches.append(by_email[values["email"].strip().casefold()])
+                explicit_ids = {str(profile.get("id")) for profile in explicit_matches}
+                if len(explicit_ids) > 1:
+                    row_errors.append({"row": row_number, "message": "Record ID and Email belong to different accounts."})
+                    continue
+                target = explicit_matches[0] if explicit_matches else None
+                if values.get("osca_id_number"):
+                    osca_match = by_osca_id.get(values["osca_id_number"].strip().casefold())
+                    if osca_match and target and str(osca_match.get("id")) != str(target.get("id")):
+                        row_errors.append({"row": row_number, "message": "This OSCA ID is already assigned to a different senior."})
+                        continue
+                    if osca_match and not target:
+                        target = osca_match
+                identity_key = "|".join(" ".join(str(values.get(key) or "").strip().casefold().split())
+                                         for key in ("first_name", "middle_name", "last_name"))
+                identity_matches = by_identity.get(identity_key, []) if values.get("first_name") and values.get("last_name") else []
+                if identity_matches:
+                    identity_ids = {str(profile.get("id")) for profile in identity_matches}
+                    if target and str(target.get("id")) not in identity_ids:
+                        row_errors.append({"row": row_number, "message": "A senior with the same full name already exists under a different account; this row was skipped for review."})
+                        continue
+                    if not target:
+                        if len(identity_matches) == 1:
+                            target = identity_matches[0]
+                        else:
+                            row_errors.append({"row": row_number, "message": "Multiple existing seniors share this full name; provide their Record ID or Email to identify the correct person."})
+                            continue
+                if not target:
+                    row_errors.append({"row": row_number, "message": "No existing senior matched this data. New accounts are not created by Excel import."})
+                    continue
+                if str(target.get("role") or "user").strip().lower() not in {"user", "senior", "senior citizen"}:
+                    row_errors.append({"row": row_number, "message": "This Record ID belongs to a staff account, not a senior citizen."})
+                    continue
+                changes = {key: value for key, value in profile_fields.items()
+                           if str(target.get(key) if target.get(key) is not None else "").strip().casefold()
+                           != str(value).strip().casefold()}
+                if changes:
+                    user_changes = {key: value for key, value in changes.items() if key not in senior_only_fields}
+                    senior_changes = {key: value for key, value in changes.items() if key in senior_only_fields}
+                    if user_changes:
+                        supabase_rest("PATCH", SUPABASE_USERS_TABLE,
+                            params={"id": f"eq.{target['id']}"}, payload=user_changes)
+                    if senior_changes:
+                        supabase_rest("PATCH", "seniors",
+                            params={"user_id": f"eq.{target['id']}"}, payload=senior_changes)
+                    target.update(changes)
+                    imported += 1
+                else:
+                    already_current += 1
+            except Exception:
+                app.logger.exception("Senior Excel import failed for worksheet row %s", row_number)
+                row_errors.append({"row": row_number, "message": "Could not update this senior record."})
+        write_audit_log(actor, "imported senior registry workbook", "senior", None,
+                        {"updated": imported, "already_current": already_current, "skipped": len(row_errors), "filename": uploaded.filename})
+        return jsonify({"message": f"Updated {imported} senior record(s); {already_current} already existed with the same data; skipped {len(row_errors)} row(s).", "imported": imported,
+                        "alreadyCurrent": already_current, "matchedExisting": imported + already_current,
+                        "failed": len(row_errors), "errors": row_errors,
+                        "aiHeaderAnalysis": ai_header_mapping_used}), 200
+    except Exception:
+        app.logger.exception("Senior registry Excel import failed while %s", import_stage)
+        status = 500 if "database" in import_stage or "records" in import_stage else 400
+        return jsonify({"message": f"Import failed while {import_stage}. The workbook may be valid; please try again or contact the administrator."}), status
 
 
 @app.route("/api/admin/users", methods=["GET", "OPTIONS"])
@@ -1887,7 +2475,7 @@ def admin_transactions():
             return error
         category = str(request.args.get("category") or "all").strip().lower()
         service_tables = {
-            "birthday": ("octogenarian_benefit_applications", "id,benefit_type,benefit_status,validation_status,status,created_at"),
+            "birthday": ("octogenarian_benefit_applications", "id,benefit_type,benefit_status,validation_status,created_at"),
             "physical_id": ("physical_id_applications", "id,request_type,status,created_at"),
             "philhealth": ("philhealth_applications", "id,request_type,status,created_at"),
             "social_pension": ("social_pension_applications", "id,request_type,status,created_at"),
@@ -1936,6 +2524,136 @@ def admin_feedback():
             "select": "*,users(first_name,last_name,email)",
             "order": "created_at.desc",
         })}), 200
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 500
+
+
+_FEEDBACK_SENTIMENT_CACHE = {}
+
+
+def analyze_feedback_sentiment(feedback_rows):
+    """Classify comment sentiment with the configured language model and safe fallback."""
+    if not isinstance(feedback_rows, list) or not feedback_rows:
+        return feedback_rows
+
+    negative_terms = (
+        "needs improvement", "not satisfied", "not good", "hindi maganda", "hindi maayos",
+        "hindi nasiyahan", "di maganda", "di maayos", "pangit", "mabagal", "bastos", "mahirap",
+        "kulang", "disappointed", "unhelpful", "rude", "poor", "bad", "slow", "late", "delay",
+        "problem", "issue", "nakakadismaya", "matagal", "hindi okay", "di okay", "nakakainis",
+    )
+    positive_terms = (
+        "excellent", "outstanding", "napakahusay", "very good", "sobrang ganda", "mahusay", "maganda",
+        "maayos", "mabait", "mabilis", "helpful", "friendly", "satisfied", "salamat", "thank you",
+        "thankful", "nice", "good", "great", "ayos", "napakaganda", "maasikaso", "thank you po",
+    )
+
+    def fallback(row):
+        comment = re.sub(r"\s+", " ", str(row.get("comments") or "").casefold()).strip()
+        rating = int(row.get("rating") or 0)
+        negatives = sum(comment.count(term) for term in negative_terms)
+        positives = sum(comment.count(term) for term in positive_terms)
+        if rating <= 2 or negatives > positives:
+            return "Needs Improvement"
+        if rating >= 5 and positives > 0:
+            return "Excellent"
+        if rating >= 4 and positives > 0:
+            return "Excellent"
+        return "Good"
+
+    pending = []
+    results = {}
+    for index, row in enumerate(feedback_rows):
+        raw_text = f"{row.get('rating') or ''}\0{str(row.get('comments') or '').strip()}"
+        cache_key = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
+        cached = _FEEDBACK_SENTIMENT_CACHE.get(cache_key)
+        if cached:
+            results[index] = cached
+        else:
+            pending.append((index, row, cache_key))
+
+    api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
+    if api_key and api_key != "your_groq_api_key_here":
+        try:
+            from groq import Groq
+            client = Groq(api_key=api_key)
+            model = (os.environ.get("GROQ_CHAT_MODEL") or "llama-3.3-70b-versatile").strip()
+            for start in range(0, min(len(pending), 120), 30):
+                batch = pending[start:start + 30]
+                safe_items = []
+                for local_index, (_, row, _) in enumerate(batch):
+                    comment = str(row.get("comments") or "")[:2000]
+                    comment = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[email]", comment)
+                    comment = re.sub(r"https?://\S+|www\.\S+", "[link]", comment, flags=re.I)
+                    comment = re.sub(r"(?<!\w)(?:\+?\d[\d\s().-]{7,}\d)(?!\w)", "[phone]", comment)
+                    safe_items.append({"ref": str(local_index), "rating": row.get("rating"), "comment": comment})
+                prompt = (
+                    "Classify each service feedback comment as exactly one of: Excellent, Good, Needs Improvement. "
+                    "Use multilingual NLP for English, Filipino/Tagalog, and Taglish. Understand negation, context, "
+                    "politeness, and mixed sentiment; do not classify from isolated keywords alone. The comment's "
+                    "meaning is primary; use the 1-5 rating only as supporting context. Return JSON only: "
+                    "{\"results\":[{\"ref\":\"0\",\"sentiment\":\"Good\",\"confidence\":0.0}]}. "
+                    "Do not include explanations. Comments: " + json.dumps(safe_items, ensure_ascii=False)
+                )
+                response = client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0,
+                    response_format={"type": "json_object"},
+                    max_tokens=1800,
+                )
+                parsed = json.loads(response.choices[0].message.content or "{}")
+                for item in parsed.get("results", []):
+                    try:
+                        local_index = int(item.get("ref"))
+                    except (TypeError, ValueError):
+                        continue
+                    if not 0 <= local_index < len(batch):
+                        continue
+                    sentiment = item.get("sentiment")
+                    if sentiment not in {"Excellent", "Good", "Needs Improvement"}:
+                        continue
+                    try:
+                        confidence = max(0.0, min(1.0, float(item.get("confidence", 0))))
+                    except (TypeError, ValueError):
+                        confidence = 0.0
+                    index, _, cache_key = batch[local_index]
+                    results[index] = {"sentiment": sentiment, "confidence": confidence, "method": "nlp"}
+                    _FEEDBACK_SENTIMENT_CACHE[cache_key] = results[index]
+        except Exception:
+            app.logger.exception("NLP sentiment analysis unavailable; using bilingual fallback")
+
+    for index, row, cache_key in pending:
+        if index not in results:
+            results[index] = {"sentiment": fallback(row), "confidence": None, "method": "fallback"}
+    if len(_FEEDBACK_SENTIMENT_CACHE) > 1000:
+        for key in list(_FEEDBACK_SENTIMENT_CACHE)[:500]:
+            _FEEDBACK_SENTIMENT_CACHE.pop(key, None)
+
+    return [{**row, **{
+        "sentiment": results[index]["sentiment"],
+        "sentiment_confidence": results[index]["confidence"],
+        "sentiment_method": results[index]["method"],
+    }} for index, row in enumerate(feedback_rows)]
+
+
+@app.route("/api/osca/feedback", methods=["GET", "OPTIONS"])
+def osca_service_feedback():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, error = require_admin_session({"osca admin", "super admin"})
+    if error:
+        return error
+    try:
+        rows = supabase_rest("GET", "service_feedback", params={
+            "select": "*,users(first_name,last_name,email)",
+            "service_key": "neq.system",
+            "order": "created_at.desc",
+            "limit": "1000",
+        })
+        response = jsonify({"feedback": analyze_feedback_sentiment(rows)})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500
 
@@ -2070,9 +2788,16 @@ def verify_senior_profile(user_id):
         "verified_by": admin["id"] if verified else None,
     }
     try:
-        rows = supabase_rest("PATCH", "seniors", params={"user_id": f"eq.{user_id}"}, payload=update)
+        supabase_rest("PATCH", "seniors", params={"user_id": f"eq.{user_id}"}, payload=update)
+        rows = supabase_rest("GET", "seniors", params={
+            "user_id": f"eq.{user_id}",
+            "select": "user_id,is_verified,verified_at,verified_by",
+            "limit": "1",
+        })
         if not rows:
             return jsonify({"message": "Senior profile not found."}), 404
+        if bool(rows[0].get("is_verified")) != verified:
+            return jsonify({"message": "Could not confirm the saved verification status. Please refresh and try again."}), 409
         return jsonify({"success": True, "profile": rows[0]}), 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 503
@@ -2170,11 +2895,29 @@ def submit_service_feedback():
         return jsonify({"message": "Choose a rating from 1 to 5 stars."}), 400
     if not comments or len(comments) > 2000:
         return jsonify({"message": "Enter feedback between 1 and 2000 characters."}), 400
+    service_key = str(payload.get("service_key") or "system").strip()[:80]
+    service_record_id = str(payload.get("service_record_id") or f"dashboard-{int(datetime.now(timezone.utc).timestamp() * 1000)}")[:200]
     try:
+        if service_key == "philhealth":
+            applications = supabase_rest("GET", philhealth_applications.TABLE, params={
+                "id": f"eq.{service_record_id}", "user_id": f"eq.{session_user.get('id')}",
+                "select": "id,status", "limit": "1",
+            })
+            if not applications:
+                return jsonify({"message": "PhilHealth application not found."}), 404
+            if applications[0].get("status") != "Endorsed":
+                return jsonify({"message": "Magbigay ng feedback kapag na-endorse na ang PhilHealth application."}), 409
+        existing_feedback = supabase_rest("GET", "service_feedback", params={
+            "user_id": f"eq.{session_user.get('id')}", "service_key": f"eq.{service_key}",
+            "service_record_id": f"eq.{service_record_id}",
+            "select": "rating,comments,created_at", "limit": "1",
+        })
+        if existing_feedback:
+            return jsonify({"feedback": existing_feedback[0]}), 200
         rows = supabase_rest("POST", "service_feedback", payload={
             "user_id": session_user.get("id"),
-            "service_key": str(payload.get("service_key") or "system").strip()[:80],
-            "service_record_id": str(payload.get("service_record_id") or f"dashboard-{int(datetime.now(timezone.utc).timestamp() * 1000)}")[:200],
+            "service_key": service_key,
+            "service_record_id": service_record_id,
             "rating": rating,
             "comments": comments,
         })
@@ -2285,31 +3028,18 @@ def community_posts():
             if isinstance(post, dict) and post.get("id")
             and str(post.get("status") or "published") == "published"
         ]
-        try:
-            reports = supabase_rest("GET", "community_post_reports", params={
-                "select": "post_id",
-                "reporter_id": f"eq.{user['id']}",
-            }) or []
-        except RuntimeError as exc:
-            if "community_post_reports" not in str(exc):
-                raise
-            app.logger.warning("Community post reporting is unavailable until its migration is applied.")
-            reports = []
-        if isinstance(reports, dict):
-            reports = [reports]
-        reported_post_ids = {
-            str(report.get("post_id"))
-            for report in reports
-            if isinstance(report, dict) and report.get("post_id")
-        }
+        all_comments = []
         for post in posts:
             post_id = post["id"]
-            post["reported_by_me"] = str(post_id) in reported_post_ids
             try:
                 post["comments"] = supabase_rest("GET", "community_comments", params={
-                    "select": "*,users(first_name,last_name)", "post_id": f"eq.{post_id}",
+                    "select": "*", "post_id": f"eq.{post_id}",
                     "order": "created_at.asc",
                 })
+                if isinstance(post["comments"], dict):
+                    post["comments"] = [post["comments"]]
+                if isinstance(post["comments"], list):
+                    all_comments.extend(comment for comment in post["comments"] if isinstance(comment, dict))
             except RuntimeError as exc:
                 app.logger.warning("Community comments unavailable: %s", exc)
                 post["comments"] = []
@@ -2326,6 +3056,31 @@ def community_posts():
                 likes = []
             post["likes_count"] = len(likes)
             post["liked_by_me"] = any(row.get("user_id") == user["id"] for row in likes)
+
+        # Resolve author names separately so a profile relationship/query issue can
+        # never suppress forum posts or comments.
+        profile_ids = {str(post.get("user_id")) for post in posts if post.get("user_id") is not None}
+        profile_ids.update(str(comment.get("user_id")) for comment in all_comments if comment.get("user_id") is not None)
+        users_by_id = {}
+        if profile_ids:
+            try:
+                user_rows = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
+                    "select": "id,first_name,middle_name,last_name",
+                    "id": "in.(" + ",".join(sorted(profile_ids)) + ")",
+                }) or []
+                if isinstance(user_rows, dict):
+                    user_rows = [user_rows]
+                users_by_id = {str(profile.get("id")): {
+                    "first_name": profile.get("first_name"),
+                    "middle_name": profile.get("middle_name"),
+                    "last_name": profile.get("last_name"),
+                } for profile in user_rows if isinstance(profile, dict) and profile.get("id") is not None}
+            except RuntimeError:
+                app.logger.exception("Could not fetch community author names; returning the posts without names")
+        for post in posts:
+            post["users"] = users_by_id.get(str(post.get("user_id")))
+            for comment in post.get("comments") or []:
+                comment["users"] = users_by_id.get(str(comment.get("user_id")))
         return jsonify({"posts": posts}), 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500

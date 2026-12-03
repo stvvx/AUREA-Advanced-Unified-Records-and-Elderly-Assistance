@@ -186,23 +186,24 @@ export default function DigitalIdScreen() {
   const [services, setServices] = useState<ServiceSnapshot | null>(null);
 
   useFocusEffect(React.useCallback(() => {
-    if (!user?.id) return;
+    if (!user?.id || !user.token) return;
+    const sessionToken = user.token;
     const controller = new AbortController();
     let active = true;
-    const refresh = () => loadServiceSnapshot(user.id, controller.signal).then(snapshot => {
+    const refresh = () => loadServiceSnapshot(user.id, sessionToken, controller.signal).then(snapshot => {
       if (active) setServices(snapshot);
     });
     void refresh();
     const interval = setInterval(() => { void refresh(); }, 60000);
     return () => { active = false; controller.abort(); clearInterval(interval); };
-  }, [user?.id]));
+  }, [user?.id, user?.token]));
 
   useEffect(() => {
-    if (!user?.id) {
+    if (!user?.id || !user.token) {
       setLoading(false);
       return;
     }
-    getUser(user.id)
+    getUser(user.id, user.token)
       .then(({ user: p }) => {
         setProfile({
           firstName: p.firstName,
@@ -239,7 +240,7 @@ export default function DigitalIdScreen() {
         }
       })
       .finally(() => setLoading(false));
-  }, [user?.id]);
+  }, [user?.id, user?.token]);
 
   if (!user) {
     return (
@@ -872,11 +873,12 @@ export default function DigitalIdScreen() {
       {/* ══════════════════════════════════════════════════════════════════════
           DIGITAL SIGNATURE FINGER DRAWING MODAL
       ══════════════════════════════════════════════════════════════════════ */}
-      {user?.id && (
+      {user?.id && user.token && (
         <DigitalSignatureModal
           visible={sigModalVisible}
           onClose={() => setSigModalVisible(false)}
           userId={user.id}
+          token={user.token}
           onSaved={handleSignatureSaved}
           currentSignature={profile?.signature}
         />
@@ -943,12 +945,14 @@ function DigitalSignatureModal({
   visible,
   onClose,
   userId,
+  token,
   onSaved,
   currentSignature,
 }: {
   visible: boolean;
   onClose: () => void;
   userId: number;
+  token: string;
   onSaved: (sig: string) => void;
   currentSignature?: string | null;
 }) {
@@ -1055,7 +1059,7 @@ function DigitalSignatureModal({
         savedAt: new Date().toISOString(),
       });
 
-      const res = await saveSignature(userId, signaturePayload);
+      const res = await saveSignature(userId, token, signaturePayload);
       if (res.success) {
         onSaved(signaturePayload);
         Alert.alert('Success', 'Your digital signature has been saved to your ID.');

@@ -16,6 +16,7 @@ type User = {
   email: string;
   middleName?: string;
   dob?: string;
+  placeOfBirth?: string;
   gender?: string;
   civilStatus?: string;
   category?: string;
@@ -28,6 +29,7 @@ type User = {
   avatarUrl?: string | null;
   profilePhoto?: string | null;
   birthcert?: string | null;
+  hasBirthCertificate?: boolean;
   isVerified?: boolean;
   verifiedAt?: string | null;
   verifiedBy?: number | null;
@@ -63,6 +65,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!user?.token || Platform.OS === 'web' || !Device.isDevice) return;
+    // Android Expo Go no longer includes remote push notification support (SDK 53+).
+    // Native development/production builds still register normally.
+    if (Platform.OS === 'android' && Constants.appOwnership === 'expo') return;
     let active = true;
     const registerPushToken = async () => {
       const permission = await Notifications.requestPermissionsAsync();
@@ -75,7 +80,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ push_enabled: true, push_token: token }),
       }).catch(() => undefined);
     };
-    void registerPushToken();
+    void registerPushToken().catch((error) => {
+      if (__DEV__) console.warn('[Notifications] Push registration unavailable:', error);
+    });
     return () => { active = false; };
   }, [user?.token]);
 
@@ -137,6 +144,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       email: userData.email,
       middleName: userData.middleName ?? '',
       dob: userData.dob ?? '',
+      placeOfBirth: userData.placeOfBirth ?? '',
       gender: userData.gender ?? '',
       civilStatus: userData.civilStatus ?? '',
       category: userData.category ?? 'Not Specified',
@@ -152,6 +160,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       children: userData.children ?? [],
       oscaIdNumber: userData.oscaIdNumber ?? '',
       birthcert: userData.birthcert ?? null,
+      hasBirthCertificate: userData.hasBirthCertificate ?? Boolean(userData.birthcert),
       isVerified: userData.isVerified ?? false,
       verifiedAt: userData.verifiedAt ?? null,
       verifiedBy: userData.verifiedBy ?? null,

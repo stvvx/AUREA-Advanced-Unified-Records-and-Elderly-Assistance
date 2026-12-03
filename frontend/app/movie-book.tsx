@@ -21,6 +21,8 @@ import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 import { getUser } from '../lib/authApi';
 import { calculateAgeFromDob } from '../components/applications/ApplicationLayout';
+import { PhysicalIdBackButton, PhysicalIdButton } from '../components/PhysicalIdControls';
+import { ServiceHero, ServiceReceiptCard } from '../components/ServiceApplicationUI';
 
 type Movie = {
   id: string | number;
@@ -205,13 +207,13 @@ export default function MovieBookScreen() {
   const reservationBusy = useRef(false);
 
   useFocusEffect(useCallback(() => {
-    if (!userId) {
+    if (!userId || !user?.token) {
       setServiceEligibility({ eligible: false, message: 'Mag-log in muna para makapag-reserve.' });
       return;
     }
     let active = true;
     setServiceEligibility(null);
-    getUser(userId)
+    getUser(userId, user.token)
       .then(({ user: profile }) => {
         if (!active) return;
         if (Number(calculateAgeFromDob(profile.dob)) < 60) {
@@ -226,7 +228,7 @@ export default function MovieBookScreen() {
         if (active) setServiceEligibility({ eligible: false, message: 'Hindi ma-check ang eligibility mo ngayon. Subukan ulit.' });
       });
     return () => { active = false; };
-  }, [userId]));
+  }, [userId, user?.token]));
 
   const loadExistingReservation = useCallback(async (signal?: AbortSignal) => {
     if (!userId) return;
@@ -686,14 +688,10 @@ export default function MovieBookScreen() {
     return (
       <SafeAreaView style={styles.container}>
         <StatusBar barStyle="dark-content" />
-        <View style={styles.header}>
-          <TouchableOpacity style={styles.backButton} onPress={() => router.back()} accessibilityLabel="Bumalik">
-            <Ionicons name="arrow-back" size={25} color="#252525" />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Reservation ko sa Movie Center</Text>
-        </View>
+        <PhysicalIdBackButton onPress={() => router.back()} />
         <ScrollView contentContainerStyle={styles.scrollContent}>
-          {checkingReservation ? <ActivityIndicator size="large" color="#7652A5" /> : reservationError && !existingReservation ? (
+          <ServiceHero eyebrow="SERVICE APPLICATION" title="Movie Center" description="Tingnan at pamahalaan ang detalye ng iyong movie screening reservation." />
+          {checkingReservation ? <ActivityIndicator size="large" color="#1F5C3E" /> : reservationError && !existingReservation ? (
             <View style={styles.confirmationDetails}>
               <Text style={styles.confirmationValue}>{reservationError}</Text>
               <TouchableOpacity style={styles.doneButton} accessibilityRole="button" onPress={() => void refreshReservation()}>
@@ -701,38 +699,28 @@ export default function MovieBookScreen() {
               </TouchableOpacity>
             </View>
           ) : existingReservation && (
-            <View style={styles.confirmationDetails}>
-              <Text style={styles.confirmationTitle} accessibilityLiveRegion="polite">
-                {submittedReservationCode === String(existingReservation.confirmation_code || existingReservation.id)
-                  ? 'Na-submit na ang reservation mo'
-                  : 'Kasalukuyan mong reservation'}
-              </Text>
-              <Text style={styles.confirmationLabel}>Confirmation code</Text>
-              <Text style={styles.confirmationCode}>{existingReservation.confirmation_code || existingReservation.id}</Text>
-              <Text style={styles.confirmationLabel}>Movie</Text>
-              <Text style={styles.confirmationValue}>{existingReservation.movie_title || 'Screening ng movie'}</Text>
-              <Text style={styles.confirmationLabel}>Schedule</Text>
-              <Text style={styles.confirmationValue}>{existingReservation.screening_date} {formatTime(existingReservation.screening_time || '')}</Text>
-              <Text style={styles.confirmationLabel}>Bilang ng manonood</Text>
-              <Text style={styles.confirmationValue}>{existingReservation.attendee_count}</Text>
-              <Text style={styles.confirmationLabel}>Status</Text>
-              <Text style={styles.confirmationValue}>{reservationStatusLabels[existingReservation.status] ?? existingReservation.status}</Text>
+            <ServiceReceiptCard
+              title={existingReservation.movie_title || 'Movie Center reservation'}
+              status={existingReservation.status}
+              statusLabel={reservationStatusLabels[existingReservation.status] ?? existingReservation.status}
+              reference={existingReservation.confirmation_code || existingReservation.id}
+              date={existingReservation.screening_date}
+              dateLabel="Screening date"
+              details={[
+                { label: 'Screening time', value: formatTime(existingReservation.screening_time || '') },
+                { label: 'Number of attendees', value: existingReservation.attendee_count },
+              ]}
+              note={reservationError}
+            >
               {existingReservation.screening_date && existingReservation.screening_date.slice(0, 10) < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }) && (
-                <TouchableOpacity style={[styles.doneButton, { backgroundColor: '#7652A5' }]} onPress={() => setMovieFeedbackOpen(true)} accessibilityRole="button">
-                  <Text style={styles.doneButtonText}>Magbigay ng feedback sa screening</Text>
-                </TouchableOpacity>
+                <PhysicalIdButton label="Magbigay ng feedback sa screening" onPress={() => setMovieFeedbackOpen(true)} secondary />
               )}
-              {!!reservationError && <Text style={styles.confirmationValue} accessibilityRole="alert">{reservationError}</Text>}
-              <TouchableOpacity style={styles.doneButton} accessibilityRole="button" disabled={cancelling} onPress={() => void refreshReservation()}>
-                <Text style={styles.doneButtonText}>I-refresh ang status</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.doneButton, { backgroundColor: '#7652A5' }]} disabled={cancelling} onPress={() => void handleEditReservation()} accessibilityRole="button">
-                <Text style={styles.doneButtonText}>I-edit ang reservation</Text>
-              </TouchableOpacity>
+              <PhysicalIdButton label="I-refresh ang status" disabled={cancelling} onPress={() => void refreshReservation()} secondary />
+              <PhysicalIdButton label="I-edit ang reservation" disabled={cancelling} onPress={() => void handleEditReservation()} />
               <TouchableOpacity style={[styles.doneButton, { backgroundColor: '#B3432E' }]} disabled={cancelling} onPress={handleCancelReservation} accessibilityRole="button">
                 {cancelling ? <ActivityIndicator color="#fff" /> : <Text style={styles.doneButtonText}>I-cancel ang reservation</Text>}
               </TouchableOpacity>
-            </View>
+            </ServiceReceiptCard>
           )}
         </ScrollView>
         <Modal visible={movieFeedbackOpen} transparent animationType="fade" onRequestClose={() => setMovieFeedbackOpen(false)}>
@@ -764,55 +752,29 @@ export default function MovieBookScreen() {
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" />
 
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => router.back()}
-        >
-          <Ionicons name="arrow-back" size={25} color="#252525" />
-        </TouchableOpacity>
-
-        <View style={styles.headerText}>
-          <Text style={styles.headerTitle}>Movie Center</Text>
-          <Text style={styles.headerSubtitle}>
-            Mag-reserve para sa movie screening
-          </Text>
-        </View>
-
-        <View style={styles.headerIcon}>
-          <Ionicons name="film-outline" size={25} color="#7652A5" />
-        </View>
-      </View>
-
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
+        <PhysicalIdBackButton onPress={() => router.back()} />
+        <ServiceHero
+          eyebrow="SERVICE APPLICATION"
+          title="Movie Center"
+          description="Mag-book ng libreng upuan para sa movie screening ng OSCA. Pumili ng pelikula, schedule, at available na seat."
+        />
         {serviceEligibility ? (
           !serviceEligibility.eligible && (
             <View style={styles.noPaymentNotice}>
-              <Ionicons name="information-circle-outline" size={20} color="#7652A5" />
+              <Ionicons name="information-circle-outline" size={20} color="#1F5C3E" />
               <Text style={styles.noPaymentText}>{serviceEligibility.message}</Text>
             </View>
           )
         ) : (
           <View style={styles.noPaymentNotice}>
-            <ActivityIndicator color="#7652A5" />
+            <ActivityIndicator color="#1F5C3E" />
             <Text style={styles.noPaymentText}>Sinusuri ang eligibility ng profile mo.</Text>
           </View>
         )}
-        {/* Welcome Banner */}
-        <View style={styles.banner}>
-          <View style={styles.bannerTextContainer}>
-            <Text style={styles.bannerTitle}>Tara, manood ng sine!</Text>
-            <Text style={styles.bannerDescription}>
-              Pumili ng movie, showtime, at seat para sa bawat manonood.
-            </Text>
-          </View>
-          <Ionicons name="ticket-outline" size={54} color="#FFFFFF" />
-        </View>
-
         {/* Movie Selection */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Mga palabas ngayon</Text>
@@ -822,12 +784,12 @@ export default function MovieBookScreen() {
 
           {loadingMovies ? (
             <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color="#7652A5" />
+              <ActivityIndicator size="large" color="#1F5C3E" />
               <Text style={styles.loadingText}>Nilo-load ang mga movie…</Text>
             </View>
           ) : movies.length === 0 ? (
             <View style={styles.emptyCard}>
-              <Ionicons name="film-outline" size={34} color="#A99BC0" />
+              <Ionicons name="film-outline" size={34} color="#71857A" />
               <Text style={styles.emptyTitle}>Walang available na movie</Text>
               <Text style={styles.emptyDescription}>
                 Wala pang movie na puwedeng i-reserve ngayon.
@@ -888,7 +850,7 @@ export default function MovieBookScreen() {
                       isSelected ? 'radio-button-on' : 'radio-button-off'
                     }
                     size={24}
-                    color={isSelected ? '#7652A5' : '#A7A7A7'}
+                    color={isSelected ? '#1F5C3E' : '#A7A7A7'}
                   />
                 </TouchableOpacity>
               );
@@ -914,7 +876,7 @@ export default function MovieBookScreen() {
 
             {loadingScreenings ? (
               <View style={styles.loadingContainer}>
-                <ActivityIndicator size="small" color="#7652A5" />
+                <ActivityIndicator size="small" color="#1F5C3E" />
                 <Text style={styles.loadingText}>
                   Nilo-load ang mga petsa ng screening…
                 </Text>
@@ -924,7 +886,7 @@ export default function MovieBookScreen() {
                 <Ionicons
                   name="calendar-outline"
                   size={30}
-                  color="#A99BC0"
+                  color="#71857A"
                 />
                 <Text style={styles.emptyTitle}>Wala pang schedule</Text>
                 <Text style={styles.emptyDescription}>
@@ -992,7 +954,7 @@ export default function MovieBookScreen() {
 
             {showtimes.length === 0 ? (
               <View style={styles.emptyCard}>
-                <Ionicons name="time-outline" size={30} color="#A99BC0" />
+                <Ionicons name="time-outline" size={30} color="#71857A" />
                 <Text style={styles.emptyTitle}>Walang showtime sa petsang ito</Text>
                 <Text style={styles.emptyDescription}>
                   Pumili ng ibang petsa ng screening.
@@ -1022,7 +984,7 @@ export default function MovieBookScreen() {
                       <Ionicons
                         name="time-outline"
                         size={25}
-                        color={isFull ? '#999999' : '#7652A5'}
+                        color={isFull ? '#999999' : '#1F5C3E'}
                       />
                       <View>
                         <Text style={styles.showtimeTime}>
@@ -1099,7 +1061,7 @@ export default function MovieBookScreen() {
                 ))}
               </View>
 
-              {loadingSeats && <ActivityIndicator color="#7652A5" />}
+              {loadingSeats && <ActivityIndicator color="#1F5C3E" />}
               {!!seatError && <TouchableOpacity accessibilityRole="button" onPress={() => setSeatRefresh(value => value + 1)}><Text style={styles.footerNote}>{seatError} I-tap para subukan ulit.</Text></TouchableOpacity>}
               <View style={styles.legend}>
                 <View style={styles.legendItem}>
@@ -1141,7 +1103,7 @@ export default function MovieBookScreen() {
                         <Ionicons
                           name="close"
                           size={13}
-                          color="#7652A5"
+                          color="#1F5C3E"
                         />
                       </TouchableOpacity>
                     ))}
@@ -1154,7 +1116,7 @@ export default function MovieBookScreen() {
               <Ionicons
                 name="grid-outline"
                 size={30}
-                color="#A99BC0"
+                color="#71857A"
               />
               <Text style={styles.seatPlaceholderText}>
                 Pumili muna ng showtime para makapili ng seats.
@@ -1205,7 +1167,7 @@ export default function MovieBookScreen() {
             <Ionicons
               name="information-circle-outline"
               size={20}
-              color="#7652A5"
+              color="#1F5C3E"
             />
             <Text style={styles.noPaymentText}>
               Libre ang reservation. Wala kang kailangang bayaran.
@@ -1247,7 +1209,7 @@ export default function MovieBookScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8F7F3' },
+  container: { flex: 1, backgroundColor: '#F5F7F2' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1259,24 +1221,24 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 14,
-    backgroundColor: '#F1EDF7',
+    backgroundColor: '#E7F1EB',
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerText: { flex: 1, marginLeft: 13 },
-  headerTitle: { fontSize: 22, fontWeight: '800', color: '#29252E' },
-  headerSubtitle: { fontSize: 13, color: '#77717E', marginTop: 2 },
+  headerTitle: { fontSize: 22, fontWeight: '800', color: '#17261E' },
+  headerSubtitle: { fontSize: 13, color: '#566A5E', marginTop: 2 },
   headerIcon: {
     width: 44,
     height: 44,
     borderRadius: 14,
-    backgroundColor: '#F1EDF7',
+    backgroundColor: '#E7F1EB',
     alignItems: 'center',
     justifyContent: 'center',
   },
   scrollContent: { padding: 20, paddingBottom: 40 },
   banner: {
-    backgroundColor: '#7652A5',
+    backgroundColor: '#1F5C3E',
     borderRadius: 20,
     padding: 22,
     flexDirection: 'row',
@@ -1297,10 +1259,10 @@ const styles = StyleSheet.create({
     lineHeight: 21,
   },
   section: { marginBottom: 28 },
-  sectionTitle: { fontSize: 21, fontWeight: '800', color: '#29252E' },
+  sectionTitle: { fontSize: 21, fontWeight: '800', color: '#17261E' },
   sectionDescription: {
     fontSize: 14,
-    color: '#77717E',
+    color: '#566A5E',
     marginTop: 5,
     marginBottom: 15,
   },
@@ -1310,7 +1272,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
   },
-  loadingText: { color: '#77717E', fontSize: 13 },
+  loadingText: { color: '#566A5E', fontSize: 13 },
   emptyCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 17,
@@ -1320,13 +1282,13 @@ const styles = StyleSheet.create({
     borderColor: '#E9E5ED',
   },
   emptyTitle: {
-    color: '#29252E',
+    color: '#17261E',
     fontSize: 15,
     fontWeight: '800',
     marginTop: 10,
   },
   emptyDescription: {
-    color: '#77717E',
+    color: '#566A5E',
     fontSize: 13,
     textAlign: 'center',
     lineHeight: 19,
@@ -1353,8 +1315,8 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   selectedMovieCard: {
-    borderColor: '#7652A5',
-    backgroundColor: '#FCFAFF',
+    borderColor: '#1F5C3E',
+    backgroundColor: '#F5F7F2',
   },
   moviePoster: {
     width: 76,
@@ -1373,15 +1335,15 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   movieInfo: { flex: 1, paddingHorizontal: 12 },
-  movieTitle: { color: '#29252E', fontSize: 16, fontWeight: '800' },
+  movieTitle: { color: '#17261E', fontSize: 16, fontWeight: '800' },
   movieMeta: {
-    color: '#7652A5',
+    color: '#1F5C3E',
     fontSize: 12,
     fontWeight: '700',
     marginTop: 5,
   },
   movieDescription: {
-    color: '#77717E',
+    color: '#566A5E',
     fontSize: 12,
     lineHeight: 17,
     marginTop: 6,
@@ -1404,17 +1366,17 @@ const styles = StyleSheet.create({
     borderColor: '#E9E5ED',
   },
   selectedDateCard: {
-    backgroundColor: '#7652A5',
-    borderColor: '#7652A5',
+    backgroundColor: '#1F5C3E',
+    borderColor: '#1F5C3E',
   },
-  dateDay: { color: '#77717E', fontSize: 12, fontWeight: '600' },
+  dateDay: { color: '#566A5E', fontSize: 12, fontWeight: '600' },
   dateNumber: {
-    color: '#29252E',
+    color: '#17261E',
     fontSize: 25,
     fontWeight: '800',
     marginVertical: 2,
   },
-  dateMonth: { color: '#77717E', fontSize: 11 },
+  dateMonth: { color: '#566A5E', fontSize: 11 },
   selectedDateText: { color: '#FFFFFF' },
   showtimeCard: {
     backgroundColor: '#FFFFFF',
@@ -1428,8 +1390,8 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   selectedShowtimeCard: {
-    borderColor: '#7652A5',
-    backgroundColor: '#FCFAFF',
+    borderColor: '#1F5C3E',
+    backgroundColor: '#F5F7F2',
   },
   fullShowtimeCard: { opacity: 0.6 },
   showtimeLeft: {
@@ -1437,9 +1399,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  showtimeTime: { color: '#29252E', fontSize: 16, fontWeight: '800' },
+  showtimeTime: { color: '#17261E', fontSize: 16, fontWeight: '800' },
   showtimeAvailability: {
-    color: '#77717E',
+    color: '#566A5E',
     fontSize: 12,
     marginTop: 4,
   },
@@ -1465,11 +1427,11 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 120,
     borderTopRightRadius: 120,
     borderTopWidth: 5,
-    borderTopColor: '#7652A5',
-    backgroundColor: '#F1EDF7',
+    borderTopColor: '#1F5C3E',
+    backgroundColor: '#E7F1EB',
   },
   screenLabel: {
-    color: '#9B93A6',
+    color: '#71857A',
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 3,
@@ -1480,7 +1442,7 @@ const styles = StyleSheet.create({
   rowLabel: {
     width: 22,
     textAlign: 'center',
-    color: '#9B93A6',
+    color: '#71857A',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1500,7 +1462,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  seatSelected: { backgroundColor: '#7652A5', borderColor: '#7652A5' },
+  seatSelected: { backgroundColor: '#1F5C3E', borderColor: '#1F5C3E' },
   seatSelectedText: {
     color: '#FFFFFF',
     fontSize: 11,
@@ -1518,10 +1480,10 @@ const styles = StyleSheet.create({
   },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   legendSwatch: { width: 20, height: 20, borderRadius: 6 },
-  legendText: { color: '#77717E', fontSize: 12 },
+  legendText: { color: '#566A5E', fontSize: 12 },
   selectedSeatsBar: { marginTop: 16 },
   selectedSeatsLabel: {
-    color: '#29252E',
+    color: '#17261E',
     fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
@@ -1537,12 +1499,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#F1EDF7',
+    backgroundColor: '#E7F1EB',
     borderRadius: 10,
     paddingHorizontal: 11,
     paddingVertical: 6,
   },
-  chipText: { color: '#594875', fontSize: 13, fontWeight: '700' },
+  chipText: { color: '#1F5C3E', fontSize: 13, fontWeight: '700' },
   seatPlaceholder: {
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
@@ -1554,7 +1516,7 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
   },
   seatPlaceholderText: {
-    color: '#77717E',
+    color: '#566A5E',
     fontSize: 14,
     marginTop: 10,
     textAlign: 'center',
@@ -1566,7 +1528,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   summaryTitle: {
-    color: '#29252E',
+    color: '#17261E',
     fontSize: 19,
     fontWeight: '800',
     marginBottom: 18,
@@ -1579,9 +1541,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#F0EDF2',
   },
-  summaryLabel: { color: '#77717E', fontSize: 14 },
+  summaryLabel: { color: '#566A5E', fontSize: 14 },
   summaryValue: {
-    color: '#29252E',
+    color: '#17261E',
     fontSize: 14,
     fontWeight: '700',
     flexShrink: 1,
@@ -1589,7 +1551,7 @@ const styles = StyleSheet.create({
     marginLeft: 12,
   },
   noPaymentNotice: {
-    backgroundColor: '#F1EDF7',
+    backgroundColor: '#E7F1EB',
     borderRadius: 12,
     padding: 12,
     flexDirection: 'row',
@@ -1598,9 +1560,9 @@ const styles = StyleSheet.create({
     marginTop: 18,
     marginBottom: 18,
   },
-  noPaymentText: { color: '#594875', fontSize: 12, flex: 1, lineHeight: 18 },
+  noPaymentText: { color: '#566A5E', fontSize: 12, flex: 1, lineHeight: 18 },
   reserveButton: {
-    backgroundColor: '#7652A5',
+    backgroundColor: '#1F5C3E',
     borderRadius: 14,
     padding: 17,
     flexDirection: 'row',
@@ -1622,34 +1584,34 @@ const styles = StyleSheet.create({
     paddingHorizontal: 15,
   },
   confirmationTitle: {
-    color: '#29252E',
+    color: '#17261E',
     fontSize: 21,
     fontWeight: '800',
     textAlign: 'center',
   },
   confirmationDetails: {
     width: '100%',
-    backgroundColor: '#F8F7F3',
+    backgroundColor: '#F5F7F2',
     borderRadius: 14,
     padding: 15,
     marginTop: 20,
   },
-  confirmationLabel: { color: '#77717E', fontSize: 12, marginTop: 9 },
+  confirmationLabel: { color: '#566A5E', fontSize: 12, marginTop: 9 },
   confirmationCode: {
-    color: '#7652A5',
+    color: '#1F5C3E',
     fontSize: 21,
     fontWeight: '800',
     marginTop: 4,
   },
   confirmationValue: {
-    color: '#29252E',
+    color: '#17261E',
     fontSize: 15,
     fontWeight: '700',
     marginTop: 3,
   },
   doneButton: {
     width: '100%',
-    backgroundColor: '#7652A5',
+    backgroundColor: '#1F5C3E',
     padding: 16,
     borderRadius: 13,
     alignItems: 'center',

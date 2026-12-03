@@ -5,9 +5,9 @@ import { useAuth } from '../../context/AuthContext';
 import { getUser } from '../../lib/authApi';
 import ApplicationLayout, { calculateAgeFromDob, FIELD_STYLE, s, type ApplicationToast } from './ApplicationLayout';
 import { useFocusEffect } from 'expo-router';
+import { ServiceReceiptCard } from '../ServiceApplicationUI';
 import {
   appointmentStatus,
-  appointmentTime,
   checkupRequest,
   type Appointment,
   type HealthCenter,
@@ -73,9 +73,9 @@ export default function CheckupApplication() {
   };
 
   useEffect(() => {
-    if (!user) return;
+    if (!user?.token) return;
     let active = true;
-    getUser(user.id)
+    getUser(user.id, user.token)
       .then(({ user: profile }) => {
         if (!active) return;
         setCheckUpForm((prev) => ({
@@ -91,7 +91,7 @@ export default function CheckupApplication() {
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user?.id, user?.token]);
 
   const handleSubmit = async () => {
     if (!checkUpForm.name.trim()) {
@@ -178,39 +178,30 @@ export default function CheckupApplication() {
       hideToast={() => setToast((prev) => ({ ...prev, visible: false }))}
       requiresEligibility={false}
     >
-      <View style={styles.centerCard}>
-        <Text style={styles.centerTitle} accessibilityLiveRegion="polite">
-          {appointment ? appointmentStatus[appointment.status] : 'Request para sa check-up'}
-        </Text>
-        {appointment && <Text selectable style={styles.centerAddress}>Reference number · {appointment.id}</Text>}
-        {appointment && (
-          <Text style={styles.centerName}>
-            {checkup?.centers.find((center) => center.id === appointment.center_id)?.name}
-          </Text>
-        )}
-        {appointment?.scheduled_at && (
-          <Text style={styles.centerAddress}>{appointmentTime(appointment.scheduled_at)}</Text>
-        )}
-        {!!appointment?.review_note && <Text style={styles.centerAddress}>{appointment.review_note}</Text>}
-        <Text style={styles.centerAddress}>
-          Hintayin ang confirmed na petsa at oras bago pumunta. Kung first visit mo, magdala ng long brown envelope.
-        </Text>
-        {!token && <Text style={styles.centerAddress}>Mag-log in ulit para makapag-request.</Text>}
-        {!!checkupError && (
-          <Text accessibilityRole="alert" style={styles.centerAddress}>
-            {checkupError}
-          </Text>
-        )}
-        {token && (
-          <TouchableOpacity
-            accessibilityRole="button"
-            style={styles.recheckButton}
-            onPress={() => setRefreshCheckup((value) => value + 1)}
-          >
-            <Text style={styles.recheckText}>I-refresh ang status</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+      {appointment ? (
+        <ServiceReceiptCard
+          title="Check-up appointment"
+          status={appointment.status}
+          statusLabel={appointmentStatus[appointment.status]}
+          reference={appointment.id}
+          date={appointment.scheduled_at}
+          dateLabel="Appointment schedule"
+          details={[{ label: 'Health center', value: checkup?.centers.find(center => center.id === appointment.center_id)?.name }]}
+          note={appointment.review_note}
+        >
+          <Text style={styles.centerAddress}>Hintayin ang confirmed na petsa at oras bago pumunta. Kung first visit mo, magdala ng long brown envelope.</Text>
+          {!!checkupError && <Text accessibilityRole="alert" style={styles.centerAddress}>{checkupError}</Text>}
+          {token && <TouchableOpacity accessibilityRole="button" style={styles.recheckButton} onPress={() => setRefreshCheckup(value => value + 1)}><Text style={styles.recheckText}>I-refresh ang status</Text></TouchableOpacity>}
+        </ServiceReceiptCard>
+      ) : (
+        <View style={styles.centerCard}>
+          <Text style={styles.centerTitle} accessibilityLiveRegion="polite">Request para sa check-up</Text>
+          <Text style={styles.centerAddress}>Pumili ng health center para sa barangay mo. Kung first visit mo, magdala ng long brown envelope sa confirmed na schedule.</Text>
+          {!token && <Text style={styles.centerAddress}>Mag-log in ulit para makapag-request.</Text>}
+          {!!checkupError && <Text accessibilityRole="alert" style={styles.centerAddress}>{checkupError}</Text>}
+          {token && <TouchableOpacity accessibilityRole="button" style={styles.recheckButton} onPress={() => setRefreshCheckup(value => value + 1)}><Text style={styles.recheckText}>I-refresh ang status</Text></TouchableOpacity>}
+        </View>
+      )}
 
       {checkup?.eligibilityMessage && !activeAppointment && (
         <Text accessibilityRole="alert" style={styles.centerAddress}>

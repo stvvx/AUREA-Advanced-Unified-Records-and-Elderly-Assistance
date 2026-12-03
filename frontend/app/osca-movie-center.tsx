@@ -14,7 +14,6 @@ import { Text, TextInput } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useAuth } from '../context/AuthContext';
@@ -205,7 +204,6 @@ function formatTimeForDisplay(time: string) {
 }
 
 export default function AdminMovieCenter() {
-  const router = useRouter();
   const { user } = useAuth();
 
   const userId = user?.id;
@@ -553,13 +551,6 @@ export default function AdminMovieCenter() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
-          >
-            <Ionicons name="arrow-back" size={22} color={C.dark} />
-          </TouchableOpacity>
-
           <View style={{ flex: 1 }}>
             <Text style={styles.eyebrow}>AUREA ADMINISTRATION</Text>
             <Text style={styles.title}>Movie Center</Text>
@@ -1245,16 +1236,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 13,
     marginBottom: 22,
-  },
-  backButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    backgroundColor: C.card,
-    borderWidth: 1,
-    borderColor: C.line,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   eyebrow: {
     fontSize: 10,

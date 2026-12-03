@@ -11,10 +11,11 @@ import { Text, TextInput } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { PhysicalIdButton, usePhysicalIdStyles } from '../components/PhysicalIdControls';
+import { PhysicalIdBackButton, PhysicalIdButton, usePhysicalIdStyles } from '../components/PhysicalIdControls';
+import { ServiceHero, ServiceReceiptCard } from '../components/ServiceApplicationUI';
 import { useSettings } from '../context/SettingsContext';
 import { useAuth } from '../context/AuthContext';
-import { emergencyReportTime, emergencyRequest, emergencyStatus, type EmergencyReport } from '../services/emergencyApi';
+import { emergencyRequest, emergencyStatus, type EmergencyReport } from '../services/emergencyApi';
 
 type Reports = { reports: EmergencyReport[]; categories: Record<string, string> };
 
@@ -123,8 +124,8 @@ function EmergencyForm({ token, savedContact }: { token?: string; savedContact: 
         contentContainerStyle={s.content}
         keyboardShouldPersistTaps="handled"
       >
-        <PhysicalIdButton label="Bumalik" onPress={() => router.back()} secondary />
-        <Text style={s.title}>Emergency</Text>
+        <PhysicalIdBackButton onPress={() => router.back()} />
+        <ServiceHero title="Emergency report" description="Para sa agarang tulong, tumawag sa 911. Gamitin ang OSCA report para sa follow-up." />
         <View style={[s.card, colorScheme === 'dark' ? styles.callCardDark : styles.callCard]}>
           <Text style={s.heading}>Kailangan ng agarang tulong?</Text>
           <Text style={s.body}>
@@ -234,16 +235,17 @@ function EmergencyForm({ token, savedContact }: { token?: string; savedContact: 
               <>
                 <Text style={s.heading}>Mga recent na report</Text>
                 {!data.reports.length && <Text style={s.body}>Wala pang report.</Text>}
-                {data.reports.map((report) => (
-                  <View key={report.id} style={s.card}>
-                    <Text style={s.heading}>{data.categories[report.category] ?? 'Emergency report'}</Text>
-                    <Text style={s.body}>{emergencyStatus[report.status]}</Text>
-                    <Text style={s.body}>{emergencyReportTime(report.created_at)}</Text>
-                    <Text selectable style={s.body}>
-                      Reference · {report.id}
-                    </Text>
-                    {!!report.review_note && <Text style={s.body}>{report.review_note}</Text>}
-                  </View>
+                {data.reports.map(report => (
+                  <ServiceReceiptCard
+                    key={report.id}
+                    title={data.categories[report.category] ?? 'Emergency report'}
+                    status={report.status}
+                    statusLabel={emergencyStatus[report.status]}
+                    date={report.created_at}
+                    dateLabel="Reported"
+                    reference={report.id}
+                    note={report.review_note}
+                  />
                 ))}
               </>
             )}
