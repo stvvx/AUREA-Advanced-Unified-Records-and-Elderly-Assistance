@@ -1,0 +1,19 @@
+0 verbose cli C:\nvm4w\nodejs\node.exe C:\nvm4w\nodejs\node_modules\npm\bin\npm-cli.js
+1 info using npm@10.9.2
+2 info using node@v22.14.0
+3 silly config load:file:C:\Users\Jerome Rosario\AppData\Local\nvm\v22.14.0\node_modules\npm\npmrc
+4 silly config load:file:C:\Users\Jerome Rosario\OneDrive\Desktop\AUREA\backend\blockchain\.npmrc
+5 silly config load:file:C:\Users\Jerome Rosario\.npmrc
+6 silly config load:file:C:\Users\Jerome Rosario\OneDrive\Desktop\AUREA\backend\blockchain\.hardhat-appdata\npm\etc\npmrc
+7 verbose title npm run compile
+8 verbose argv "run" "compile"
+9 verbose logfile logs-max:10 dir:C:\Users\Jerome Rosario\OneDrive\Desktop\AUREA\backend\blockchain\.hardhat-localdata\npm-cache\_logs\2026-12-03T16_46_17_487Z-
+10 verbose logfile C:\Users\Jerome Rosario\OneDrive\Desktop\AUREA\backend\blockchain\.hardhat-localdata\npm-cache\_logs\2026-12-03T16_46_17_487Z-debug-0.log
+11 silly logfile done cleaning log files
+12 http fetch GET https://registry.npmjs.org/npm attempt 1 failed with EACCES
+13 verbose cwd C:\Users\Jerome Rosario\OneDrive\Desktop\AUREA\backend\blockchain
+14 verbose os Windows_NT 10.0.26200
+15 verbose node v22.14.0
+16 verbose npm  v10.9.2
+17 verbose exit 1
+18 verbose code 1

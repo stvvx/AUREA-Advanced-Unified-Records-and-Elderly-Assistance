@@ -95,6 +95,7 @@ export default function AdminSidebar({ role, userName, active }: Props) {
         { key: 'issues', label: 'Reports & feedback', icon: 'flag', route: '/admin-management', params: { section: 'issues' } },
         { key: 'community-reports', label: 'Community reports', icon: 'flag-outline', route: '/admin-community-reports' },
         { key: 'services', label: 'Service records', icon: 'documents', route: '/admin-records' },
+        { key: 'blockchain', label: 'Polygon blockchain', icon: 'cube', route: '/admin-blockchain' },
         { key: 'roles', label: 'Roles & access', icon: 'shield-checkmark', route: '/admin-management', params: { section: 'roles' } },
         { key: 'audit', label: 'Audit logs', icon: 'server', route: '/admin-management', params: { section: 'audit' } },
       ]

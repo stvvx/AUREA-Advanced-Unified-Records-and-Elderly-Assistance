@@ -28,8 +28,38 @@ from services.senior_categories import SENIOR_CATEGORIES
 from services.senior_profiles import with_senior_fields, income_source_patch
 from services import checkup_appointments, emergency_reports, financial_assistance, osca_transfer_applications, philhealth_applications, philhealth_pmrf_pdf, physical_ids, purchase_booklet_applications, social_pension_applications
 from services.senior_eligibility import senior_service_eligibility_message
-from services.service_records import service_records
+from services.service_records import fetch_all as fetch_service_rows, service_records
 from services.psa_population import get_population
+
+
+_BLOCKCHAIN_PRIVATE_FIELD_PARTS = ("attachment", "signature", "thumbmark", "uploaded_file", "document_url")
+_BLOCKCHAIN_PRIVATE_FIELDS = {"user_id", "attachments", "attachment", "signature", "applicant_signature", "digital_signature", "thumbmark", "file", "files", "documents"}
+_BLOCKCHAIN_WORKFLOW_FIELDS = {"status", "benefit_status", "validation_status", "review_note", "updated_at", "updated_by", "validated_by", "date_validated", "date_released", "benefit_amount", "findings_concerns_recommendations"}
+
+
+def blockchain_hash_payload(value):
+    """Strip private file/signature references and mutable review state recursively."""
+    if isinstance(value, dict):
+        clean = {}
+        for key, item in value.items():
+            normalized = str(key).strip().lower()
+            if normalized in _BLOCKCHAIN_PRIVATE_FIELDS or normalized in _BLOCKCHAIN_WORKFLOW_FIELDS:
+                continue
+            if normalized.endswith("_url") or any(part in normalized for part in _BLOCKCHAIN_PRIVATE_FIELD_PARTS):
+                continue
+            clean[str(key)] = blockchain_hash_payload(item)
+        return clean
+    if isinstance(value, list):
+        return [blockchain_hash_payload(item) for item in value]
+    return value
+
+
+def blockchain_record_digest(web3, row, salt):
+    canonical = json.dumps(
+        blockchain_hash_payload(row), sort_keys=True, separators=(",", ":"),
+        ensure_ascii=False, default=str,
+    ).encode("utf-8")
+    return web3.keccak(salt + canonical)
 
 
 # ---------------------------------------------------------------------------
@@ -2095,6 +2125,584 @@ def admin_service_records():
         return jsonify({"records": service_records(supabase_rest, SUPABASE_USERS_TABLE)}), 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500
+
+
+@app.route("/api/admin/blockchain/overview", methods=["GET", "OPTIONS"])
+def admin_blockchain_overview():
+    """Super-admin overview of Polygon connectivity and service record counts.
+
+    Only aggregate service information is returned here. Senior/application data
+    must stay off-chain; only a salted digest is sent to the registry contract.
+    """
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, error = require_admin_session({"super admin"})
+    if error:
+        return error
+
+    configured_rpc = os.environ.get("POLYGON_RPC_URL", "").strip()
+    networks = {
+        "mainnet": {"network": "Polygon Mainnet", "chainId": 137},
+        "amoy": {"network": "Polygon Amoy", "chainId": 80002},
+    }
+    network_key = os.environ.get("POLYGON_NETWORK", "amoy").strip().lower()
+    selected_network = networks.get(network_key)
+    chain = {
+        "connected": False,
+        "network": selected_network["network"] if selected_network else "Unsupported network",
+        "chainId": selected_network["chainId"] if selected_network else None,
+        "blockNumber": None,
+    }
+    if configured_rpc:
+        try:
+            rpc_response = requests.post(configured_rpc, json={
+                "jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": [],
+            }, timeout=8)
+            rpc_response.raise_for_status()
+            rpc_data = rpc_response.json()
+            chain_id = int(rpc_data.get("result", "0x0"), 16)
+            if selected_network and chain_id == selected_network["chainId"]:
+                block_response = requests.post(configured_rpc, json={
+                    "jsonrpc": "2.0", "id": 2, "method": "eth_blockNumber", "params": [],
+                }, timeout=8)
+                block_response.raise_for_status()
+                block_result = block_response.json().get("result")
+                chain.update({"connected": True, "blockNumber": int(block_result, 16) if block_result else None})
+            else:
+                chain.update({"network": "Wrong network (RPC chain ID %s)" % chain_id, "chainId": chain_id})
+        except (requests.RequestException, ValueError, TypeError):
+            app.logger.warning("Polygon Amoy RPC health check failed")
+
+    try:
+        rows = service_records(supabase_rest, SUPABASE_USERS_TABLE)
+        service_counts = {}
+        for row in rows:
+            label = str(row.get("service") or "Other")
+            service_counts[label] = service_counts.get(label, 0) + 1
+        checkups = fetch_service_rows(supabase_rest, "checkup_appointments")
+        if checkups:
+            service_counts["Checkup Appointments"] = len(checkups)
+        try:
+            supabase_rest("GET", "blockchain_service_anchors", params={"select": "id", "limit": "1"})
+            anchor_storage_ready = True
+        except RuntimeError:
+            anchor_storage_ready = False
+        anchoring_enabled = bool(
+            configured_rpc
+            and network_key == "amoy"
+            and os.environ.get("POLYGON_REGISTRY_CONTRACT_ADDRESS", "").strip()
+            and os.environ.get("POLYGON_SIGNER_PRIVATE_KEY", "").strip()
+            and chain["connected"]
+            and anchor_storage_ready
+        )
+        if anchoring_enabled:
+            try:
+                from web3 import Web3
+                private_key = os.environ["POLYGON_SIGNER_PRIVATE_KEY"].strip()
+                contract_address = Web3.to_checksum_address(os.environ["POLYGON_REGISTRY_CONTRACT_ADDRESS"].strip())
+                w3 = Web3(Web3.HTTPProvider(configured_rpc, request_kwargs={"timeout": 10}))
+                owner_abi = [{"inputs": [], "name": "owner", "outputs": [{"type": "address", "name": ""}], "stateMutability": "view", "type": "function"}]
+                signer = w3.eth.account.from_key(private_key)
+                registry = w3.eth.contract(address=contract_address, abi=owner_abi)
+                anchoring_enabled = registry.functions.owner().call().lower() == signer.address.lower()
+            except Exception:
+                anchoring_enabled = False
+        if anchoring_enabled:
+            anchor_message = "AUREA can submit salted record hashes to Polygon Amoy after administrator confirmation."
+        elif not anchor_storage_ready:
+            anchor_message = "Apply migration 046 to store private anchor references before enabling writes."
+        elif not os.environ.get("POLYGON_REGISTRY_CONTRACT_ADDRESS", "").strip():
+            anchor_message = "Deploy the AUREA service registry and configure its backend contract address."
+        elif not os.environ.get("POLYGON_SIGNER_PRIVATE_KEY", "").strip():
+            anchor_message = "Configure a dedicated, funded Polygon signer in the backend secret store."
+        else:
+            anchor_message = "Use the Amoy testnet endpoint, install Web3.py, and verify that the signer owns the deployed registry contract."
+        return jsonify({
+            "chain": chain,
+            "serviceRecordCount": len(rows) + len(checkups),
+            "serviceCounts": service_counts,
+            "anchoringEnabled": anchoring_enabled,
+            "message": anchor_message,
+        }), 200
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 503
+
+
+@app.route("/api/admin/blockchain/service-records", methods=["GET", "OPTIONS"])
+def admin_blockchain_service_records():
+    """Return private, off-chain form details for one service to super admins."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, error = require_admin_session({"super admin"})
+    if error:
+        return error
+
+    tables = {
+        "Birthday Benefits": "octogenarian_benefit_applications",
+        "Physical ID": "physical_id_applications",
+        "PhilHealth": "philhealth_applications",
+        "Social Pension": "social_pension_applications",
+        "Purchase Booklet": "purchase_booklet_applications",
+        "OSCA Transfer": "osca_transfer_applications",
+        "Financial Assistance": "financial_assistance_applications",
+        "Movie Center": "movie_reservations",
+        "Checkup Appointments": "checkup_appointments",
+        "Emergency Reports": "emergency_reports",
+    }
+    service_name = str(request.args.get("service") or "").strip()
+    table = tables.get(service_name)
+    if not table:
+        return jsonify({"message": "Choose a valid AUREA service."}), 400
+
+    hidden_keys = {"user_id", "attachments", "attachment", "signature", "applicant_signature", "digital_signature", "thumbmark", "file", "files", "documents"}
+
+    def safe_form_value(value, key=""):
+        normalized_key = str(key).strip().lower()
+        if normalized_key in hidden_keys or normalized_key.endswith("_url") or any(part in normalized_key for part in ("attachment", "signature", "thumbmark", "uploaded_file")):
+            if "signature" in normalized_key or "thumbmark" in normalized_key:
+                return "Saved signature omitted from this preview"
+            if isinstance(value, list):
+                return f"{len(value)} uploaded file(s); contents hidden"
+            return "Uploaded file content hidden"
+        if isinstance(value, dict):
+            return {str(k): safe_form_value(v, str(k)) for k, v in value.items() if str(k).lower() not in hidden_keys}
+        if isinstance(value, list):
+            return [safe_form_value(item, key) for item in value]
+        if isinstance(value, str) and len(value) > 12000:
+            return "Long stored value omitted"
+        return value
+
+    try:
+        rows = fetch_service_rows(supabase_rest, table)
+        users = {
+            str(row.get("id")): row
+            for row in fetch_service_rows(
+                supabase_rest, SUPABASE_USERS_TABLE,
+                "id,first_name,middle_name,last_name,role",
+            )
+        }
+        screenings = {}
+        movies = {}
+        if service_name == "Movie Center":
+            screenings = {str(row.get("id")): row for row in fetch_service_rows(supabase_rest, "movie_screenings")}
+            movies = {str(row.get("id")): row for row in fetch_service_rows(supabase_rest, "movies")}
+
+        try:
+            anchor_rows = supabase_rest("GET", "blockchain_service_anchors", params={
+                "service_name": f"eq.{service_name}", "select": "application_id,record_digest,salt,transaction_hash,block_number,status,error_message,created_at", "order": "created_at.desc",
+            }) or []
+            anchor_storage_ready = True
+        except RuntimeError:
+            anchor_rows = []
+            anchor_storage_ready = False
+        anchors_by_application = {str(anchor.get("application_id")): anchor for anchor in anchor_rows}
+        registry_configured = bool(
+            os.environ.get("POLYGON_RPC_URL", "").strip()
+            and os.environ.get("POLYGON_REGISTRY_CONTRACT_ADDRESS", "").strip()
+        )
+
+        result = []
+        for row in rows:
+            user = users.get(str(row.get("user_id")), {})
+            if str(user.get("role", "user")).strip().lower() in {"admin", "osca admin", "super admin", "med admin", "health center"}:
+                continue
+            applicant = row.get("applicant") if isinstance(row.get("applicant"), dict) else {}
+            display_name = " ".join(part for part in (
+                str(user.get("first_name") or "").strip(),
+                str(user.get("middle_name") or "").strip(),
+                str(user.get("last_name") or "").strip(),
+            ) if part)
+            if not display_name:
+                display_name = " ".join(part for part in (
+                    str(applicant.get("firstName") or applicant.get("first_name") or "").strip(),
+                    str(applicant.get("middleName") or applicant.get("middle_name") or "").strip(),
+                    str(applicant.get("lastName") or applicant.get("last_name") or "").strip(),
+                ) if part)
+            form_data = {str(key): safe_form_value(value, str(key)) for key, value in row.items() if str(key).lower() not in hidden_keys}
+            if service_name == "Movie Center":
+                screening = screenings.get(str(row.get("screening_id")), {})
+                movie = movies.get(str(screening.get("movie_id")), {})
+                if movie.get("title"):
+                    form_data["movie_title"] = movie["title"]
+                if screening.get("screening_date"):
+                    form_data["screening_date"] = screening["screening_date"]
+            anchor = anchors_by_application.get(str(row.get("id")))
+            verification = {
+                "status": "not_anchored",
+                "transactionHash": None,
+                "message": "No Polygon transaction is recorded for this application.",
+            }
+            if anchor:
+                if anchor.get("status") == "submitted" and anchor.get("record_digest") and registry_configured:
+                    try:
+                        from web3 import Web3
+                        network_key = os.environ.get("POLYGON_NETWORK", "amoy").strip().lower()
+                        expected_chain_id = {"mainnet": 137, "amoy": 80002}.get(network_key)
+                        w3 = Web3(Web3.HTTPProvider(os.environ["POLYGON_RPC_URL"].strip(), request_kwargs={"timeout": 10}))
+                        if expected_chain_id and w3.is_connected() and w3.eth.chain_id == expected_chain_id:
+                            abi = [{"inputs": [{"type": "bytes32", "name": ""}], "name": "isAnchored", "outputs": [{"type": "bool", "name": ""}], "stateMutability": "view", "type": "function"}]
+                            contract = w3.eth.contract(address=Web3.to_checksum_address(os.environ["POLYGON_REGISTRY_CONTRACT_ADDRESS"].strip()), abi=abi)
+                            digest_bytes = bytes.fromhex(str(anchor["record_digest"]).removeprefix("0x"))
+                            if contract.functions.isAnchored(digest_bytes).call():
+                                receipt = w3.eth.get_transaction_receipt(anchor["transaction_hash"]) if anchor.get("transaction_hash") else None
+                                anchor.update({"status": "confirmed", "block_number": int(receipt.blockNumber) if receipt else anchor.get("block_number")})
+                                supabase_rest("PATCH", "blockchain_service_anchors", params={"service_name": f"eq.{service_name}", "application_id": f"eq.{row.get('id')}"}, payload={
+                                    "status": "confirmed", "block_number": anchor.get("block_number"), "updated_at": datetime.now(timezone.utc).isoformat(),
+                                })
+                    except Exception:
+                        app.logger.info("Polygon anchor confirmation is not available yet for %s", anchor.get("transaction_hash"))
+                if anchor.get("status") == "confirmed" and anchor.get("record_digest") and anchor.get("salt"):
+                    try:
+                        from web3 import Web3
+                        saved_salt = bytes.fromhex(str(anchor["salt"]))
+                        current_digest = blockchain_record_digest(Web3, row, saved_salt)
+                        if Web3.to_hex(current_digest).lower() != str(anchor["record_digest"]).lower():
+                            anchor["status"] = "mismatch"
+                            anchor["error_message"] = "This application changed after its saved version was anchored."
+                        elif registry_configured:
+                            network_key = os.environ.get("POLYGON_NETWORK", "amoy").strip().lower()
+                            expected_chain_id = {"mainnet": 137, "amoy": 80002}.get(network_key)
+                            w3 = Web3(Web3.HTTPProvider(os.environ["POLYGON_RPC_URL"].strip(), request_kwargs={"timeout": 10}))
+                            abi = [{"inputs": [{"type": "bytes32", "name": ""}], "name": "isAnchored", "outputs": [{"type": "bool", "name": ""}], "stateMutability": "view", "type": "function"}]
+                            contract = w3.eth.contract(address=Web3.to_checksum_address(os.environ["POLYGON_REGISTRY_CONTRACT_ADDRESS"].strip()), abi=abi)
+                            if not expected_chain_id or not w3.is_connected() or w3.eth.chain_id != expected_chain_id or not contract.functions.isAnchored(current_digest).call():
+                                anchor["status"] = "unverified"
+                                anchor["error_message"] = "The saved digest could not be confirmed by the configured Polygon registry."
+                    except Exception:
+                        anchor["status"] = "unverified"
+                        anchor["error_message"] = "Could not verify the saved digest against the Polygon registry."
+                verification.update({
+                    "status": anchor.get("status") or "submitted",
+                    "transactionHash": anchor.get("transaction_hash"),
+                    "blockNumber": anchor.get("block_number"),
+                    "message": anchor.get("error_message") or "The current saved application matches its salted digest on Polygon.",
+                })
+            elif not anchor_storage_ready:
+                verification["message"] = "Apply migration 046 before recording Polygon anchors."
+            elif not registry_configured:
+                verification["message"] = "Deploy the AUREA service registry and configure its backend address first."
+            result.append({
+                "id": str(row.get("id") or ""),
+                "memberName": display_name or "Member name unavailable",
+                "submittedAt": row.get("created_at") or row.get("date_of_application"),
+                "status": row.get("benefit_status") or row.get("status") or row.get("validation_status") or "Submitted",
+                "formData": form_data,
+                "verification": verification,
+            })
+        result.sort(key=lambda item: str(item.get("submittedAt") or ""), reverse=True)
+        return jsonify({"service": service_name, "records": result}), 200
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 503
+
+
+@app.route("/api/admin/blockchain/anchor", methods=["POST", "OPTIONS"])
+def admin_anchor_service_record():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    actor, error = require_admin_session({"super admin"})
+    if error:
+        return error
+
+    data = request.get_json(silent=True) or {}
+    service_name = str(data.get("service") or "").strip()
+    application_id = str(data.get("applicationId") or "").strip()
+    tables = {
+        "Birthday Benefits": "octogenarian_benefit_applications",
+        "Physical ID": "physical_id_applications",
+        "PhilHealth": "philhealth_applications",
+        "Social Pension": "social_pension_applications",
+        "Purchase Booklet": "purchase_booklet_applications",
+        "OSCA Transfer": "osca_transfer_applications",
+        "Financial Assistance": "financial_assistance_applications",
+        "Movie Center": "movie_reservations",
+        "Checkup Appointments": "checkup_appointments",
+        "Emergency Reports": "emergency_reports",
+    }
+    source_table = tables.get(service_name)
+    if not source_table or not application_id or len(application_id) > 100:
+        return jsonify({"message": "Choose a service and a valid application."}), 400
+
+    anchor_id = None
+    tx_hex = None
+    try:
+        from web3 import Web3
+
+        rpc_url = os.environ.get("POLYGON_RPC_URL", "").strip()
+        private_key = os.environ.get("POLYGON_SIGNER_PRIVATE_KEY", "").strip()
+        contract_address = os.environ.get("POLYGON_REGISTRY_CONTRACT_ADDRESS", "").strip()
+        network_key = os.environ.get("POLYGON_NETWORK", "amoy").strip().lower()
+        expected_chain_id = {"mainnet": 137, "amoy": 80002}.get(network_key)
+        if network_key != "amoy":
+            return jsonify({"message": "Service-record anchoring is restricted to Polygon Amoy testnet."}), 400
+        if not rpc_url or not private_key or not contract_address or not expected_chain_id:
+            return jsonify({"message": "Configure the Polygon RPC, deployed registry address, network, and dedicated signer in backend/.env first."}), 503
+
+        w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 20}))
+        if not w3.is_connected() or w3.eth.chain_id != expected_chain_id:
+            return jsonify({"message": "Polygon RPC is unavailable or connected to the wrong network."}), 503
+        account = w3.eth.account.from_key(private_key)
+        abi = [
+            {"inputs": [], "name": "owner", "outputs": [{"type": "address", "name": ""}], "stateMutability": "view", "type": "function"},
+            {"inputs": [{"type": "bytes32", "name": "recordDigest"}, {"type": "bytes32", "name": "serviceDigest"}], "name": "anchor", "outputs": [], "stateMutability": "nonpayable", "type": "function"},
+            {"inputs": [{"type": "bytes32", "name": ""}], "name": "isAnchored", "outputs": [{"type": "bool", "name": ""}], "stateMutability": "view", "type": "function"},
+        ]
+        contract = w3.eth.contract(address=Web3.to_checksum_address(contract_address), abi=abi)
+        if contract.functions.owner().call().lower() != account.address.lower():
+            return jsonify({"message": "The configured Polygon signer is not the owner of the deployed registry contract."}), 409
+
+        existing = supabase_rest("GET", "blockchain_service_anchors", params={
+            "service_name": f"eq.{service_name}", "application_id": f"eq.{application_id}",
+            "select": "id,transaction_hash,status,block_number", "limit": "1",
+        }) or []
+        if existing and existing[0].get("status") in {"submitted", "confirmed"}:
+            return jsonify({"message": "This application already has a Polygon anchor.", "anchor": existing[0]}), 200
+        if existing and existing[0].get("status") == "submitting":
+            return jsonify({"message": "An anchor for this application is already being submitted. Refresh its status before retrying."}), 409
+
+        application_rows = fetch_service_rows(supabase_rest, source_table, "*")
+        row = next((item for item in application_rows if str(item.get("id")) == application_id), None)
+        if not row:
+            return jsonify({"message": "Application record was not found."}), 404
+
+        salt = secrets.token_bytes(32)
+        record_digest = blockchain_record_digest(Web3, row, salt)
+        service_digest = Web3.keccak(text=service_name.lower())
+
+        anchor_payload = {
+            "service_name": service_name,
+            "application_id": application_id,
+            "record_digest": Web3.to_hex(record_digest),
+            "salt": salt.hex(),
+            "status": "submitting",
+            "created_by": actor.get("id"),
+            "transaction_hash": None,
+            "block_number": None,
+            "error_message": None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if existing:
+            anchor_id = existing[0].get("id")
+            supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload=anchor_payload)
+        else:
+            pending = supabase_rest("POST", "blockchain_service_anchors", payload=anchor_payload) or []
+            anchor_id = pending[0].get("id") if pending else None
+        if not anchor_id:
+            raise RuntimeError("Could not create the private anchor record. Apply migration 046 and try again.")
+
+        anchor_call = contract.functions.anchor(record_digest, service_digest)
+        nonce = w3.eth.get_transaction_count(account.address, "pending")
+        gas = anchor_call.estimate_gas({"from": account.address})
+        transaction = anchor_call.build_transaction({
+            "from": account.address,
+            "chainId": expected_chain_id,
+            "nonce": nonce,
+            "gas": int(gas * 1.25),
+            "gasPrice": w3.eth.gas_price,
+        })
+        signed = w3.eth.account.sign_transaction(transaction, private_key=private_key)
+        tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
+        tx_hex = Web3.to_hex(tx_hash)
+        supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload={
+            "transaction_hash": tx_hex, "status": "submitted", "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+        try:
+            receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
+            if int(receipt.status) != 1:
+                supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload={
+                    "status": "failed", "error_message": "Polygon rejected the anchor transaction.", "updated_at": datetime.now(timezone.utc).isoformat(),
+                })
+                return jsonify({"message": "Polygon rejected the anchor transaction.", "transactionHash": tx_hex}), 502
+            if not contract.functions.isAnchored(record_digest).call():
+                raise RuntimeError("The transaction confirmed but the registry does not report the digest as anchored.")
+            supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload={
+                "status": "confirmed", "block_number": int(receipt.blockNumber), "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
+            write_audit_log(actor, "polygon_service_record_anchored", "service_application", f"{service_name}:{application_id}", {"transaction_hash": tx_hex, "block_number": int(receipt.blockNumber)})
+            return jsonify({"message": "Service application anchored and confirmed on Polygon.", "anchor": {
+                "status": "confirmed", "transaction_hash": tx_hex, "block_number": int(receipt.blockNumber),
+            }}), 200
+        except Exception as exc:
+            app.logger.warning("Polygon anchor submitted but confirmation is pending: %s", exc)
+            return jsonify({"message": "Transaction submitted to Polygon; confirmation is still pending.", "anchor": {
+                "status": "submitted", "transaction_hash": tx_hex,
+            }}), 202
+    except ImportError:
+        return jsonify({"message": "Install backend requirements to enable Polygon transaction signing."}), 503
+    except RuntimeError as exc:
+        if anchor_id:
+            supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload={
+                "status": "submitted" if tx_hex else "failed",
+                "transaction_hash": tx_hex,
+                "error_message": "Transaction sent; status update needs reconciliation." if tx_hex else str(exc)[:240],
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
+        return jsonify({"message": str(exc)}), 503
+    except Exception:
+        if anchor_id:
+            try:
+                supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload={
+                    "status": "submitted" if tx_hex else "failed",
+                    "transaction_hash": tx_hex,
+                    "error_message": "Transaction sent; status update needs reconciliation." if tx_hex else "Polygon submission failed before a transaction hash was returned.",
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                })
+            except RuntimeError:
+                app.logger.exception("Could not update the failed Polygon anchor record")
+        app.logger.exception("Polygon service record anchoring failed")
+        return jsonify({"message": "Could not anchor this service record. Check the registry, signer, and available gas, then try again."}), 503
+
+
+@app.route("/api/admin/blockchain/anchor-all", methods=["POST", "OPTIONS"])
+def admin_anchor_all_service_records():
+    """Anchor salted hashes for every existing service application on Amoy/Mainnet."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    actor, error = require_admin_session({"super admin"})
+    if error:
+        return error
+
+    sources = {
+        "Birthday Benefits": "octogenarian_benefit_applications",
+        "Physical ID": "physical_id_applications",
+        "PhilHealth": "philhealth_applications",
+        "Social Pension": "social_pension_applications",
+        "Purchase Booklet": "purchase_booklet_applications",
+        "OSCA Transfer": "osca_transfer_applications",
+        "Financial Assistance": "financial_assistance_applications",
+        "Movie Center": "movie_reservations",
+        "Checkup Appointments": "checkup_appointments",
+        "Emergency Reports": "emergency_reports",
+    }
+
+    try:
+        from web3 import Web3
+
+        network_key = os.environ.get("POLYGON_NETWORK", "amoy").strip().lower()
+        if network_key != "amoy":
+            return jsonify({"message": "Bulk anchoring is restricted to Polygon Amoy testnet."}), 400
+        rpc_url = os.environ.get("POLYGON_RPC_URL", "").strip()
+        private_key = os.environ.get("POLYGON_SIGNER_PRIVATE_KEY", "").strip()
+        contract_address = os.environ.get("POLYGON_REGISTRY_CONTRACT_ADDRESS", "").strip()
+        if not rpc_url or not private_key or not contract_address:
+            return jsonify({"message": "Configure the Amoy RPC, deployed registry address, and dedicated testnet signer in backend/.env first."}), 503
+        w3 = Web3(Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": 20}))
+        if not w3.is_connected() or w3.eth.chain_id != 80002:
+            return jsonify({"message": "Polygon RPC is unavailable or is not connected to Amoy testnet."}), 503
+        account = w3.eth.account.from_key(private_key)
+        abi = [
+            {"inputs": [], "name": "owner", "outputs": [{"type": "address", "name": ""}], "stateMutability": "view", "type": "function"},
+            {"inputs": [{"type": "bytes32", "name": "recordDigest"}, {"type": "bytes32", "name": "serviceDigest"}], "name": "anchor", "outputs": [], "stateMutability": "nonpayable", "type": "function"},
+        ]
+        contract = w3.eth.contract(address=Web3.to_checksum_address(contract_address), abi=abi)
+        if contract.functions.owner().call().lower() != account.address.lower():
+            return jsonify({"message": "The configured Amoy signer must be the registry contract owner."}), 409
+
+        users = {
+            str(row.get("id")): row
+            for row in fetch_service_rows(supabase_rest, SUPABASE_USERS_TABLE, "id,role")
+        }
+        saved_anchors = fetch_service_rows(supabase_rest, "blockchain_service_anchors", "id,service_name,application_id,status")
+        anchors = {(row.get("service_name"), str(row.get("application_id"))): row for row in saved_anchors}
+        submissions = []
+        already_anchored = 0
+        failed = []
+        nonce = w3.eth.get_transaction_count(account.address, "pending")
+
+        for service_name, table in sources.items():
+            try:
+                applications = fetch_service_rows(supabase_rest, table, "*")
+            except RuntimeError as exc:
+                failed.append({"service": service_name, "message": str(exc)[:240]})
+                continue
+            for row in applications:
+                member = users.get(str(row.get("user_id")), {})
+                if str(member.get("role", "user")).strip().lower() in {"admin", "osca admin", "super admin", "med admin", "health center"}:
+                    continue
+                application_id = str(row.get("id") or "")
+                if not application_id:
+                    continue
+                anchor_key = (service_name, application_id)
+                previous = anchors.get(anchor_key)
+                if previous and previous.get("status") in {"submitting", "submitted", "confirmed"}:
+                    already_anchored += 1
+                    continue
+
+                salt = secrets.token_bytes(32)
+                record_digest = blockchain_record_digest(Web3, row, salt)
+                service_digest = Web3.keccak(text=service_name.lower())
+                anchor_payload = {
+                    "service_name": service_name,
+                    "application_id": application_id,
+                    "record_digest": Web3.to_hex(record_digest),
+                    "salt": salt.hex(),
+                    "status": "submitting",
+                    "created_by": actor.get("id"),
+                    "transaction_hash": None,
+                    "block_number": None,
+                    "error_message": None,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+                anchor_id = None
+                tx_hex = None
+                try:
+                    if previous:
+                        anchor_id = previous.get("id")
+                        supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload=anchor_payload)
+                    else:
+                        inserted = supabase_rest("POST", "blockchain_service_anchors", payload=anchor_payload) or []
+                        anchor_id = inserted[0].get("id") if inserted else None
+                    if not anchor_id:
+                        raise RuntimeError("Could not save the private anchor reference. Confirm migration 046 is applied.")
+
+                    call = contract.functions.anchor(record_digest, service_digest)
+                    gas = call.estimate_gas({"from": account.address})
+                    tx = call.build_transaction({
+                        "from": account.address,
+                        "chainId": 80002,
+                        "nonce": nonce,
+                        "gas": int(gas * 1.25),
+                        "gasPrice": w3.eth.gas_price,
+                    })
+                    signed = w3.eth.account.sign_transaction(tx, private_key=private_key)
+                    tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
+                    tx_hex = Web3.to_hex(tx_hash)
+                    nonce += 1
+                    supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload={
+                        "transaction_hash": tx_hex,
+                        "status": "submitted",
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    })
+                    submissions.append({"service": service_name, "applicationId": application_id, "transactionHash": tx_hex})
+                except Exception as exc:
+                    app.logger.warning("Could not anchor %s application %s: %s", service_name, application_id, exc)
+                    failed.append({"service": service_name, "applicationId": application_id, "message": str(exc)[:240]})
+                    if anchor_id:
+                        supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload={
+                            "status": "submitted" if tx_hex else "failed",
+                            "transaction_hash": tx_hex,
+                            "error_message": "Transaction sent; private status update needs reconciliation." if tx_hex else "Testnet transaction could not be submitted.",
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        })
+
+        write_audit_log(actor, "polygon_bulk_service_records_submitted", "service_applications", None, {
+            "network": "Polygon Amoy", "submitted_count": len(submissions), "already_anchored_count": already_anchored, "failed_count": len(failed),
+        })
+        return jsonify({
+            "network": "Polygon Amoy",
+            "submitted": len(submissions),
+            "alreadyAnchored": already_anchored,
+            "failed": failed,
+            "transactions": submissions,
+            "message": f"Submitted {len(submissions)} salted service-record hashes to Polygon Amoy; {already_anchored} were already anchored.",
+        }), 200
+    except ImportError:
+        return jsonify({"message": "Install backend requirements to enable Polygon transaction signing."}), 503
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 503
+    except Exception:
+        app.logger.exception("Bulk Polygon service record anchoring failed")
+        return jsonify({"message": "Could not anchor service records. Check the migration, contract, signer, and testnet gas balance."}), 503
 
 
 @app.route("/api/admin/seniors/export", methods=["POST", "OPTIONS"])

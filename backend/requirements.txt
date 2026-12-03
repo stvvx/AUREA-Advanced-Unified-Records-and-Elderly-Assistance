@@ -14,3 +14,4 @@ edge-tts
 reportlab>=4.4,<5
 pypdf>=5,<7
 openpyxl>=3.1,<4
+web3>=7.0,<8
