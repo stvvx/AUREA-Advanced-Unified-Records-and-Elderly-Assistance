@@ -60,7 +60,7 @@ def service_records(rest, users_table="users"):
         for row in fetch_all(
             rest,
             users_table,
-            "id,first_name,middle_name,last_name,contact,address,role",
+            "id,first_name,middle_name,last_name,contact,address,role,category",
         )
     }
     benefits = fetch_all(rest, "octogenarian_benefit_applications")
@@ -87,6 +87,7 @@ def service_records(rest, users_table="users"):
             "lastName": user.get("last_name") or applicant.get("lastName") or "",
             "firstName": user.get("first_name") or applicant.get("firstName") or "",
             "middleName": user.get("middle_name") or applicant.get("middleName") or "",
+            "category": user.get("category") or "Not Specified",
             "service": service,
             "details": detail,
             "date": row.get("created_at") or row.get("date_of_application"),

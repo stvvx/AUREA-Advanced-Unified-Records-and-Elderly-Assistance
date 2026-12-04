@@ -74,6 +74,7 @@ function AppNavigator() {
     '/osca-emergency': 'emergency',
     '/admin-checkup-appointments': 'checkups',
     '/admin-records': 'services',
+    '/admin-service-delivery': 'service-delivery',
     '/admin-blockchain': 'blockchain',
     '/admin-community-reports': 'community-reports',
     '/osca-movie-center': 'cinema',
@@ -121,6 +122,7 @@ function AppNavigator() {
             <Stack.Screen name="admin-senior-citizens" options={{ headerShown: false }} />
             <Stack.Screen name="osca-feedback" options={{ headerShown: false }} />
             <Stack.Screen name="admin-records" options={{ headerShown: false }} />
+            <Stack.Screen name="admin-service-delivery" options={{ headerShown: false }} />
             <Stack.Screen name="admin-blockchain" options={{ headerShown: false }} />
             <Stack.Screen name="admin-community-reports" options={{ headerShown: false }} />
             <Stack.Screen name="admin-benefits" options={{ headerShown: false }} />

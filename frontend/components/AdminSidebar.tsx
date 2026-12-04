@@ -104,6 +104,7 @@ export default function AdminSidebar({ role, userName, active }: Props) {
         { key: 'announcements', label: 'Announcements', icon: 'megaphone', route: '/admin-announcements' },
         { key: 'seniors', label: 'Senior citizens', icon: 'people', route: '/admin-senior-citizens' },
         { key: 'feedback', label: 'Feedback', icon: 'chatbox-ellipses', route: '/osca-feedback' },
+        { key: 'service-delivery', label: 'Service Delivery', icon: 'briefcase', route: '/admin-service-delivery' },
         { key: 'services', label: 'Service records', icon: 'documents', route: '/admin-records' },
         { key: 'chat', label: 'Senior chat', icon: 'chatbubbles', route: '/chat' },
       ];

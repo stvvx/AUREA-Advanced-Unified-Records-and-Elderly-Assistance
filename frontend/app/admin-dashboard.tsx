@@ -107,6 +107,7 @@ const OSCA_ACTIONS: Action[] = [
   { icon: 'book', label: 'Purchase Booklet', desc: 'Review requests for new and replacement booklets', route: '/osca-purchase-booklet' },
   { icon: 'swap-horizontal', label: 'OSCA Transfer', desc: 'Review transfer and membership cancellation requests', route: '/osca-transfer' },
   { icon: 'warning', label: 'Emergency Reports', desc: 'Review resident reports for follow-up', route: '/osca-emergency' },
+  { icon: 'briefcase', label: 'Service Delivery', desc: 'Monitor active service applications and completed deliveries', route: '/admin-service-delivery' },
   { icon: 'document-text', label: 'Records',             desc: 'View services availed by seniors', route: '/admin-records' },
   { icon: 'film',          label: 'Movie Center',        desc: 'Movies, screenings, reservations', route: '/osca-movie-center' },
 ];
