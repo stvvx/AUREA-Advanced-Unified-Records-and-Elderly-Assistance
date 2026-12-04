@@ -34,7 +34,7 @@ from services.psa_population import get_population
 
 _BLOCKCHAIN_PRIVATE_FIELD_PARTS = ("attachment", "signature", "thumbmark", "uploaded_file", "document_url")
 _BLOCKCHAIN_PRIVATE_FIELDS = {"user_id", "attachments", "attachment", "signature", "applicant_signature", "digital_signature", "thumbmark", "file", "files", "documents"}
-_BLOCKCHAIN_WORKFLOW_FIELDS = {"status", "benefit_status", "validation_status", "review_note", "updated_at", "updated_by", "validated_by", "date_validated", "date_released", "benefit_amount", "findings_concerns_recommendations"}
+_BLOCKCHAIN_WORKFLOW_FIELDS = {"status", "benefit_status", "validation_status", "review_note", "updated_at", "updated_by", "validated_by", "date_validated", "date_released", "findings_concerns_recommendations"}
 
 
 def blockchain_hash_payload(value):
@@ -2183,7 +2183,7 @@ def admin_blockchain_overview():
         if checkups:
             service_counts["Checkup Appointments"] = len(checkups)
         try:
-            supabase_rest("GET", "blockchain_service_anchors", params={"select": "id", "limit": "1"})
+            supabase_rest("GET", "blockchain_service_anchors", params={"select": "id,record_version", "limit": "1"})
             anchor_storage_ready = True
         except RuntimeError:
             anchor_storage_ready = False
@@ -2210,7 +2210,7 @@ def admin_blockchain_overview():
         if anchoring_enabled:
             anchor_message = "AUREA can submit salted record hashes to Polygon Amoy after administrator confirmation."
         elif not anchor_storage_ready:
-            anchor_message = "Apply migration 046 to store private anchor references before enabling writes."
+            anchor_message = "Apply migrations 046 and 047 to store versioned private anchor history before enabling writes."
         elif not os.environ.get("POLYGON_REGISTRY_CONTRACT_ADDRESS", "").strip():
             anchor_message = "Deploy the AUREA service registry and configure its backend contract address."
         elif not os.environ.get("POLYGON_SIGNER_PRIVATE_KEY", "").strip():
@@ -2289,13 +2289,15 @@ def admin_blockchain_service_records():
 
         try:
             anchor_rows = supabase_rest("GET", "blockchain_service_anchors", params={
-                "service_name": f"eq.{service_name}", "select": "application_id,record_digest,salt,transaction_hash,block_number,status,error_message,created_at", "order": "created_at.desc",
+                "service_name": f"eq.{service_name}", "select": "id,application_id,record_digest,salt,transaction_hash,block_number,status,error_message,created_at,record_version,is_original_approved,benefit_amount_snapshot", "order": "record_version.desc,created_at.desc",
             }) or []
             anchor_storage_ready = True
         except RuntimeError:
             anchor_rows = []
             anchor_storage_ready = False
-        anchors_by_application = {str(anchor.get("application_id")): anchor for anchor in anchor_rows}
+        anchors_by_application = {}
+        for saved_anchor in anchor_rows:
+            anchors_by_application.setdefault(str(saved_anchor.get("application_id")), []).append(saved_anchor)
         registry_configured = bool(
             os.environ.get("POLYGON_RPC_URL", "").strip()
             and os.environ.get("POLYGON_REGISTRY_CONTRACT_ADDRESS", "").strip()
@@ -2326,31 +2328,54 @@ def admin_blockchain_service_records():
                     form_data["movie_title"] = movie["title"]
                 if screening.get("screening_date"):
                     form_data["screening_date"] = screening["screening_date"]
-            anchor = anchors_by_application.get(str(row.get("id")))
+            history = anchors_by_application.get(str(row.get("id")), [])
+            anchor = history[0] if history else None
+            ordered_history = sorted(history, key=lambda entry: int(entry.get("record_version") or 0))
+            latest_snapshot_amount = anchor.get("benefit_amount_snapshot") if anchor else None
+            amount_changed_since_anchor = False
+            if latest_snapshot_amount is not None and row.get("benefit_amount") is not None:
+                try:
+                    amount_changed_since_anchor = Decimal(str(latest_snapshot_amount)) != Decimal(str(row["benefit_amount"]))
+                except (InvalidOperation, TypeError, ValueError):
+                    amount_changed_since_anchor = str(latest_snapshot_amount) != str(row.get("benefit_amount"))
+            previous_approved_amount = (
+                latest_snapshot_amount if amount_changed_since_anchor else next((
+                    item.get("benefit_amount_snapshot")
+                    for item in reversed(ordered_history[:-1])
+                    if item.get("benefit_amount_snapshot") is not None
+                ), None)
+            )
             verification = {
                 "status": "not_anchored",
                 "transactionHash": None,
                 "message": "No Polygon transaction is recorded for this application.",
+                "originalRecordHash": next((item.get("record_digest") for item in reversed(history) if item.get("is_original_approved")), None),
+                "updatedRecordHash": anchor.get("record_digest") if anchor else None,
+                "currentApprovedAmount": row.get("benefit_amount"),
+                "previousApprovedAmount": previous_approved_amount,
+                "transactionHistory": [],
             }
             if anchor:
-                if anchor.get("status") == "submitted" and anchor.get("record_digest") and registry_configured:
-                    try:
-                        from web3 import Web3
-                        network_key = os.environ.get("POLYGON_NETWORK", "amoy").strip().lower()
-                        expected_chain_id = {"mainnet": 137, "amoy": 80002}.get(network_key)
-                        w3 = Web3(Web3.HTTPProvider(os.environ["POLYGON_RPC_URL"].strip(), request_kwargs={"timeout": 10}))
-                        if expected_chain_id and w3.is_connected() and w3.eth.chain_id == expected_chain_id:
-                            abi = [{"inputs": [{"type": "bytes32", "name": ""}], "name": "isAnchored", "outputs": [{"type": "bool", "name": ""}], "stateMutability": "view", "type": "function"}]
-                            contract = w3.eth.contract(address=Web3.to_checksum_address(os.environ["POLYGON_REGISTRY_CONTRACT_ADDRESS"].strip()), abi=abi)
-                            digest_bytes = bytes.fromhex(str(anchor["record_digest"]).removeprefix("0x"))
-                            if contract.functions.isAnchored(digest_bytes).call():
-                                receipt = w3.eth.get_transaction_receipt(anchor["transaction_hash"]) if anchor.get("transaction_hash") else None
-                                anchor.update({"status": "confirmed", "block_number": int(receipt.blockNumber) if receipt else anchor.get("block_number")})
-                                supabase_rest("PATCH", "blockchain_service_anchors", params={"service_name": f"eq.{service_name}", "application_id": f"eq.{row.get('id')}"}, payload={
-                                    "status": "confirmed", "block_number": anchor.get("block_number"), "updated_at": datetime.now(timezone.utc).isoformat(),
-                                })
-                    except Exception:
-                        app.logger.info("Polygon anchor confirmation is not available yet for %s", anchor.get("transaction_hash"))
+                for history_item in history:
+                    if history_item.get("status") == "submitted" and history_item.get("record_digest") and registry_configured:
+                        try:
+                            from web3 import Web3
+                            network_key = os.environ.get("POLYGON_NETWORK", "amoy").strip().lower()
+                            expected_chain_id = {"mainnet": 137, "amoy": 80002}.get(network_key)
+                            w3 = Web3(Web3.HTTPProvider(os.environ["POLYGON_RPC_URL"].strip(), request_kwargs={"timeout": 10}))
+                            if expected_chain_id and w3.is_connected() and w3.eth.chain_id == expected_chain_id:
+                                abi = [{"inputs": [{"type": "bytes32", "name": ""}], "name": "isAnchored", "outputs": [{"type": "bool", "name": ""}], "stateMutability": "view", "type": "function"}]
+                                contract = w3.eth.contract(address=Web3.to_checksum_address(os.environ["POLYGON_REGISTRY_CONTRACT_ADDRESS"].strip()), abi=abi)
+                                digest_bytes = bytes.fromhex(str(history_item["record_digest"]).removeprefix("0x"))
+                                if contract.functions.isAnchored(digest_bytes).call():
+                                    receipt = w3.eth.get_transaction_receipt(history_item["transaction_hash"]) if history_item.get("transaction_hash") else None
+                                    history_item.update({"status": "confirmed", "block_number": int(receipt.blockNumber) if receipt else history_item.get("block_number")})
+                                    supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{history_item.get('id')}"}, payload={
+                                        "status": "confirmed", "block_number": history_item.get("block_number"), "updated_at": datetime.now(timezone.utc).isoformat(),
+                                    })
+                        except Exception:
+                            app.logger.info("Polygon anchor confirmation is not available yet for %s", history_item.get("transaction_hash"))
+                anchor = history[0]
                 if anchor.get("status") == "confirmed" and anchor.get("record_digest") and anchor.get("salt"):
                     try:
                         from web3 import Web3
@@ -2377,8 +2402,18 @@ def admin_blockchain_service_records():
                     "blockNumber": anchor.get("block_number"),
                     "message": anchor.get("error_message") or "The current saved application matches its salted digest on Polygon.",
                 })
+                if anchor.get("status") == "confirmed":
+                    verification["status"] = "confirmed"
+                    verification["message"] = "The latest approved record matches its salted digest on Polygon."
+                verification["transactionHistory"] = [{
+                    "version": item.get("record_version"), "recordHash": item.get("record_digest"),
+                    "transactionHash": item.get("transaction_hash"), "blockNumber": item.get("block_number"),
+                    "status": item.get("status"), "createdAt": item.get("created_at"),
+                    "benefitAmount": item.get("benefit_amount_snapshot"),
+                    "isOriginal": bool(item.get("is_original_approved")),
+                } for item in ordered_history]
             elif not anchor_storage_ready:
-                verification["message"] = "Apply migration 046 before recording Polygon anchors."
+                verification["message"] = "Apply migrations 046 and 047 before recording Polygon anchors."
             elif not registry_configured:
                 verification["message"] = "Deploy the AUREA service registry and configure its backend address first."
             result.append({
@@ -2450,23 +2485,37 @@ def admin_anchor_service_record():
         if contract.functions.owner().call().lower() != account.address.lower():
             return jsonify({"message": "The configured Polygon signer is not the owner of the deployed registry contract."}), 409
 
-        existing = supabase_rest("GET", "blockchain_service_anchors", params={
-            "service_name": f"eq.{service_name}", "application_id": f"eq.{application_id}",
-            "select": "id,transaction_hash,status,block_number", "limit": "1",
-        }) or []
-        if existing and existing[0].get("status") in {"submitted", "confirmed"}:
-            return jsonify({"message": "This application already has a Polygon anchor.", "anchor": existing[0]}), 200
-        if existing and existing[0].get("status") == "submitting":
-            return jsonify({"message": "An anchor for this application is already being submitted. Refresh its status before retrying."}), 409
-
         application_rows = fetch_service_rows(supabase_rest, source_table, "*")
         row = next((item for item in application_rows if str(item.get("id")) == application_id), None)
         if not row:
             return jsonify({"message": "Application record was not found."}), 404
 
+        if service_name == "Birthday Benefits":
+            try:
+                approved_amount = float(row.get("benefit_amount"))
+            except (TypeError, ValueError):
+                approved_amount = 0
+            if row.get("benefit_status") not in {"Approved", "Released"} or approved_amount <= 0:
+                return jsonify({"message": "Only an approved birthday benefit with a positive benefit amount can be anchored."}), 409
+
+        existing = supabase_rest("GET", "blockchain_service_anchors", params={
+            "service_name": f"eq.{service_name}", "application_id": f"eq.{application_id}",
+            "select": "id,record_digest,salt,transaction_hash,status,block_number,record_version,is_original_approved",
+            "order": "record_version.desc,created_at.desc",
+        }) or []
+        for previous_anchor in existing:
+            if previous_anchor.get("status") == "submitting":
+                return jsonify({"message": "A Polygon transaction for this application is already being submitted. Refresh its status before retrying."}), 409
+            if previous_anchor.get("status") in {"submitted", "confirmed"} and previous_anchor.get("salt"):
+                saved_digest = blockchain_record_digest(Web3, row, bytes.fromhex(str(previous_anchor["salt"])))
+                if Web3.to_hex(saved_digest).lower() == str(previous_anchor.get("record_digest") or "").lower():
+                    return jsonify({"message": "This exact record version is already anchored on Polygon.", "anchor": previous_anchor}), 200
+
         salt = secrets.token_bytes(32)
         record_digest = blockchain_record_digest(Web3, row, salt)
         service_digest = Web3.keccak(text=service_name.lower())
+        next_version = max((int(item.get("record_version") or 0) for item in existing), default=0) + 1
+        original_approved = service_name == "Birthday Benefits" and not any(item.get("is_original_approved") for item in existing)
 
         anchor_payload = {
             "service_name": service_name,
@@ -2474,20 +2523,19 @@ def admin_anchor_service_record():
             "record_digest": Web3.to_hex(record_digest),
             "salt": salt.hex(),
             "status": "submitting",
+            "record_version": next_version,
+            "is_original_approved": original_approved,
+            "benefit_amount_snapshot": row.get("benefit_amount") if service_name == "Birthday Benefits" else None,
             "created_by": actor.get("id"),
             "transaction_hash": None,
             "block_number": None,
             "error_message": None,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-        if existing:
-            anchor_id = existing[0].get("id")
-            supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload=anchor_payload)
-        else:
-            pending = supabase_rest("POST", "blockchain_service_anchors", payload=anchor_payload) or []
-            anchor_id = pending[0].get("id") if pending else None
+        pending = supabase_rest("POST", "blockchain_service_anchors", payload=anchor_payload) or []
+        anchor_id = pending[0].get("id") if pending else None
         if not anchor_id:
-            raise RuntimeError("Could not create the private anchor record. Apply migration 046 and try again.")
+            raise RuntimeError("Could not create the private anchor record. Apply migrations 046 and 047 and try again.")
 
         anchor_call = contract.functions.anchor(record_digest, service_digest)
         nonce = w3.eth.get_transaction_count(account.address, "pending")
@@ -2602,8 +2650,16 @@ def admin_anchor_all_service_records():
             str(row.get("id")): row
             for row in fetch_service_rows(supabase_rest, SUPABASE_USERS_TABLE, "id,role")
         }
-        saved_anchors = fetch_service_rows(supabase_rest, "blockchain_service_anchors", "id,service_name,application_id,status")
-        anchors = {(row.get("service_name"), str(row.get("application_id"))): row for row in saved_anchors}
+        saved_anchors = fetch_service_rows(
+            supabase_rest, "blockchain_service_anchors",
+            "id,service_name,application_id,status,record_digest,salt,record_version",
+        )
+        anchors = {}
+        for saved_anchor in saved_anchors:
+            key = (saved_anchor.get("service_name"), str(saved_anchor.get("application_id")))
+            anchors.setdefault(key, []).append(saved_anchor)
+        for history in anchors.values():
+            history.sort(key=lambda item: int(item.get("record_version") or 0))
         submissions = []
         already_anchored = 0
         failed = []
@@ -2623,10 +2679,18 @@ def admin_anchor_all_service_records():
                 if not application_id:
                     continue
                 anchor_key = (service_name, application_id)
-                previous = anchors.get(anchor_key)
-                if previous and previous.get("status") in {"submitting", "submitted", "confirmed"}:
+                history = anchors.get(anchor_key, [])
+                previous = history[-1] if history else None
+                if previous and previous.get("status") == "submitting":
                     already_anchored += 1
                     continue
+                if previous and previous.get("status") in {"submitted", "confirmed"} and previous.get("salt"):
+                    current_saved_digest = blockchain_record_digest(
+                        Web3, row, bytes.fromhex(str(previous["salt"]))
+                    )
+                    if Web3.to_hex(current_saved_digest).lower() == str(previous.get("record_digest") or "").lower():
+                        already_anchored += 1
+                        continue
 
                 salt = secrets.token_bytes(32)
                 record_digest = blockchain_record_digest(Web3, row, salt)
@@ -2637,6 +2701,9 @@ def admin_anchor_all_service_records():
                     "record_digest": Web3.to_hex(record_digest),
                     "salt": salt.hex(),
                     "status": "submitting",
+                    "record_version": max((int(item.get("record_version") or 0) for item in history), default=0) + 1,
+                    "is_original_approved": False,
+                    "benefit_amount_snapshot": row.get("benefit_amount") if service_name == "Birthday Benefits" else None,
                     "created_by": actor.get("id"),
                     "transaction_hash": None,
                     "block_number": None,
@@ -2646,12 +2713,8 @@ def admin_anchor_all_service_records():
                 anchor_id = None
                 tx_hex = None
                 try:
-                    if previous:
-                        anchor_id = previous.get("id")
-                        supabase_rest("PATCH", "blockchain_service_anchors", params={"id": f"eq.{anchor_id}"}, payload=anchor_payload)
-                    else:
-                        inserted = supabase_rest("POST", "blockchain_service_anchors", payload=anchor_payload) or []
-                        anchor_id = inserted[0].get("id") if inserted else None
+                    inserted = supabase_rest("POST", "blockchain_service_anchors", payload=anchor_payload) or []
+                    anchor_id = inserted[0].get("id") if inserted else None
                     if not anchor_id:
                         raise RuntimeError("Could not save the private anchor reference. Confirm migration 046 is applied.")
 
