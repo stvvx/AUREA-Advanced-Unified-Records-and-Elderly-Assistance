@@ -277,7 +277,7 @@ export default function AssistantScreen() {
   // ───────────────────────────────────────────────────────────────────────────
   // SELECT TOPIC
   // ───────────────────────────────────────────────────────────────────────────
-  const handleSelectTopic = async (
+  const handleSelectTopic = (
     topic: SpeechTopic,
     index: number
   ) => {
@@ -288,50 +288,10 @@ export default function AssistantScreen() {
     setIsListening(false);
     setIsSpeaking(false);
     setActiveTopicIndex(index);
-    setIsLoading(true);
     setCurrentEmotion(topic.emotion || 'happy');
-
-    setCurrentSpeech(
-      'Sandali lang po, inihahanda ni Lolo Pat ang sagot...'
-    );
-
-    // Send the AI request immediately; avoid a competing TTS request.
-
-    try {
-      const data = await sendLoloMessage({
-        userId: Number((user as any)?.id || 0),
-        message: topic.speechText,
-        language: 'fil',
-        userProfile: user
-          ? {
-              firstName: user.firstName,
-              lastName: user.lastName,
-              barangay: (user as any).barangay || 'Pateros',
-            }
-          : undefined,
-      });
-
-      speechEngine.stop();
-
-      const speechToPlay = data.message || topic.speechText;
-      const actionFromAI = data.action || topic.action;
-
-      if (data.emotion) setCurrentEmotion(data.emotion);
-
-      setCurrentSpeech(speechToPlay);
-      speakAndResume(speechToPlay, data.audioBase64);
-
-      if (actionFromAI) handleSystemAction(actionFromAI);
-    } catch {
-      speechEngine.stop();
-      setCurrentSpeech(topic.speechText);
-      speakAndResume(topic.speechText);
-
-      if (topic.action) handleSystemAction(topic.action);
-    } finally {
-      // busyRef is cleared by speakAndResume's onEnd.
-      setIsLoading(false);
-    }
+    setCurrentSpeech(topic.speechText);
+    speakAndResume(topic.speechText);
+    handleSystemAction(topic.action);
   };
   // ───────────────────────────────────────────────────────────────────────────
   // CUSTOM QUERY
@@ -356,11 +316,12 @@ export default function AssistantScreen() {
     );
 
     try {
+      const requestStartedAt = Date.now();
       const data = await sendLoloMessage({
         userId: Number((user as any)?.id || 0),
         message: textToSend,
         language: 'fil',
-        history: conversationHistoryRef.current,
+        history: conversationHistoryRef.current.slice(-6),
         userProfile: user
           ? {
               firstName: user.firstName,
@@ -368,6 +329,8 @@ export default function AssistantScreen() {
               barangay: (user as any).barangay || 'Pateros',
             }
           : undefined,
+      }).finally(() => {
+        console.log(`[LATENCY] sendLoloMessage=${Date.now() - requestStartedAt}ms`);
       });
 
       speechEngine.stop();
