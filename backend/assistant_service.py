@@ -16,6 +16,7 @@ Phase 5 Upgrades:
 import json
 import os
 import re
+import time
 from typing import Any, Dict, Generator, List, Optional
 
 # ─── Supported Emotions ───────────────────────────────────────────────────────
@@ -286,8 +287,13 @@ def _get_groq_client():
 
 
 def _get_model_name() -> str:
-    return os.environ.get("GROQ_CHAT_MODEL", "llama-3.3-70b-versatile").strip() or "llama-3.3-70b-versatile"
+    return os.environ.get("GROQ_CHAT_MODEL", "openai/gpt-oss-20b").strip() or "openai/gpt-oss-20b"
 
+def _extra_kwargs() -> dict:
+    # reasoning_effort only works on the gpt-oss models
+    if _get_model_name().startswith("openai/gpt-oss"):
+                return {"extra_body": {"reasoning_effort": "low"}}
+    return {}
 
 # ─── Build Conversation Contents ─────────────────────────────────────────────
 
@@ -412,7 +418,7 @@ def generate_assistant_response(
             model=_get_model_name(),
             messages=messages,
             temperature=0.75,
-            max_tokens=600,
+            max_tokens=260,
             response_format={"type": "json_object"},
         )
 
@@ -452,42 +458,66 @@ def stream_assistant_response(
     message: str,
     history: Optional[List[Dict[str, str]]] = None,
     user_profile: Optional[Dict[str, Any]] = None,
-) -> Generator[str, None, None]:
+    memories: Optional[List[dict]] = None,
+) -> Generator[dict[str, Any], None, None]:
+    """Stream a concise plain-text response for incremental speech playback."""
     client = _get_groq_client()
 
     if not client:
         fallback = _fallback_generate(message, user_profile)
+        yield {
+            "type": "metadata",
+            "emotion": fallback["emotion"],
+            "action": fallback["action"],
+            "source": fallback["source"],
+        }
         words = fallback["text"].split(" ")
         for i, word in enumerate(words):
-            yield word + (" " if i < len(words) - 1 else "")
+            yield {
+                "type": "token",
+                "text": word + (" " if i < len(words) - 1 else ""),
+            }
         return
 
-    try:
-        system_instruction = _build_system_instruction(user_profile)
-        messages = [{"role": "system", "content": system_instruction}]
-        if history:
-            for turn in history[-(10 * 2):]:
-                role = "user" if turn.get("role") == "user" else "assistant"
-                content = (turn.get("content") or "").strip()
-                if content:
-                    messages.append({"role": role, "content": content})
-        messages.append({"role": "user", "content": message})
+    system_instruction = _build_system_instruction(user_profile, memories)
+    system_instruction += (
+        "\n\nSumagot nang maikli at malinaw sa natural na Tagalog. "
+        "Huwag maglabas ng JSON. Gumamit ng marker na [ACTION:TAG] LAMANG kapag "
+        "malinaw na hinihiling ng kausap na buksan ang isang bahagi ng app "
+        "(halimbawa: 'buksan mo ang ID ko'). Sa pagbati, kuwentuhan, at "
+        "pangkalahatang tanong, HUWAG maglagay ng marker. Ilagay ang marker sa "
+        "hulihan at huwag itong bigkasin."
+    )
+    messages = [{"role": "system", "content": system_instruction}]
+    if history:
+        for turn in history[-12:]:
+            role = "user" if turn.get("role") == "user" else "assistant"
+            content = (turn.get("content") or "").strip()
+            if content:
+                messages.append({"role": role, "content": content})
+    messages.append({"role": "user", "content": message})
 
-        stream = client.chat.completions.create(
-            model=_get_model_name(),
-            messages=messages,
-            temperature=0.75,
-            max_tokens=600,
-            stream=True,
-        )
-        for chunk in stream:
-            text = chunk.choices[0].delta.content or ""
-            if text:
-                yield text
-
-    except Exception as exc:
-        print(f"[AUREA Assistant] Stream error: {exc}")
-        yield _fallback_generate(message, user_profile)["text"]
+    started_at = time.perf_counter()
+    print("[LATENCY] groq_request_started=0ms")
+    stream = client.chat.completions.create(
+        model=_get_model_name(),
+        messages=messages,
+        temperature=0.65,
+        max_tokens=600,
+        stream=True,
+        **_extra_kwargs(),
+    )
+    first_token = True
+    for chunk in stream:
+        text = chunk.choices[0].delta.content or ""
+        if text:
+            if first_token:
+                print(
+                    f"[LATENCY] groq_first_token="
+                    f"{(time.perf_counter() - started_at) * 1000:.0f}ms"
+                )
+                first_token = False
+            yield {"type": "token", "text": text}
 
 
 # ─── Utility Helpers ─────────────────────────────────────────────────────────

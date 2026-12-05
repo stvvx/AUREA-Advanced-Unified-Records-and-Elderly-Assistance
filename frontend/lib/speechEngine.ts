@@ -4,8 +4,8 @@
  * LOLO AUREA Speech Engine
  *
  * TTS:
- *   Web    → Flask → ElevenLabs → Base64 MP3 → Browser Audio
- *   Native → Flask → ElevenLabs → Base64 MP3 → Expo Audio
+ *   Web    → Flask → Microsoft Edge Neural TTS → Base64 MP3 → Browser Audio
+ *   Native → Flask → Microsoft Edge Neural TTS → Base64 MP3 → Expo Audio
  *
  * STT:
  *   Native → expo-av → Flask/Gemini STT
@@ -79,6 +79,9 @@ class SpeechEngine {
 private vadTimer: any = null;
 private handsFreeRecorder: AudioRecorder | null = null;
 
+  private handsFreeSession = 0;
+  private handsFreeStopping: Promise<unknown> = Promise.resolve();
+
   // Browser STT only
   private recognition: any = null;
 
@@ -96,15 +99,16 @@ private handsFreeRecorder: AudioRecorder | null = null;
   private wordSchedule: WordScheduleItem[] = [];
   private currentSpeechText = '';
 
-  // Native ElevenLabs audio
+  // Native server-generated MP3 audio
   private currentSound: AudioPlayer | null = null;
 
-  // Web ElevenLabs audio
+  // Web server-generated audio
   private currentWebAudio: any = null;
   private currentWebAudioUrl: string | null = null;
 
   // Prevent old TTS requests from playing
   private speechRequestId = 0;
+  private nativePlaybackModeConfigured = false;
 
   // Keep repeated phrases off the network without retaining unbounded audio.
   private speechAudioCache = new Map<string, any>();
@@ -135,7 +139,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
      * IMPORTANT:
      * Do NOT call expo-speech on Web.
      *
-     * ElevenLabs handles TTS.
+     * The Flask service handles TTS.
      * Browser SpeechRecognition is only for STT.
      */
 
@@ -153,7 +157,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
     // -------------------------------------------------------------------------
 
     /*
-     * We don't need native voice discovery for ElevenLabs TTS.
+     * We don't need native voice discovery for server-side TTS.
      *
      * Keep expo-speech imported because the project may still use it elsewhere,
      * but DO NOT call getAvailableVoicesAsync().
@@ -220,6 +224,16 @@ private handsFreeRecorder: AudioRecorder | null = null;
         cb(amplitude, phoneme);
       } catch {}
     });
+  }
+
+  private async configureNativePlaybackMode(): Promise<void> {
+    if (this.nativePlaybackModeConfigured) return;
+    await setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+      shouldPlayInBackground: false,
+    });
+    this.nativePlaybackModeConfigured = true;
   }
 
   // ---------------------------------------------------------------------------
@@ -489,6 +503,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
 
     // Stop previous audio
     this.stop();
+    this.stopHandsFree();
 
     this.isSpeakingActive = true;
 
@@ -501,7 +516,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
     const pitch =
       options?.pitch ?? 0.95;
 
-    void this.playElevenLabsAudio(
+    void this.playServerTTSAudio(
       cleanText,
       rate,
       pitch,
@@ -513,8 +528,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
   }
 
   /**
-   * Play pre-fetched base64 audio directly — skips the TTS network call.
-   * Use this when the chat response already includes audioBase64.
+   * Play pre-fetched base64 audio directly without another TTS request.
    */
   public speakFromBase64(
     audioBase64: string,
@@ -527,15 +541,13 @@ private handsFreeRecorder: AudioRecorder | null = null;
       return;
     }
     this.stop();
+    this.stopHandsFree();
     this.isSpeakingActive = true;
-    // Re-use the existing playback path by injecting a fake cached result
     const requestId = ++this.speechRequestId;
-    const fakeResult = { audioBase64, success: true };
-    // Temporarily cache it and call playElevenLabsAudio with the base64 injected
-    void this.playElevenLabsAudioFromBase64(audioBase64, text, requestId, onStart, onEnd);
+    void this.playServerTTSAudioFromBase64(audioBase64, text, requestId, onStart, onEnd);
   }
 
-  private async playElevenLabsAudioFromBase64(
+  private async playServerTTSAudioFromBase64(
     audioBase64: string,
     text: string,
     requestId: number,
@@ -543,9 +555,18 @@ private handsFreeRecorder: AudioRecorder | null = null;
     onEnd?: () => void,
   ): Promise<void> {
     if (requestId !== this.speechRequestId) return;
+    const playbackInitStartedAt = Date.now();
+    console.log('[LATENCY] audio_playback_initialization_start=0ms');
 
     if (this.isWeb) {
-      await this.playWebAudio(audioBase64, text, requestId, onStart, onEnd);
+      await this.playWebAudio(
+        audioBase64,
+        text,
+        requestId,
+        onStart,
+        onEnd,
+        playbackInitStartedAt
+      );
       return;
     }
 
@@ -563,8 +584,8 @@ private handsFreeRecorder: AudioRecorder | null = null;
         await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => {});
         return;
       }
-
-      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
+      await this.handsFreeStopping;
+      await this.configureNativePlaybackMode();
 
       const sound = createAudioPlayer({ uri: fileUri });
 
@@ -576,7 +597,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
             settled = true;
             sub.remove();
             reject(new Error('Audio load timeout'));
-          }, 10000);
+          }, 4000);
           const sub = sound.addListener('playbackStatusUpdate', (s: any) => {
             if (!s.isLoaded || settled) return;
             settled = true;
@@ -589,9 +610,17 @@ private handsFreeRecorder: AudioRecorder | null = null;
 
       sound.volume = 1.0;
       this.currentSound = sound;
+      let playbackStarted = false;
 
       sound.addListener('playbackStatusUpdate', (s: any) => {
         if (!s.isLoaded) return;
+        if (s.playing && !playbackStarted) {
+          playbackStarted = true;
+          console.log(
+            `[LATENCY] audio_playback_started_since_init=${Date.now() - playbackInitStartedAt}ms`
+          );
+          onStart?.();
+        }
         if (typeof s.currentTime === 'number') this.lastPositionSec = s.currentTime;
         if (typeof s.duration === 'number' && s.duration > 0) this.lastDurationSec = s.duration;
       });
@@ -608,9 +637,11 @@ private handsFreeRecorder: AudioRecorder | null = null;
 
       if (requestId !== this.speechRequestId) { sound.remove(); return; }
 
-      onStart?.();
       this.startVisemeAnimation(text);
       sound.play();
+      console.log(
+        `[LATENCY] audio_playback_initialization=${Date.now() - playbackInitStartedAt}ms`
+      );
     } catch (error: any) {
       this.isSpeakingActive = false;
       this.stopVisemeAnimation();
@@ -640,10 +671,10 @@ private handsFreeRecorder: AudioRecorder | null = null;
   }
 
   // ===========================================================================
-  // ELEVENLABS PLAYBACK
+  // SERVER-GENERATED AUDIO PLAYBACK
   // ===========================================================================
 
-  private async playElevenLabsAudio(
+  private async playServerTTSAudio(
     text: string,
     rate: number,
     pitch: number,
@@ -659,7 +690,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
 
     try {
       console.log(
-        '[LOLO TTS] Requesting ElevenLabs audio...'
+        '[LOLO TTS] Requesting server-generated audio...'
       );
 
       // -----------------------------------------------------------------------
@@ -731,7 +762,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
             'string'
         ) {
           throw new Error(
-            'ElevenLabs returned no audio.'
+            'The TTS service returned no audio.'
           );
         }
         const bytes = result.audioBase64.length;
@@ -840,12 +871,8 @@ private handsFreeRecorder: AudioRecorder | null = null;
       // -----------------------------------------------------------------------
       // NATIVE AUDIO MODE
       // -----------------------------------------------------------------------
-
-      await setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-        shouldPlayInBackground: false,
-      });
+      await this.handsFreeStopping;
+      await this.configureNativePlaybackMode();
 
       // -----------------------------------------------------------------------
 // CREATE SOUND
@@ -888,7 +915,7 @@ if (!sound.isLoaded) {
           'Expo Audio failed to load MP3.'
         )
       );
-    }, 10000);
+    }, 4000);
 
     const subscription = sound.addListener(
       'playbackStatusUpdate',
@@ -1075,7 +1102,8 @@ if (!sound.isLoaded) {
     text: string,
     requestId: number,
     onStart?: () => void,
-    onEnd?: () => void
+    onEnd?: () => void,
+    playbackInitStartedAt?: number
   ): Promise<void> {
     if (
       typeof window ===
@@ -1252,6 +1280,14 @@ if (!sound.isLoaded) {
 
     try {
       await audio.play();
+      if (playbackInitStartedAt !== undefined) {
+        console.log(
+          `[LATENCY] audio_playback_initialization=${Date.now() - playbackInitStartedAt}ms`
+        );
+        console.log(
+          `[LATENCY] audio_playback_started_since_init=${Date.now() - playbackInitStartedAt}ms`
+        );
+      }
 
       console.log(
         '[LOLO TTS] Browser audio.play() succeeded.'
@@ -1371,25 +1407,27 @@ if (!sound.isLoaded) {
     // ===========================================================================
   // HANDS-FREE LISTENING
   // ===========================================================================
-
   public async startHandsFree(
     onTranscript: (text: string) => void,
     onError?: (e: any) => void
   ): Promise<boolean> {
-    this.stop(); // never listen while speaking
+    this.stop();            // never listen while speaking
+    this.stopHandsFree();   // close any earlier recorder/timer first
+    const session = ++this.handsFreeSession;
     this.handsFreeActive = true;
 
     return this.isWeb
       ? this.handsFreeWeb(onTranscript, onError)
-      : this.handsFreeNative(onTranscript, onError);
+      : this.handsFreeNative(onTranscript, onError, session);
   }
 
   public stopHandsFree(): void {
+    this.handsFreeSession++;   // cancels any running or pending recording cycle
     this.handsFreeActive = false;
     this.isListeningActive = false;
 
     if (this.vadTimer) {
-      clearTimeout(this.vadTimer);
+      clearInterval(this.vadTimer);
       this.vadTimer = null;
     }
 
@@ -1398,7 +1436,7 @@ if (!sound.isLoaded) {
     } else if (this.handsFreeRecorder) {
       const r = this.handsFreeRecorder;
       this.handsFreeRecorder = null;
-      void Promise.resolve(r.stop()).catch(() => {});
+      this.handsFreeStopping = Promise.resolve(r.stop()).catch(() => {});
     }
   }
 
@@ -1455,9 +1493,10 @@ if (!sound.isLoaded) {
   }
 
   // ---------------- NATIVE ----------------
-  private async handsFreeNative(
+   private async handsFreeNative(
     onTranscript: (t: string) => void,
-    onError?: (e: any) => void
+    onError: ((e: any) => void) | undefined,
+    session: number
   ): Promise<boolean> {
     const perm = await requestRecordingPermissionsAsync();
     if (!perm.granted) {
@@ -1465,53 +1504,75 @@ if (!sound.isLoaded) {
       return false;
     }
 
+    await this.handsFreeStopping; // let the previous recorder finish closing
+    if (session !== this.handsFreeSession) return false;
+
     await setAudioModeAsync({
       allowsRecording: true,
       playsInSilentMode: true,
     });
+    this.nativePlaybackModeConfigured = false;
+    if (session !== this.handsFreeSession) return false;
 
     this.isListeningActive = true;
 
-    const MIN_VOICED_MS    = 250;  // ms of voice needed to trigger speech detection
-    const SILENCE_END_MS   = 450;  // ms of silence after speech ends before sending
+    const MIN_VOICED_MS    = 250;
+    const SILENCE_END_MS   = 450;
     const IDLE_RESTART_MS  = 12000;
-    const MAX_UTTERANCE_MS = 25000;
-    const POLL_MS          = 60;   // poll faster for snappier silence detection
+    const MAX_UTTERANCE_MS = 15000;
+    const POLL_MS          = 60;
+    const WARMUP_MS        = 400;
+    const MARGIN_DB        = 12;
 
     const cycle = async () => {
-      if (!this.handsFreeActive) return;
+      if (!this.handsFreeActive || session !== this.handsFreeSession) return;
 
       try {
-        const rec = new AudioModule.AudioRecorder({
+        const options = {
           ...RecordingPresets.HIGH_QUALITY,
           isMeteringEnabled: true,
-        } as any);
+        } as any;
 
-        await rec.prepareToRecordAsync({
-          ...RecordingPresets.HIGH_QUALITY,
-          isMeteringEnabled: true,
-        } as any);
+        const rec = new AudioModule.AudioRecorder(options);
+        await rec.prepareToRecordAsync(options);
+
+        // stopHandsFree()/startHandsFree() may have run while we were preparing
+        if (!this.handsFreeActive || session !== this.handsFreeSession) return;
 
         rec.record();
         this.handsFreeRecorder = rec;
         console.log('[LOLO STT] Recording started, uri will be:', (rec as any).uri);
 
-        const startedAt    = Date.now();
-        const noiseSamples: number[] = [];
-        let threshold      = -38;
-        let voicedMs       = 0;
+        const startedAt = Date.now();
+        let floorDb: number | null = null;
+        let voicedMs = 0;
         let speechDetected = false;
-        let lastVoiceAt    = Date.now();
-        let finished       = false;
+        let lastVoiceAt = startedAt;
+        let lastTickAt = startedAt;
+        let lastLogAt = startedAt;
+        let finished = false;
+        let sub: any = null;
+        let timer: any = null;
+
+        const cleanup = () => {
+          if (timer) {
+            clearInterval(timer);
+            if (this.vadTimer === timer) this.vadTimer = null;
+            timer = null;
+          }
+          try { sub?.remove(); } catch {}
+          sub = null;
+        };
 
         const finish = async (fromIdle: boolean) => {
           if (finished) return;
           finished = true;
-          if (this.vadTimer) { clearInterval(this.vadTimer); this.vadTimer = null; }
-          this.handsFreeRecorder = null;
+          cleanup();
+          if (this.handsFreeRecorder === rec) this.handsFreeRecorder = null;
 
           try { await rec.stop(); } catch {}
 
+          if (session !== this.handsFreeSession || !this.handsFreeActive) return;
           if (fromIdle) { void cycle(); return; }
 
           try {
@@ -1524,7 +1585,6 @@ if (!sound.isLoaded) {
             });
             console.log('[LOLO STT] Audio b64 length:', b64.length, '| sending to', API_BASE_URL);
 
-            // Send directly so we can log the raw response on failure
             let sttResponse: Response;
             try {
               sttResponse = await fetch(`${API_BASE_URL}/api/lolo/speech/stt`, {
@@ -1547,6 +1607,9 @@ if (!sound.isLoaded) {
               throw new Error(`STT HTTP ${sttResponse.status}: ${res?.error || res?.message || 'unknown'}`);
             }
 
+            // cancelled while waiting for STT (user typed, muted, etc.)
+            if (session !== this.handsFreeSession) return;
+
             console.log('[LOLO STT] STT result:', res.success, '| text:', res.text, '| source:', res.source);
 
             const text = (res.text || '').trim();
@@ -1555,7 +1618,6 @@ if (!sound.isLoaded) {
               this.isListeningActive = false;
               onTranscript(text);
             } else if (res.error === 'quota_exceeded') {
-              // STT quota hit — notify the caller once, stop retrying
               this.handsFreeActive   = false;
               this.isListeningActive = false;
               onError?.(new Error('quota_exceeded'));
@@ -1566,66 +1628,67 @@ if (!sound.isLoaded) {
             const msg = e instanceof Error ? e.message : String(e);
             console.warn('[LOLO STT] STT error:', msg);
             onError?.(e instanceof Error ? e : new Error(msg));
+            // stale automatically if the caller restarts listening first
             setTimeout(() => void cycle(), 1200);
           }
         };
 
-        // Primary: event-based metering
-        const sub = rec.addListener('recordingStatusUpdate', (status: any) => {
+        const tick = (db: number | null) => {
           if (finished) return;
-          const now = Date.now();
-          const db: number =
-            typeof status.metering === 'number' ? status.metering : -160;
-
-          console.log('[LOLO VAD] event db:', db.toFixed(1), 'threshold:', threshold.toFixed(1), 'voiced:', voicedMs);
-
-          if (now - startedAt < 600) {
-            if (db > -155) noiseSamples.push(db);
-            if (noiseSamples.length >= 3) {
-              const avg = noiseSamples.reduce((a, b) => a + b, 0) / noiseSamples.length;
-              threshold = Math.max(avg + 10, -42);
-            }
+          if (!this.handsFreeActive || session !== this.handsFreeSession) {
+            finished = true;
+            cleanup();
             return;
           }
-          if (db > threshold) {
-            voicedMs  += POLL_MS;
-            lastVoiceAt = now;
-            if (voicedMs >= MIN_VOICED_MS) speechDetected = true;
+
+          const now = Date.now();
+          const dt = Math.min(now - lastTickAt, 250);
+          lastTickAt = now;
+          const elapsed = now - startedAt;
+
+          if (db !== null && db > -155) {
+            // noise floor: drops to new lows instantly, creeps up slowly (~1.7 dB/s)
+            floorDb =
+              floorDb === null ? db : db < floorDb ? db : floorDb + dt * 0.0017;
+            const threshold = Math.max(floorDb + MARGIN_DB, -42);
+
+            if (elapsed >= WARMUP_MS && db > threshold) {
+              voicedMs += dt;
+              lastVoiceAt = now;
+              if (voicedMs >= MIN_VOICED_MS) speechDetected = true;
+            }
+
+            if (now - lastLogAt > 1000) {
+              lastLogAt = now;
+              console.log(
+                `[LOLO VAD] db=${db.toFixed(0)} floor=${floorDb.toFixed(0)} thr=${threshold.toFixed(0)} speech=${speechDetected}`
+              );
+            }
           }
-          const silentFor = now - lastVoiceAt;
-          if (speechDetected && silentFor > SILENCE_END_MS) { sub.remove(); void finish(false); }
-          if (!speechDetected && now - startedAt > IDLE_RESTART_MS) { sub.remove(); void finish(true); }
-          if (now - startedAt > MAX_UTTERANCE_MS) { sub.remove(); void finish(false); }
+
+          if (speechDetected && now - lastVoiceAt > SILENCE_END_MS) {
+            void finish(false);
+          } else if (!speechDetected && elapsed > IDLE_RESTART_MS) {
+            void finish(true);
+          } else if (elapsed > MAX_UTTERANCE_MS) {
+            void finish(false);
+          }
+        };
+
+        // Event-based metering (when the platform provides it)
+        sub = rec.addListener('recordingStatusUpdate', (status: any) => {
+          tick(typeof status?.metering === 'number' ? status.metering : null);
         });
 
-        // Secondary: setInterval poll as fallback if events don't fire
-        this.vadTimer = setInterval(() => {
-          if (finished) { clearInterval(this.vadTimer!); this.vadTimer = null; return; }
-          const now  = Date.now();
+        // Polling fallback
+        timer = setInterval(() => {
           const status = (rec as any).getStatus?.() ?? {};
-          const db: number =
+          const db: number | null =
             typeof status.metering === 'number' ? status.metering :
-            typeof (rec as any).metering === 'number' ? (rec as any).metering : -160;
-
-          if (now - startedAt < 600) {
-            if (db > -155) noiseSamples.push(db);
-            if (noiseSamples.length >= 3) {
-              const avg = noiseSamples.reduce((a, b) => a + b, 0) / noiseSamples.length;
-              threshold = Math.max(avg + 10, -42);
-            }
-            return;
-          }
-          if (db > threshold) {
-            voicedMs  += POLL_MS;
-            lastVoiceAt = now;
-            if (voicedMs >= MIN_VOICED_MS) speechDetected = true;
-          }
-          const silentFor = now - lastVoiceAt;
-          if (speechDetected && silentFor > SILENCE_END_MS) { sub.remove(); void finish(false); }
-          if (!speechDetected && now - startedAt > IDLE_RESTART_MS) { sub.remove(); void finish(true); }
-          if (now - startedAt > MAX_UTTERANCE_MS) { sub.remove(); void finish(false); }
+            typeof (rec as any).metering === 'number' ? (rec as any).metering : null;
+          tick(db);
         }, POLL_MS);
-
+        this.vadTimer = timer;
       } catch (e) {
         console.warn('[LOLO STT] cycle error:', e instanceof Error ? e.message : String(e));
         onError?.(e instanceof Error ? e : new Error(String(e)));
@@ -1678,6 +1741,7 @@ if (!sound.isLoaded) {
           allowsRecording: true,
           playsInSilentMode: true,
         });
+        this.nativePlaybackModeConfigured = false;
 
         if (this.nativeRecording) {
           try {
@@ -1953,6 +2017,7 @@ if (!sound.isLoaded) {
             allowsRecording: false,
             playsInSilentMode: true,
           });
+          this.nativePlaybackModeConfigured = true;
         } catch {}
       }
 

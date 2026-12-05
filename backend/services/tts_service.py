@@ -15,11 +15,15 @@ import hashlib
 import json
 import os
 import re
+import time
 from typing import Any, Dict, List, Optional
+import time
 
 import edge_tts
 
 from config import Config
+
+
 
 
 # Male Filipino voice. For a female voice use "fil-PH-BlessicaNeural".
@@ -156,6 +160,8 @@ def _rate_string(speech_rate: float) -> str:
 
 
 async def _synthesize(text: str, voice: str, rate: str):
+    started_at = time.perf_counter()
+    first_audio_chunk = True
     try:
         communicate = edge_tts.Communicate(
             text, voice, rate=rate, boundary="WordBoundary"
@@ -170,6 +176,12 @@ async def _synthesize(text: str, voice: str, rate: str):
     async for chunk in communicate.stream():
         kind = chunk.get("type")
         if kind == "audio":
+            if first_audio_chunk:
+                print(
+                    f"[LATENCY] tts_first_audio_chunk="
+                    f"{(time.perf_counter() - started_at) * 1000:.0f}ms"
+                )
+                first_audio_chunk = False
             audio.extend(chunk["data"])
         elif kind in ("WordBoundary", "SentenceBoundary"):
             boundaries.append(chunk)
@@ -236,6 +248,7 @@ class TTSService:
 
     @classmethod
     def generate_audio(cls, text: str, speech_rate: float = 0.92) -> Dict[str, Any]:
+        started_at = time.perf_counter()
         voice = os.getenv("EDGE_TTS_VOICE", TTS_VOICE)
         rate = _rate_string(speech_rate)
 
@@ -246,7 +259,12 @@ class TTSService:
         if os.path.exists(cache_file):
             try:
                 with open(cache_file, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    result = json.load(f)
+                    print(
+                        f"[LATENCY] tts_cache_hit="
+                        f"{(time.perf_counter() - started_at) * 1000:.0f}ms"
+                    )
+                    return result
             except Exception:
                 pass  # corrupted cache file, regenerate
 
@@ -272,6 +290,10 @@ class TTSService:
         except Exception:
             pass  # caching is optional
 
+        print(
+            f"[LATENCY] tts_generation="
+            f"{(time.perf_counter() - started_at) * 1000:.0f}ms"
+        )
         return result
 
     # Old name, kept in case another file still calls it.
@@ -285,6 +307,7 @@ class TTSService:
         speech_rate: Optional[float] = None,
         speech_pitch: Optional[float] = None,
     ) -> Dict[str, Any]:
+        started_at = time.perf_counter()
         clean_text = clean_text_for_speech(text)
 
         if not clean_text:
@@ -297,9 +320,11 @@ class TTSService:
         duration_ms = estimate_speech_duration_ms(clean_text, rate)
         visemes = generate_visemes_for_text(clean_text, rate)
 
+        t = time.time()
         audio_result = cls.generate_audio(clean_text, speech_rate=rate)
+        print(f"TTS took {time.time() - t:.2f}s for {len(clean_text)} chars")
 
-        return {
+        result = {
             "success": True,
             "text": clean_text,
             "language": lang,
@@ -313,3 +338,8 @@ class TTSService:
             "alignment": audio_result["alignment"],
             "normalizedAlignment": audio_result["normalizedAlignment"],
         }
+        print(
+            f"[LATENCY] tts_processing="
+            f"{(time.perf_counter() - started_at) * 1000:.0f}ms"
+        )
+        return result

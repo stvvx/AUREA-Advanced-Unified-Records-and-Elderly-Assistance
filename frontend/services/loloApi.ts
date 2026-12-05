@@ -10,6 +10,7 @@
 
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
+import { fetch as expoFetch } from 'expo/fetch';
 import type {
   ChatRequest,
   ChatResponse,
@@ -82,6 +83,9 @@ async function apiRequest<T>(
       ...options,
     });
   } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err;
+    }
     throw new Error(
       `Cannot reach AUREA server at ${API_BASE_URL}. ` +
         `Make sure the backend is running and your phone is on the same Wi-Fi.`
@@ -122,6 +126,94 @@ export async function sendLoloMessage(
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+export type LoloChatStreamEvent =
+  | { type: 'started'; conversationId: string }
+  | { type: 'token'; text: string }
+  | {
+      type: 'complete';
+      success: boolean;
+      message: string;
+      emotion: ChatResponse['emotion'];
+      conversationId: string;
+      action?: string | null;
+      source?: string;
+    }
+  | { type: 'error'; error: string };
+
+/**
+ * POST /api/lolo/chat/stream
+ *
+ * Delivers Groq text as server-sent events so clients can begin TTS before
+ * the complete response is ready.
+ */
+export async function streamLoloMessage(
+  payload: ChatRequest,
+  onEvent: (event: LoloChatStreamEvent) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  const startedAt = Date.now();
+  console.log('[LATENCY] frontend_request_initiated=0ms');
+
+  const response = await expoFetch(`${API_BASE_URL}/api/lolo/chat/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  console.log(
+    `[LATENCY] frontend_response_headers=${Date.now() - startedAt}ms`
+  );
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(body || `Request failed (${response.status})`);
+  }
+  if (!response.body) {
+    throw new Error('The streaming response body is unavailable.');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let firstTokenReceived = false;
+
+  const consumeBlock = (block: string) => {
+    for (const line of block.split('\n')) {
+      if (!line.startsWith('data:')) continue;
+      const event = JSON.parse(line.slice(5).trim()) as LoloChatStreamEvent;
+      if (event.type === 'token' && !firstTokenReceived) {
+        firstTokenReceived = true;
+        console.log(
+          `[LATENCY] frontend_first_token=${Date.now() - startedAt}ms`
+        );
+      }
+      if (event.type === 'error') {
+        throw new Error(event.error);
+      }
+      onEvent(event);
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, '\n');
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary >= 0) {
+        consumeBlock(buffer.slice(0, boundary));
+        buffer = buffer.slice(boundary + 2);
+        boundary = buffer.indexOf('\n\n');
+      }
+      if (done) break;
+    }
+    if (buffer.trim()) consumeBlock(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+
+  console.log(`[LATENCY] frontend_stream_total=${Date.now() - startedAt}ms`);
 }
 
 /**
@@ -171,25 +263,33 @@ export async function deleteLoloMemory(
  *
  * Requests server-side TTS processing, normalization, and lip-sync visemes track.
  */
-export async function requestLoloTTS(payload: {
-  text: string;
-  language?: string;
-  speechRate?: number;
-  speechPitch?: number;
-}): Promise<{
+interface LoloTTSResult {
   success: boolean;
+  audioBase64?: string;
+  error?: string;
   text: string;
   language: string;
   speechRate: number;
   speechPitch: number;
   durationMs: number;
-  visemes: Array<{ timeMs: number; visemeId: number; amplitude: number; phoneme: string }>;
+  visemes: { timeMs: number; visemeId: number; amplitude: number; phoneme: string }[];
   voiceName: string;
-}> {
-  return apiRequest('/api/lolo/speech/tts', {
+}
+
+export async function requestLoloTTS(payload: {
+  text: string;
+  language?: string;
+  speechRate?: number;
+  speechPitch?: number;
+}, signal?: AbortSignal): Promise<LoloTTSResult> {
+  const startedAt = Date.now();
+  const result = await apiRequest<LoloTTSResult>('/api/lolo/speech/tts', {
     method: 'POST',
     body: JSON.stringify(payload),
+    signal,
   });
+  console.log(`[LATENCY] frontend_tts_transfer=${Date.now() - startedAt}ms`);
+  return result;
 }
 
 /**

@@ -11,14 +11,18 @@ Phase 6 Upgrades:
 
 Endpoints:
   POST /api/lolo/chat    → Send a message, get AI response + emotion
+  POST /api/lolo/chat/stream → Stream response text for incremental speech
   GET  /api/lolo/health  → LOLO-specific health check
 ─────────────────────────────────────────────────────────────────────────────
 """
 
+import json
+import re
+import time
 import uuid
 from datetime import datetime, timezone
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from config import Config
 import assistant_service
@@ -130,6 +134,9 @@ def lolo_chat():
             "source":         "companion_default",
         }), 200
 
+    request_started_at = time.perf_counter()
+    print("[LATENCY] flask_request_received=0ms")
+
     # ── Build context ──────────────────────────────────────────────────────────
     conversation_id: str = data.get("conversationId") or str(uuid.uuid4())
     language: str = data.get("language", "fil")
@@ -146,16 +153,28 @@ def lolo_chat():
 
     # ── Phase 6: Fetch relevant memories ─────────────────────────────────────
     memories: list[dict] = []
+    memory_started_at = time.perf_counter()
     try:
         from services.memory_service import get_relevant_memories
-        memories = get_relevant_memories(user_id, message, limit=Config.LOLO_MAX_MEMORY_INJECT)
+        memories = get_relevant_memories(
+            user_id,
+            message,
+            limit=Config.LOLO_MAX_MEMORY_INJECT,
+            timeout=(1, 2),
+            max_attempts=1,
+        )
         if memories:
             print(f"[LOLO Memory] Injecting {len(memories)} memories for user {user_id}")
     except Exception as mem_exc:
         # Table may not exist yet — chat still works fine without memories
         print(f"[LOLO Memory] Could not fetch memories (is the table created?): {mem_exc}")
+    print(
+        f"[LATENCY] memory_lookup="
+        f"{(time.perf_counter() - memory_started_at) * 1000:.0f}ms"
+    )
 
     # ── Generate AI Response ───────────────────────────────────────────────────
+    groq_started_at = time.perf_counter()
     try:
         result = assistant_service.generate_assistant_response(
             message=message,
@@ -166,6 +185,10 @@ def lolo_chat():
 
         reply_text: str = result.get("text") or result.get("message") or ""
         source: str     = result.get("source", "companion_default")
+        print(
+            f"[LATENCY] groq_response="
+            f"{(time.perf_counter() - groq_started_at) * 1000:.0f}ms"
+        )
 
         # Emotion: prefer AI-provided, fall back to keyword detection
         ai_emotion: str = result.get("emotion", "")
@@ -191,6 +214,7 @@ def lolo_chat():
 
         # ── Inline TTS: generate audio in the same round-trip ─────────────────
         audio_b64 = None
+        tts_started_at = time.perf_counter()
         try:
             from services.tts_service import TTSService
             tts_result = TTSService.process_tts_request(
@@ -203,6 +227,14 @@ def lolo_chat():
                 audio_b64 = tts_result.get("audioBase64")
         except Exception as tts_exc:
             print(f"[LOLO TTS] Inline TTS failed: {tts_exc}")
+        print(
+            f"[LATENCY] tts_processing="
+            f"{(time.perf_counter() - tts_started_at) * 1000:.0f}ms"
+        )
+        print(
+            f"[LATENCY] flask_total="
+            f"{(time.perf_counter() - request_started_at) * 1000:.0f}ms"
+        )
 
         return jsonify({
             "success":        True,
@@ -216,6 +248,10 @@ def lolo_chat():
 
     except Exception as exc:
         print(f"[LOLO AUREA] Chat error: {exc}")
+        print(
+            f"[LATENCY] flask_total="
+            f"{(time.perf_counter() - request_started_at) * 1000:.0f}ms"
+        )
         return jsonify({
             "success":        True,
             "message": (
@@ -228,6 +264,122 @@ def lolo_chat():
             "action":         None,
             "source":         "error_fallback",
         }), 200
+
+
+@lolo_chat_bp.route("/chat/stream", methods=["POST", "OPTIONS"])
+def lolo_chat_stream():
+    """Stream response text so the client can synthesize and play each sentence."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+
+    data = request.get_json(silent=True) or {}
+    user_id_raw = data.get("userId")
+    message = str(data.get("message") or data.get("text") or "").strip()
+    if not user_id_raw:
+        return jsonify({"success": False, "error": "userId is required."}), 400
+    try:
+        user_id = int(user_id_raw)
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "userId must be an integer."}), 400
+    if not message:
+        return jsonify({"success": False, "error": "message is required."}), 400
+
+    request_started_at = time.perf_counter()
+    conversation_id = data.get("conversationId") or str(uuid.uuid4())
+    history = data.get("history") or []
+    user_profile = data.get("userProfile") or data.get("user_profile") or {}
+    print("[LATENCY] flask_stream_request_received=0ms")
+
+    def emit(event: dict) -> str:
+        return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+    @stream_with_context
+    def generate():
+        reply_parts: list[str] = []
+        stream_metadata: dict = {}
+        yield emit({"type": "started", "conversationId": conversation_id})
+        memory_started_at = time.perf_counter()
+        try:
+            from services.memory_service import get_relevant_memories
+            memories = get_relevant_memories(
+                user_id,
+                message,
+                limit=Config.LOLO_MAX_MEMORY_INJECT,
+                timeout=(1, 2),
+                max_attempts=1,
+            )
+        except Exception as mem_exc:
+            memories = []
+            print(f"[LOLO Memory] Could not fetch memories: {mem_exc}")
+        print(
+            f"[LATENCY] memory_lookup="
+            f"{(time.perf_counter() - memory_started_at) * 1000:.0f}ms"
+        )
+
+        groq_started_at = time.perf_counter()
+        try:
+            for chunk in assistant_service.stream_assistant_response(
+                message=message,
+                history=history,
+                user_profile=user_profile,
+                memories=memories,
+            ):
+                if chunk.get("type") == "metadata":
+                    stream_metadata = chunk
+                    continue
+                text = chunk.get("text") or ""
+                if not text:
+                    continue
+                reply_parts.append(text)
+                yield emit({"type": "token", "text": text})
+
+            raw_reply = "".join(reply_parts).strip()
+            action = stream_metadata.get("action") or _extract_action(raw_reply)
+            reply_text = re.sub(r"\[ACTION:[A-Z_]+\]", "", raw_reply).strip()
+            emotion = stream_metadata.get("emotion")
+            if emotion not in _VALID_EMOTIONS:
+                emotion = _detect_emotion(reply_text)
+            print(
+                f"[LATENCY] groq_response="
+                f"{(time.perf_counter() - groq_started_at) * 1000:.0f}ms"
+            )
+            print(
+                f"[LOLO AUREA] Stream reply | emotion={emotion} | "
+                f"action={action} | chars={len(reply_text)}"
+            )
+            try:
+                from services.memory_service import extract_and_store_async
+                extract_and_store_async(message, reply_text, user_id, conversation_id)
+            except Exception as ext_exc:
+                print(f"[LOLO Memory] Could not start extraction thread: {ext_exc}")
+
+            yield emit({
+                "type": "complete",
+                "success": True,
+                "message": reply_text,
+                "emotion": emotion,
+                "conversationId": conversation_id,
+                "action": action,
+                "source": stream_metadata.get("source", "groq_stream"),
+            })
+        except Exception as exc:
+            print(f"[LOLO AUREA] Stream error ({type(exc).__name__}): {exc}")
+            yield emit({"type": "error", "error": "The response stream failed."})
+        finally:
+            print(
+                f"[LATENCY] flask_stream_total="
+                f"{(time.perf_counter() - request_started_at) * 1000:.0f}ms"
+            )
+
+    return Response(
+        generate(),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 # ─── GET /api/lolo/health ─────────────────────────────────────────────────────

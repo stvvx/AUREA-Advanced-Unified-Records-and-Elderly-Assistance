@@ -35,7 +35,10 @@ import BlenderElder3D from '../components/assistant/BlenderElder3D';
 import { speechEngine } from '../lib/speechEngine';
 import { useAuth } from '../context/AuthContext';
 import { Emotion } from '../types/lolo';
-import { sendLoloMessage } from '../services/loloApi';
+import {
+  requestLoloTTS,
+  streamLoloMessage,
+} from '../services/loloApi';
 
 interface SpeechTopic {
   icon: keyof typeof Ionicons.glyphMap;
@@ -116,6 +119,34 @@ const VOICE_TOPICS: SpeechTopic[] = [
   },
 ];
 
+function takeSpeechUnit(
+  buffer: string,
+  flush = false
+): { text: string; rest: string } {
+  const sentenceEnd = /[.!?](?:["')\]]*)\s+/.exec(buffer);
+  if (sentenceEnd) {
+    const splitAt = sentenceEnd.index + sentenceEnd[0].length;
+    return {
+      text: buffer.slice(0, splitAt).trim(),
+      rest: buffer.slice(splitAt),
+    };
+  }
+
+  if (buffer.length > 180) {
+    const splitAt = buffer.lastIndexOf(' ', 160);
+    if (splitAt > 0) {
+      return {
+        text: buffer.slice(0, splitAt).trim(),
+        rest: buffer.slice(splitAt + 1),
+      };
+    }
+  }
+
+  return flush
+    ? { text: buffer.trim(), rest: '' }
+    : { text: '', rest: buffer };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SCREEN
 // ─────────────────────────────────────────────────────────────────────────────
@@ -130,16 +161,22 @@ export default function AssistantScreen() {
 
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
 
-    // Hands-free mode
   const handsFreeRef = useRef(true);   // false when the user mutes the mic
   const busyRef = useRef(false);       // true while waiting for an AI answer
+  const responseAbortRef = useRef<AbortController | null>(null);
+  const responseGenerationRef = useRef(0);
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [handsFree, setHandsFree] = useState(true);
 
-  const resumeListening = () => {
+   const resumeListening = () => {
     if (!handsFreeRef.current || busyRef.current) return;
 
+    // cancel any earlier pending start so we never start twice
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+
     // small gap so the mic doesn't catch the tail of Lolo's voice
-    setTimeout(() => {
+    resumeTimerRef.current = setTimeout(() => {
+      resumeTimerRef.current = null;
       if (!handsFreeRef.current || busyRef.current) return;
 
       setIsListening(true);
@@ -169,10 +206,21 @@ export default function AssistantScreen() {
 
   // Speak, and start listening again when finished.
   // busyRef stays true until TTS ends so the mic never starts mid-speech.
-  const speakAndResume = (text: string, audioBase64?: string) => {
+  const speakAndResume = (
+    text: string,
+    audioBase64?: string,
+    onComplete?: () => void
+  ) => {
     busyRef.current = true;
     const onStart = () => { setIsSpeaking(true); setIsListening(false); };
-    const onEnd   = () => { setIsSpeaking(false); busyRef.current = false; resumeListening(); };
+    const onEnd   = () => {
+      setIsSpeaking(false);
+      busyRef.current = false;
+      onComplete?.();
+      resumeListening();
+    };
+
+    speechEngine.stopHandsFree();
 
     if (audioBase64) {
       speechEngine.speakFromBase64(audioBase64, text, onStart, onEnd);
@@ -230,6 +278,7 @@ export default function AssistantScreen() {
 
     return () => {
       clearTimeout(timer);
+      responseAbortRef.current?.abort();
       handsFreeRef.current = false;
       speechEngine.stopHandsFree();
       speechEngine.stop();
@@ -297,9 +346,14 @@ export default function AssistantScreen() {
   // CUSTOM QUERY
   // ───────────────────────────────────────────────────────────────────────────
 
-   const handleSendCustomQuery = async (queryText: string) => {
+  const handleSendCustomQuery = async (queryText: string) => {
     const textToSend = queryText.trim();
     if (!textToSend) return;
+
+    const responseId = ++responseGenerationRef.current;
+    responseAbortRef.current?.abort();
+    const abortController = new AbortController();
+    responseAbortRef.current = abortController;
 
     busyRef.current = true;
     speechEngine.stopHandsFree();
@@ -315,9 +369,127 @@ export default function AssistantScreen() {
       'Sandali lang po, iniisip ni Lolo Pat ang inyong tanong...'
     );
 
+    const requestStartedAt = Date.now();
+    const audioQueue: { audioBase64: string; text: string }[] = [];
+    let responseText = '';
+    let pendingSpeech = '';
+    let audioPlaybackActive = false;
+    let hasPlayedAudio = false;
+    let firstAudioChunk = true;
+    let streamFinished = false;
+    let fallbackStarted = false;
+    let receivedCompleteEvent = false;
+    let emotion: Emotion = 'neutral';
+
+    const finishPlayback = () => {
+      if (responseId !== responseGenerationRef.current) return;
+      console.log(
+        `[LATENCY] total_response_time=${Date.now() - requestStartedAt}ms`
+      );
+      setIsSpeaking(false);
+      busyRef.current = false;
+      resumeListening();
+    };
+
+    const playNextAudio = () => {
+      if (responseId !== responseGenerationRef.current || audioPlaybackActive) {
+        return;
+      }
+
+      const next = audioQueue.shift();
+      if (next) {
+        audioPlaybackActive = true;
+        const onStart = () => {
+          hasPlayedAudio = true;
+          if (firstAudioChunk) {
+            firstAudioChunk = false;
+            console.log(
+              `[LATENCY] frontend_audio_playback_start=${Date.now() - requestStartedAt}ms`
+            );
+            setIsSpeaking(true);
+            setIsListening(false);
+          }
+        };
+        speechEngine.stopHandsFree();
+        speechEngine.speakFromBase64(
+          next.audioBase64,
+          next.text,
+          onStart,
+          () => {
+            audioPlaybackActive = false;
+            playNextAudio();
+          }
+        );
+        return;
+      }
+
+      if (!streamFinished) return;
+      if (!hasPlayedAudio && responseText.trim() && !fallbackStarted) {
+        fallbackStarted = true;
+        speakAndResume(responseText, undefined, () => {
+          console.log(
+            `[LATENCY] total_response_time=${Date.now() - requestStartedAt}ms`
+          );
+        });
+        return;
+      }
+      finishPlayback();
+    };
+
+        let ttsQueue = Promise.resolve();
+          let firstSentenceSent = false;
+    let firstSentenceDone: Promise<unknown> = Promise.resolve();
+
+    const enqueueSpeech = (rawSentence: string) => {
+      const sentence = rawSentence.replace(/\[ACTION:[A-Z_]+\]/g, '').trim();
+      if (!/[A-Za-zÀ-ÿ0-9]/.test(sentence)) return;
+
+      const isFirst = !firstSentenceSent;
+      firstSentenceSent = true;
+
+      // First sentence goes out alone; the others wait for it, then run together
+      const request = isFirst
+        ? requestLoloTTS({ text: sentence, language: 'fil' }, abortController.signal)
+        : firstSentenceDone.then(() =>
+            requestLoloTTS({ text: sentence, language: 'fil' }, abortController.signal)
+          );
+      if (isFirst) firstSentenceDone = request.catch(() => undefined);
+      request.catch(() => {});
+
+      ttsQueue = ttsQueue.then(async () => {
+        if (abortController.signal.aborted || responseId !== responseGenerationRef.current) {
+          return;
+        }
+        const tts = await request;
+        if (!tts.success || !tts.audioBase64) {
+          throw new Error(tts.error || 'TTS returned no audio.');
+        }
+        if (!hasPlayedAudio && audioQueue.length === 0) {
+          console.log(
+            `[LATENCY] frontend_first_audio_received=${Date.now() - requestStartedAt}ms`
+          );
+        }
+        audioQueue.push({ audioBase64: tts.audioBase64, text: sentence });
+        playNextAudio();
+      }).catch((error: unknown) => {
+        if (!abortController.signal.aborted) {
+          console.error('[LOLO TTS] Sentence synthesis failed:', error);
+        }
+      });
+    };
+
+    const queueCompleteSentences = (flush = false) => {
+      let next = takeSpeechUnit(pendingSpeech, flush);
+      while (next.text) {
+        enqueueSpeech(next.text);
+        pendingSpeech = next.rest;
+        next = takeSpeechUnit(pendingSpeech, flush);
+      }
+      pendingSpeech = next.rest;
+    };
+
     try {
-      const requestStartedAt = Date.now();
-      const data = await sendLoloMessage({
+      await streamLoloMessage({
         userId: Number((user as any)?.id || 0),
         message: textToSend,
         language: 'fil',
@@ -329,44 +501,68 @@ export default function AssistantScreen() {
               barangay: (user as any).barangay || 'Pateros',
             }
           : undefined,
-      }).finally(() => {
-        console.log(`[LATENCY] sendLoloMessage=${Date.now() - requestStartedAt}ms`);
-      });
+      }, (event) => {
+        if (responseId !== responseGenerationRef.current) return;
+        if (event.type === 'token') {
+          responseText += event.text;
+          pendingSpeech += event.text;
+          queueCompleteSentences();
+          if (event.text.includes('.') || event.text.includes('!') || event.text.includes('?')) {
+            setCurrentSpeech(responseText.trim());
+          }
+          return;
+        }
+        if (event.type === 'complete') {
+          receivedCompleteEvent = true;
+          responseText = event.message || responseText;
+          emotion = event.emotion || 'neutral';
+          conversationHistoryRef.current = [
+            ...conversationHistoryRef.current,
+            { role: 'user', content: textToSend },
+            { role: 'assistant', content: responseText },
+          ].slice(-20);
+          setCurrentEmotion(emotion);
+          setCurrentSpeech(responseText);
+          if (event.action) handleSystemAction(event.action);
+        }
+      }, abortController.signal);
 
-      speechEngine.stop();
+      if (responseId !== responseGenerationRef.current) return;
+      queueCompleteSentences(true);
 
-      if (data.success) {
-        const responseText =
-          data.message || 'Opo, naintindihan ko po kayo.';
-
-        // Append this exchange to session history (keep last 20 turns)
-        conversationHistoryRef.current = [
-          ...conversationHistoryRef.current,
-          { role: 'user', content: textToSend },
-          { role: 'assistant', content: responseText },
-        ].slice(-20);
-
-        setCurrentEmotion(data.emotion ? data.emotion : 'happy');
-        setCurrentSpeech(responseText);
-
-        speakAndResume(responseText, data.audioBase64);
-
-        if (data.action) handleSystemAction(data.action);
-      } else {
-        throw new Error(data.error || 'LOLO response failed');
+      if (!receivedCompleteEvent && !responseText.trim()) {
+        throw new Error('The response stream ended without a reply.');
       }
-    } catch {
-      speechEngine.stop();
-
-      const fallbackText =
-        'Pasensya na po, medyo mahina ang signal. Subukan po nating muli o magtanong ulit.';
-
-      setCurrentSpeech(fallbackText);
-      speakAndResume(fallbackText);
+      await ttsQueue;
+      streamFinished = true;
+      playNextAudio();
+    } catch (error) {
+      if (abortController.signal.aborted || responseId !== responseGenerationRef.current) {
+        return;
+      }
+      console.error('[LOLO AI] Response stream failed:', error);
+      if (responseText.trim()) {
+        queueCompleteSentences(true);
+        await ttsQueue;
+        streamFinished = true;
+        setCurrentSpeech(responseText.trim());
+        setCurrentEmotion(emotion);
+        playNextAudio();
+      } else {
+        const fallbackText =
+          'Pasensya na po, medyo mahina ang signal. Subukan po nating muli o magtanong ulit.';
+        setCurrentSpeech(fallbackText);
+        speakAndResume(fallbackText, undefined, () => {
+          console.log(
+            `[LATENCY] total_response_time=${Date.now() - requestStartedAt}ms`
+          );
+        });
+      }
     } finally {
-      // busyRef is cleared by speakAndResume's onEnd, not here.
-      // Only clear the loading spinner.
-      setIsLoading(false);
+      if (responseId === responseGenerationRef.current) {
+        responseAbortRef.current = null;
+        setIsLoading(false);
+      }
     }
   };
   // ───────────────────────────────────────────────────────────────────────────

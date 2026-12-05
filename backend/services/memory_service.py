@@ -110,6 +110,8 @@ def _supabase(
     params: dict | None = None,
     payload: dict | list | None = None,
     previous: dict | None = None,
+    timeout: tuple[float, float] = (3, 8),
+    max_attempts: int | None = None,
 ) -> list | dict:
     """Lightweight Supabase REST wrapper (reuses Config credentials)."""
     if not Config.SUPABASE_URL or not Config.SUPABASE_SERVICE_ROLE_KEY:
@@ -124,12 +126,15 @@ def _supabase(
     ))
 
     # Retry reads only: retrying writes after a timeout can create duplicates.
-    attempts = 2 if method.upper() == "GET" else 1
+    attempts = max(
+        1,
+        max_attempts if max_attempts is not None else (2 if method.upper() == "GET" else 1),
+    )
     for attempt in range(attempts):
         try:
             resp = requests.request(
                 method.upper(), url, headers=headers, params=params,
-                json=payload, timeout=(3, 8),
+                json=payload, timeout=timeout,
             )
         except requests.RequestException as exc:
             if attempt + 1 < attempts:
@@ -331,7 +336,13 @@ def store_memory(
         return None
 
 
-def get_memories(user_id: int, limit: int = 50) -> list[dict]:
+def get_memories(
+    user_id: int,
+    limit: int = 50,
+    *,
+    timeout: tuple[float, float] = (3, 8),
+    max_attempts: int | None = None,
+) -> list[dict]:
     """
     Retrieve all memories for a user, newest first.
     Returns empty list on any error (graceful degradation).
@@ -346,6 +357,8 @@ def get_memories(user_id: int, limit: int = 50) -> list[dict]:
                 "order":   "created_at.desc",
                 "limit":   str(limit),
             },
+            timeout=timeout,
+            max_attempts=max_attempts,
         )
         return rows if isinstance(rows, list) else []
     except Exception as exc:
@@ -357,6 +370,9 @@ def get_relevant_memories(
     user_id: int,
     message: str,
     limit: int = 8,
+    *,
+    timeout: tuple[float, float] = (3, 8),
+    max_attempts: int | None = None,
 ) -> list[dict]:
     """
     Fetch the most relevant memories for the current message.
@@ -368,7 +384,12 @@ def get_relevant_memories(
       4. Always include all 'critical' memories
       5. Return top `limit` results
     """
-    all_memories = get_memories(user_id, limit=100)
+    all_memories = get_memories(
+        user_id,
+        limit=100,
+        timeout=timeout,
+        max_attempts=max_attempts,
+    )
     if not all_memories:
         return []
 
