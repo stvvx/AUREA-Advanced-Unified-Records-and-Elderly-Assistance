@@ -1,6 +1,8 @@
+import { useEffect, useState } from 'react';
 import { LogBox, View } from 'react-native';
 import { Stack, usePathname } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
 import {
@@ -15,6 +17,11 @@ import { AuthProvider, useAuth } from '../context/AuthContext';
 import { SettingsProvider, useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
 import AdminSidebar from '../components/AdminSidebar';
+import { preloadBlenderElder3D } from '../components/assistant/BlenderElder3D';
+
+void SplashScreen.preventAutoHideAsync().catch((error: unknown) => {
+  console.error('[APP] Could not keep the splash screen visible:', error);
+});
 
 // Suppress non-fatal development warnings from blocking the UI
 LogBox.ignoreLogs([
@@ -27,6 +34,7 @@ export const unstable_settings = {
 };
 
 export default function RootLayout() {
+  const [modelPreloaded, setModelPreloaded] = useState(false);
   const [fontsLoaded] = useFonts({
     InterBody: Poppins_400Regular,
     FraunTitle: Poppins_600SemiBold,
@@ -36,7 +44,33 @@ export default function RootLayout() {
     'Poppins_700Bold': Poppins_700Bold,
   });
 
-  if (!fontsLoaded) {
+  useEffect(() => {
+    let cancelled = false;
+
+    void preloadBlenderElder3D()
+      .catch((error: unknown) => {
+        console.error('[APP] Failed to preload the Lolo 3D model:', error);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setModelPreloaded(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (fontsLoaded && modelPreloaded) {
+      void SplashScreen.hideAsync().catch((error: unknown) => {
+        console.error('[APP] Could not hide the splash screen:', error);
+      });
+    }
+  }, [fontsLoaded, modelPreloaded]);
+
+  if (!fontsLoaded || !modelPreloaded) {
     return null;
   }
 

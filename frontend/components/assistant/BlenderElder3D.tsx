@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { View, StyleSheet, Image, ActivityIndicator } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { View, StyleSheet, Image } from 'react-native';
 import { GLView } from 'expo-gl';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
 import { Asset } from 'expo-asset';
@@ -377,6 +377,7 @@ type PreparedGlb = {
 };
 
 let preparedGlbPromise: Promise<PreparedGlb> | null = null;
+let parsedGltfPromise: Promise<any> | null = null;
 
 const readAssetArrayBuffer = async (uri: string): Promise<ArrayBuffer> => {
   try {
@@ -580,6 +581,42 @@ const getPreparedGlb = async (): Promise<PreparedGlb> => {
   return preparedGlbPromise;
 };
 
+const getParsedGltf = (prepared: PreparedGlb): Promise<any> => {
+  if (parsedGltfPromise) {
+    return parsedGltfPromise;
+  }
+
+  const navigatorAny = (globalThis as any).navigator;
+
+  if (navigatorAny && typeof navigatorAny.userAgent !== 'string') {
+    Object.defineProperty(navigatorAny, 'userAgent', {
+      value: 'React Native',
+      configurable: true,
+    });
+  }
+
+  const loader = new GLTFLoader();
+
+  parsedGltfPromise = withTimeout(
+    new Promise<any>((resolve, reject) =>
+      loader.parse(prepared.glb, '', resolve, reject)
+    ),
+    30000,
+    'GLTF parse'
+  );
+
+  parsedGltfPromise.catch(() => {
+    parsedGltfPromise = null;
+  });
+
+  return parsedGltfPromise;
+};
+
+export const preloadBlenderElder3D = async (): Promise<void> => {
+  const prepared = await getPreparedGlb();
+  await getParsedGltf(prepared);
+};
+
 // ================================================================
 // TEXTURE HELPER
 // ================================================================
@@ -628,7 +665,6 @@ export default function BlenderElder3D({
   height = 300,
 }: BlenderElder3DProps): React.ReactElement {
   const isSpeakingRef = useRef<boolean>(isSpeaking);
-  const [isLoaded, setIsLoaded] = useState(false);
 
   // --------------------------------------------------------------
   // MOUTH (two parts)
@@ -942,19 +978,6 @@ export default function BlenderElder3D({
     console.log('[LOLO] Loading GLB...');
 
     // ------------------------------------------------------------
-    // navigator shim
-    // ------------------------------------------------------------
-
-    const navigatorAny = (globalThis as any).navigator;
-
-    if (navigatorAny && typeof navigatorAny.userAgent !== 'string') {
-      Object.defineProperty(navigatorAny, 'userAgent', {
-        value: 'React Native',
-        configurable: true,
-      });
-    }
-
-    // ------------------------------------------------------------
     // Prepare GLB
     // ------------------------------------------------------------
 
@@ -966,15 +989,13 @@ export default function BlenderElder3D({
 
     console.log('[LOLO] Parsing GLB...');
 
-    const loader = new GLTFLoader();
+    const gltfPromise = getParsedGltf(prepared);
 
-    const gltf: any = await withTimeout(
-      new Promise<any>((resolve, reject) =>
-        loader.parse(prepared.glb, '', resolve, reject)
-      ),
-      30000,
-      'GLTF parse'
-    );
+    if (parsedGltfPromise === gltfPromise) {
+      parsedGltfPromise = null;
+    }
+
+    const gltf: any = await gltfPromise;
 
     console.log('[LOLO] GLB parsed successfully');
 
@@ -1587,7 +1608,6 @@ export default function BlenderElder3D({
       gl.endFrameEXP();
     };
 
-    setIsLoaded(true);
     animate(performance.now());
 
     // ============================================================
@@ -1628,11 +1648,6 @@ export default function BlenderElder3D({
   return (
     <View style={[styles.container, { height }]}>
       <GLView style={styles.glView} onContextCreate={onContextCreate} />
-      {!isLoaded && (
-        <View style={styles.loadingOverlay} pointerEvents="none">
-          <ActivityIndicator size="small" color="#6B8F71" />
-        </View>
-      )}
     </View>
   );
 }
@@ -1654,9 +1669,4 @@ const styles = StyleSheet.create({
     height: '100%',
   },
 
-  loadingOverlay: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 });
