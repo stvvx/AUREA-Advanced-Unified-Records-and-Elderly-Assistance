@@ -19,6 +19,24 @@ import re
 import time
 from typing import Any, Dict, Generator, List, Optional
 
+def _cebuano_instruction(message: str = "") -> str:
+    try:
+        from services.tts_service import set_reply_language, user_is_speaking_cebuano
+        set_reply_language(message)  # detect from what the user just said
+        if user_is_speaking_cebuano():
+            print("[AUREA Assistant] Cebuano mode ON")
+            return (
+                "\n\nOVERRIDE (highest priority): The user is speaking Cebuano (Bisaya). "
+                "Ignore every earlier instruction to use Tagalog/Filipino or to say 'po'/'opo'. "
+                "Write your ENTIRE reply in Cebuano only. Example: "
+                "'Maayong buntag, Nanay! Nikaon na ka? Unsa akong matabang nimo karon?' "
+                "Use words like 'ka', 'nimo', 'imong', 'kaayo', 'maayo'. "
+                "Do NOT use Tagalog words like 'po', 'opo', 'kayo', 'ikaw po', 'ako po'."
+            )
+    except Exception as exc:
+        print(f"[AUREA Assistant] Cebuano check error: {exc}")
+    return ""
+
 # ─── Supported Emotions ───────────────────────────────────────────────────────
 
 SUPPORTED_EMOTIONS: list[str] = [
@@ -249,6 +267,23 @@ def _fallback_generate(
     Intelligent rule-based fallback when no Gemini key is configured.
     Returns the same structure as the Gemini path so callers are agnostic.
     """
+    try:
+        from services.tts_service import set_reply_language, user_is_speaking_cebuano
+        set_reply_language(message)
+        if user_is_speaking_cebuano():
+            return {
+                "text": (
+                    "Maayong adlaw, Nanay/Tatay! Para sa pension ug uban pang benepisyo, "
+                    "adto lang sa OSCA Office sa Pateros, Lunes hangtod Biyernes, 8:00 AM hangtod 5:00 PM. "
+                    "Dad-on ko ikaw sa Benefits section."
+                ),
+                "emotion": "happy",
+                "action": "NAVIGATE_BENEFITS",
+                "source": "knowledge_engine_ceb",
+            }
+    except Exception:
+        pass
+
     msg_lower = message.lower().strip()
 
     for item in _FALLBACK_RESPONSES:
@@ -386,7 +421,8 @@ def _build_system_instruction(
     return instruction
 
 
-# ─── Main AI Response Generator ───────────────────────────────────────────────
+
+   # ─── Main AI Response Generator ───────────────────────────────────────────────
 
 def generate_assistant_response(
     message: str,
@@ -399,10 +435,10 @@ def generate_assistant_response(
     if not client:
         return _fallback_generate(message, user_profile)
 
+    raw_text = ""
     try:
         system_instruction = _build_system_instruction(user_profile, memories)
 
-        # Tell the model to return JSON explicitly in the system prompt
         system_instruction += (
             "\n\nIMPORTANTE: Sumagot LAGI sa JSON format na ito at wala nang iba:\n"
             '{"message": "<iyong sagot>", "emotion": "<emotion>", "action": null}\n'
@@ -410,9 +446,13 @@ def generate_assistant_response(
             "Huwag magdagdag ng anumang teksto bago o pagkatapos ng JSON."
         )
 
+        cebuano = _cebuano_instruction(message)
+        system_instruction += cebuano
+        if cebuano and history:
+            history = history[-2:]  # old Tagalog turns pull the model back
+
         messages = [{"role": "system", "content": system_instruction}]
 
-        # Add conversation history
         if history:
             for turn in history[-(10 * 2):]:
                 role = "user" if turn.get("role") == "user" else "assistant"
@@ -489,13 +529,19 @@ def stream_assistant_response(
 
     system_instruction = _build_system_instruction(user_profile, memories)
     system_instruction += (
-        "\n\nSumagot nang maikli at malinaw sa natural na Tagalog. "
+        "\n\nSumagot nang maikli at malinaw. "
         "Huwag maglabas ng JSON. Gumamit ng marker na [ACTION:TAG] LAMANG kapag "
         "malinaw na hinihiling ng kausap na buksan ang isang bahagi ng app "
         "(halimbawa: 'buksan mo ang ID ko'). Sa pagbati, kuwentuhan, at "
         "pangkalahatang tanong, HUWAG maglagay ng marker. Ilagay ang marker sa "
         "hulihan at huwag itong bigkasin."
     )
+
+    cebuano = _cebuano_instruction(message)
+    system_instruction += cebuano
+    if cebuano and history:
+        history = history[-2:]  # old Tagalog turns pull the model back
+
     messages = [{"role": "system", "content": system_instruction}]
     if history:
         for turn in history[-12:]:
@@ -526,7 +572,6 @@ def stream_assistant_response(
                 )
                 first_token = False
             yield {"type": "token", "text": text}
-
 
 # ─── Utility Helpers ─────────────────────────────────────────────────────────
 

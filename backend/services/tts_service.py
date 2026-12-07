@@ -24,7 +24,28 @@ import edge_tts
 from config import Config
 
 
+# Words that are distinctly Cebuano (rare or absent in Tagalog)
+_CEB_WORDS = {
+    "kaayo", "imong", "akong", "nimo", "nako", "unsa", "unsay", "unsaon",
+    "dili", "naa", "maayo", "buntag", "gikapoy", "pamati", "kanus-a",
+    "gihapon", "palihug", "asa", "ngano", "mao", "pila", "tabang",
+    "gyud", "ayaw", "kinsa", "diha", "dinhi", "didto", "bitaw", "pud",
+    "lagi", "adto", "gutom", "ngalan", "kumusta", "nindot", "adlaw",
+}
 
+_sticky = {"lang": None, "t": 0.0}
+
+
+def set_reply_language(user_text: str) -> None:
+    """Call this with what the user just said (from STT or chat)."""
+    words = re.findall(r"[a-zñ'-]+", (user_text or "").lower())
+    score = sum(1 for w in words if w in _CEB_WORDS)
+    _sticky["lang"] = "ceb" if score >= 1 else None
+    _sticky["t"] = time.time()
+
+
+def user_is_speaking_cebuano() -> bool:
+    return _sticky["lang"] == "ceb" and time.time() - _sticky["t"] < 120
 
 # Male Filipino voice. For a female voice use "fil-PH-BlessicaNeural".
 # You can also set EDGE_TTS_VOICE in your .env.
