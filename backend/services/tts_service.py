@@ -25,27 +25,37 @@ from config import Config
 
 
 # Words that are distinctly Cebuano (rare or absent in Tagalog)
-_CEB_WORDS = {
-    "kaayo", "imong", "akong", "nimo", "nako", "unsa", "unsay", "unsaon",
-    "dili", "naa", "maayo", "buntag", "gikapoy", "pamati", "kanus-a",
-    "gihapon", "palihug", "asa", "ngano", "mao", "pila", "tabang",
-    "gyud", "ayaw", "kinsa", "diha", "dinhi", "didto", "bitaw", "pud",
-    "lagi", "adto", "gutom", "ngalan", "kumusta", "nindot", "adlaw",
+# Distinctive words only. Skip words shared with Tagalog or between dialects.
+_DIALECT_WORDS = {
+    "ceb": {"kaayo", "imong", "akong", "nimo", "nako", "unsa", "unsay", "unsaon",
+            "dili", "naa", "buntag", "gikapoy", "palihug", "ngano", "gyud",
+            "ayaw", "kinsa", "diha", "dinhi", "didto", "bitaw", "pud", "lagi",
+            "adto", "gutom", "ngalan", "nindot", "tabang", "kamo"},
+    "ilo": {"naimbag", "agyamanak", "nagan", "ania", "siasino", "kasano", "wen",
+            "haan", "adda", "awan", "ditoy", "kayat", "ammo", "agsapa", "ngarud"},
 }
 
 _sticky = {"lang": None, "t": 0.0}
 
 
 def set_reply_language(user_text: str) -> None:
-    """Call this with what the user just said (from STT or chat)."""
-    words = re.findall(r"[a-zñ'-]+", (user_text or "").lower())
-    score = sum(1 for w in words if w in _CEB_WORDS)
-    _sticky["lang"] = "ceb" if score >= 1 else None
-    _sticky["t"] = time.time()
+    words = [w.split("'")[0] for w in re.findall(r"[a-zñ'-]+", (user_text or "").lower())]
+    scores = {c: sum(1 for w in words if w in v) for c, v in _DIALECT_WORDS.items()}
+    best = max(scores, key=scores.get)
+    if scores[best] >= 1:  # short replies like "sige" don't reset it
+        _sticky["lang"] = best
+        _sticky["t"] = time.time()
 
 
-def user_is_speaking_cebuano() -> bool:
-    return _sticky["lang"] == "ceb" and time.time() - _sticky["t"] < 120
+def get_reply_dialect():
+    if _sticky["lang"] and time.time() - _sticky["t"] < 120:
+        return _sticky["lang"]
+    return None
+
+
+def user_is_speaking_cebuano() -> bool:  # old imports keep working
+    return get_reply_dialect() == "ceb"
+
 
 # Male Filipino voice. For a female voice use "fil-PH-BlessicaNeural".
 # You can also set EDGE_TTS_VOICE in your .env.
@@ -259,6 +269,14 @@ def _build_alignment(boundaries: List[Dict[str, Any]]) -> Optional[Dict[str, Any
         "character_end_times_seconds": ends,
     }
 
+_EN_WORDS = {"the", "and", "you", "is", "are", "to", "of", "your", "what", "how",
+             "can", "please", "hello", "good", "morning", "help", "with", "for"}
+
+def _pick_voice(text: str) -> str:
+    words = re.findall(r"[a-z']+", text.lower())
+    if words and sum(1 for w in words if w in _EN_WORDS) / len(words) > 0.25:
+        return os.getenv("EDGE_TTS_VOICE_EN", "en-PH-JamesNeural")
+    return os.getenv("EDGE_TTS_VOICE", TTS_VOICE)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # TTS service
@@ -270,7 +288,7 @@ class TTSService:
     @classmethod
     def generate_audio(cls, text: str, speech_rate: float = 0.92) -> Dict[str, Any]:
         started_at = time.perf_counter()
-        voice = os.getenv("EDGE_TTS_VOICE", TTS_VOICE)
+        voice = _pick_voice(text)
         rate = _rate_string(speech_rate)
 
         key = hashlib.sha256(f"{voice}|{rate}|{text}".encode("utf-8")).hexdigest()

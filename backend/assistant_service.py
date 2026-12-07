@@ -20,22 +20,28 @@ import time
 from typing import Any, Dict, Generator, List, Optional
 
 def _cebuano_instruction(message: str = "") -> str:
+    hint = ""
     try:
-        from services.tts_service import set_reply_language, user_is_speaking_cebuano
-        set_reply_language(message)  # detect from what the user just said
-        if user_is_speaking_cebuano():
-            print("[AUREA Assistant] Cebuano mode ON")
-            return (
-                "\n\nOVERRIDE (highest priority): The user is speaking Cebuano (Bisaya). "
-                "Ignore every earlier instruction to use Tagalog/Filipino or to say 'po'/'opo'. "
-                "Write your ENTIRE reply in Cebuano only. Example: "
-                "'Maayong buntag, Nanay! Nikaon na ka? Unsa akong matabang nimo karon?' "
-                "Use words like 'ka', 'nimo', 'imong', 'kaayo', 'maayo'. "
-                "Do NOT use Tagalog words like 'po', 'opo', 'kayo', 'ikaw po', 'ako po'."
-            )
+        from services.tts_service import set_reply_language, get_reply_dialect
+        set_reply_language(message)
+        code = get_reply_dialect()
+        if code in ("ceb", "ilo"):
+            hint = f" (The word list suggests the user is speaking {SUPPORTED_LANGUAGES[code]['name']}.)"
     except Exception as exc:
-        print(f"[AUREA Assistant] Cebuano check error: {exc}")
-    return ""
+        print(f"[AUREA Assistant] Language hint error: {exc}")
+
+    return (
+        "\n\nLANGUAGE RULE (highest priority, overrides everything above): "
+        "Look ONLY at the user's latest message and reply in that same language. "
+        "Supported: Filipino/Tagalog, Cebuano (Bisaya), Ilocano, English. "
+        "Ignore the language of earlier turns. "
+        "- Filipino: use 'po' and 'opo'. "
+        "- Cebuano: e.g. 'Maayong buntag, Nanay! Nikaon na ka? Unsa akong matabang nimo?' "
+        "- Ilocano: e.g. 'Naimbag a bigat, Manang! Nangan kan?' "
+        "- English: simple, warm English, no 'po'. "
+        "For Cebuano, Ilocano and English never use 'po' or 'opo'. "
+        "If unsure, use Filipino." + hint
+    )
 
 # ─── Supported Emotions ───────────────────────────────────────────────────────
 
@@ -52,7 +58,7 @@ SUPPORTED_EMOTIONS: list[str] = [
 SUPPORTED_LANGUAGES: dict[str, dict] = {
     "fil": {"name": "Filipino/Tagalog",   "example": "Kumusta po kayo, Nanay? Kumain na po ba kayo?"},
     "ceb": {"name": "Cebuano/Bisaya",     "example": "Kumusta ka, Nanay? Nikaon na ka?"},
-    "ilo": {"name": "Ilocano",            "example": "Kumusta ka, Nanang? Nangan kan?"},
+    "ilo": {"name": "Ilocano",            "example": "Naimbag a bigat, Manang! Nangan kan? Agyamanak unay iti panagkablaawmo."},
     "hil": {"name": "Hiligaynon/Ilonggo", "example": "Kamusta ka, Nanay? Nakaon na kamo?"},
     "war": {"name": "Waray",              "example": "Kumusta ka, Nanay? Nakakaon ka na?"},
 }
@@ -448,8 +454,8 @@ def generate_assistant_response(
 
         cebuano = _cebuano_instruction(message)
         system_instruction += cebuano
-        if cebuano and history:
-            history = history[-2:]  # old Tagalog turns pull the model back
+        if history:
+         history = history[-2:]
 
         messages = [{"role": "system", "content": system_instruction}]
 
@@ -539,8 +545,8 @@ def stream_assistant_response(
 
     cebuano = _cebuano_instruction(message)
     system_instruction += cebuano
-    if cebuano and history:
-        history = history[-2:]  # old Tagalog turns pull the model back
+    if history:
+     history = history[-2:]
 
     messages = [{"role": "system", "content": system_instruction}]
     if history:
