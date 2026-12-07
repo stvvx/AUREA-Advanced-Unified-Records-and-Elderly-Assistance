@@ -3,19 +3,33 @@ backend/services/stt_service.py
 ─────────────────────────────────────────────────────────────────────────────
 Speech-to-Text service using Groq Whisper.
 
-Groq's whisper-large-v3-turbo is fast, accurate for Filipino/Taglish,
-and free on the Groq API (https://console.groq.com).
+Dialects (Cebuano, Ilocano, Hiligaynon, Waray) are not supported by Whisper,
+so we force "tl" and add a hint containing dialect words. The chat AI then
+identifies the real language from the text.
 ─────────────────────────────────────────────────────────────────────────────
 """
 
 import base64
-import io
 import tempfile
 import os
 from typing import Dict, Any
 from config import Config
 
 _groq_client = None
+
+# Mga wikang tanggap ng Whisper
+_WHISPER_LANG = {"fil": "tl", "tl": "tl", "en": "en"}
+
+# Mga wikang dialect / auto: pinipilit sa "tl" at nilalagyan ng hint
+_DIALECT_CODES = ("auto", "ceb", "ilo", "hil", "war")
+
+# Ipasuri sa native speaker
+_ALL_DIALECT_HINT = (
+    "Kumusta, Lolo? Gikapoy na ko karon, unsa'y buhaton nako? "
+    "Nabannogak ita, ania ti aramidek? "
+    "Gabay-an na ako, ano ang himuon ko? "
+    "Naruruyag ako yana, ano an akon buruhaton?"
+)
 
 
 def _get_groq_client():
@@ -60,8 +74,6 @@ class STTService:
         if not client:
             return {"success": False, "error": "stt_unavailable", "text": ""}
 
-        # Groq Whisper accepts a file-like object; write bytes to a temp file
-        # so we can pass a named file with the correct extension.
         ext = "m4a"
         if "wav" in mime_type:
             ext = "wav"
@@ -74,8 +86,14 @@ class STTService:
         elif "flac" in mime_type:
             ext = "flac"
 
-        # Groq expects language as a 2-letter ISO code
-        iso_lang = "tl" if language in ("fil", "fil-PH", "tl-PH", "tl") else "en"
+        # ── Language selection ───────────────────────────────────────────────
+        base_lang = (language or "fil").split("-")[0].lower()
+        if base_lang in _DIALECT_CODES:
+            iso_lang = "tl"
+            hint = _ALL_DIALECT_HINT
+        else:
+            iso_lang = _WHISPER_LANG.get(base_lang, "tl")
+            hint = None
 
         tmp_path = None
         try:
@@ -84,12 +102,16 @@ class STTService:
                 tmp_path = tmp.name
 
             with open(tmp_path, "rb") as audio_file:
-                transcription = client.audio.transcriptions.create(
-                    model=Config.GROQ_STT_MODEL,
-                    file=(f"audio.{ext}", audio_file, mime_type),
-                    language=iso_lang,
-                    response_format="text",
-                )
+                kwargs = {
+                    "model": Config.GROQ_STT_MODEL,
+                    "file": (f"audio.{ext}", audio_file, mime_type),
+                    "response_format": "text",
+                    "language": iso_lang,
+                }
+                if hint:
+                    kwargs["prompt"] = hint
+
+                transcription = client.audio.transcriptions.create(**kwargs)
 
             text = (transcription if isinstance(transcription, str) else str(transcription)).strip()
 
@@ -107,7 +129,7 @@ class STTService:
         except Exception as exc:
             err_str = str(exc)
             if "429" in err_str or "rate_limit" in err_str.lower():
-                print(f"[LOLO STT] Groq rate limit hit.")
+                print("[LOLO STT] Groq rate limit hit.")
                 return {"success": False, "text": "", "error": "quota_exceeded", "language": language}
             print(f"[LOLO STT] Groq transcription error: {exc}")
             return {"success": False, "text": "", "error": str(exc), "language": language}

@@ -227,7 +227,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
   }
 
   private async configureNativePlaybackMode(): Promise<void> {
-    if (this.nativePlaybackModeConfigured) return;
+    
     await setAudioModeAsync({
       allowsRecording: false,
       playsInSilentMode: true,
@@ -589,24 +589,13 @@ private handsFreeRecorder: AudioRecorder | null = null;
 
       const sound = createAudioPlayer({ uri: fileUri });
 
-      if (!sound.isLoaded) {
-        await new Promise<void>((resolve, reject) => {
-          let settled = false;
-          const timeout = setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            sub.remove();
-            reject(new Error('Audio load timeout'));
-          }, 4000);
-          const sub = sound.addListener('playbackStatusUpdate', (s: any) => {
-            if (!s.isLoaded || settled) return;
-            settled = true;
-            clearTimeout(timeout);
-            sub.remove();
-            resolve();
-          });
-        });
-      }
+     const loadDeadline = Date.now() + 8000;
+while (!sound.isLoaded && Date.now() < loadDeadline) {
+  await new Promise((r) => setTimeout(r, 50));
+}
+if (!sound.isLoaded) {
+  console.warn('[LOLO TTS] isLoaded still false, trying play() anyway.');
+}
 
       sound.volume = 1.0;
       this.currentSound = sound;
@@ -898,42 +887,13 @@ const sound = createAudioPlayer({
   uri: fileUri,
 });
 
-if (!sound.isLoaded) {
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-
-    const timeout = setTimeout(() => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      subscription.remove();
-
-      reject(
-        new Error(
-          'Expo Audio failed to load MP3.'
-        )
-      );
-    }, 4000);
-
-    const subscription = sound.addListener(
-      'playbackStatusUpdate',
-      (status: AudioStatus) => {
-        if (!status.isLoaded || settled) {
-          return;
-        }
-
-        settled = true;
-        clearTimeout(timeout);
-        subscription.remove();
-
-        resolve();
-      }
-    );
-  });
+const loadDeadline = Date.now() + 8000;
+while (!sound.isLoaded && Date.now() < loadDeadline) {
+  await new Promise((r) => setTimeout(r, 50));
 }
-
+if (!sound.isLoaded) {
+  console.warn('[LOLO TTS] isLoaded still false, trying play() anyway.');
+}
       sound.volume = 1.0;
       sound.setPlaybackRate(1.0);
 
@@ -1590,7 +1550,7 @@ if (!sound.isLoaded) {
               sttResponse = await fetch(`${API_BASE_URL}/api/lolo/speech/stt`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ audio: b64, mimeType: 'audio/m4a', language: 'fil' }),
+                body: JSON.stringify({ audio: b64, mimeType: 'audio/m4a', language: 'auto' }),
               });
             } catch (netErr) {
               throw new Error(`Network error reaching STT endpoint: ${netErr instanceof Error ? netErr.message : String(netErr)}`);
@@ -1973,7 +1933,7 @@ if (!sound.isLoaded) {
             mimeType:
               'audio/m4a',
             language:
-              'fil',
+              'auto',
           });
 
         if (

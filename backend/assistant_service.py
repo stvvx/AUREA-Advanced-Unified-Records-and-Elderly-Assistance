@@ -31,6 +31,14 @@ SUPPORTED_EMOTIONS: list[str] = [
     "sleepy",
 ]
 
+SUPPORTED_LANGUAGES: dict[str, dict] = {
+    "fil": {"name": "Filipino/Tagalog",   "example": "Kumusta po kayo, Nanay? Kumain na po ba kayo?"},
+    "ceb": {"name": "Cebuano/Bisaya",     "example": "Kumusta ka, Nanay? Nikaon na ka?"},
+    "ilo": {"name": "Ilocano",            "example": "Kumusta ka, Nanang? Nangan kan?"},
+    "hil": {"name": "Hiligaynon/Ilonggo", "example": "Kamusta ka, Nanay? Nakaon na kamo?"},
+    "war": {"name": "Waray",              "example": "Kumusta ka, Nanay? Nakakaon ka na?"},
+}
+
 # ─── Gemini Response Schema ────────────────────────────────────────────────────
 #
 # Forces Gemini to return a guaranteed JSON structure so the frontend always
