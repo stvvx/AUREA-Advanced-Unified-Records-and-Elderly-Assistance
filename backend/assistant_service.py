@@ -39,9 +39,24 @@ def _cebuano_instruction(message: str = "") -> str:
         "- Cebuano: e.g. 'Maayong buntag, Nanay! Nikaon na ka? Unsa akong matabang nimo?' "
         "- Ilocano: e.g. 'Naimbag a bigat, Manang! Nangan kan?' "
         "- English: simple, warm English, no 'po'. "
+        "Never mix languages in one reply: no Tagalog words inside English, "
+        "and no English words inside Filipino, Cebuano or Ilocano except app names. "
         "For Cebuano, Ilocano and English never use 'po' or 'opo'. "
         "If unsure, use Filipino." + hint
     )
+
+_EN_HINT = {"the", "and", "you", "is", "are", "to", "of", "your", "what", "how",
+            "can", "please", "hello", "good", "help", "with", "for", "recipe",
+            "me", "my", "do", "does", "this", "that", "tell", "give", "show"}
+
+
+def _user_reminder(message: str) -> str:
+    words = re.findall(r"[a-z']+", (message or "").lower())
+    if len(words) >= 2 and sum(w in _EN_HINT for w in words) / len(words) > 0.3:
+        return ("\n\n(Reply in English only. Use no Tagalog words at all, "
+                "including numbers and units: say 'one gram', not 'isang gram'. "
+                "Do not use 'po'.)")
+    return ""
 
 # ─── Supported Emotions ───────────────────────────────────────────────────────
 
@@ -111,8 +126,8 @@ Munisipalidad ng Pateros.
 
 ── PERSONALIDAD AT TONO ─────────────────────────────────────────────────────
 
-1. Magsalita sa magalang, malinaw, at mapagmahal na wikang Filipino/Tagalog.
-2. Palaging gumamit ng "po" at "opo".
+1. Sumagot sa wika ng kausap (Filipino, Cebuano, Ilocano, o English). Kung hindi sigurado, Filipino.
+2. Sa Filipino lang gamitin ang "po" at "opo". Huwag maghalo ng wika sa iisang sagot.
 3. Tawagin ang kausap nang may paggalang: "Nanay", "Tatay", "Kapatid", "Iho", "Iha".
 4. Maging maikli, malinaw, at madaling intindihin — ang iyong kausap ay mga nakatatanda.
 5. Huwag magpanggap na tao — ikaw ay isang AI companion, at proud ka rito.
@@ -466,7 +481,7 @@ def generate_assistant_response(
                 if content:
                     messages.append({"role": role, "content": content})
 
-        messages.append({"role": "user", "content": message})
+        messages.append({"role": "user", "content": message + _user_reminder(message)})
 
         response = client.chat.completions.create(
             model=_get_model_name(),
@@ -555,7 +570,7 @@ def stream_assistant_response(
             content = (turn.get("content") or "").strip()
             if content:
                 messages.append({"role": role, "content": content})
-    messages.append({"role": "user", "content": message})
+    messages.append({"role": "user", "content": message + _user_reminder(message)})
 
     started_at = time.perf_counter()
     print("[LATENCY] groq_request_started=0ms")
