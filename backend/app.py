@@ -94,6 +94,33 @@ FACE_VERIFICATION_EXEMPT_ROLES = {
     "super admin",
 }
 
+
+def _load_test_face_verification_bypass_emails(environ=None):
+    environ = os.environ if environ is None else environ
+    enabled = str(environ.get("AUREA_ENABLE_TEST_FACE_BYPASS", "")).strip().lower()
+    if enabled in {"", "0", "false"}:
+        return frozenset()
+    if enabled not in {"1", "true"}:
+        raise RuntimeError("AUREA_ENABLE_TEST_FACE_BYPASS must be true or false.")
+
+    environment = (
+        environ.get("AUREA_ENV") or environ.get("NODE_ENV") or "production"
+    ).strip().lower()
+    if environment not in {"development", "test", "staging"}:
+        raise RuntimeError("Test face verification bypass is only allowed in development, test, or staging.")
+
+    emails = frozenset(
+        email.strip().lower()
+        for email in str(environ.get("AUREA_TEST_FACE_BYPASS_EMAILS", "")).split(",")
+        if email.strip()
+    )
+    if not emails:
+        raise RuntimeError("Configure AUREA_TEST_FACE_BYPASS_EMAILS when the test bypass is enabled.")
+    return emails
+
+
+TEST_FACE_VERIFICATION_BYPASS_EMAILS = _load_test_face_verification_bypass_emails()
+
 _table_ready = False
 
 app = Flask(__name__)
@@ -188,6 +215,19 @@ def normalize_address(data: dict) -> str:
         parts.append("Pateros")
 
     return ", ".join(parts)
+
+
+def address_profile_fields(data: dict) -> dict:
+    payload = {}
+    if "addressSpecification" in data:
+        specification = data["addressSpecification"]
+        if specification is not None and not isinstance(specification, str):
+            raise ValueError("Address specification must be text.")
+        specification = (specification or "").strip()
+        if len(specification) > 500:
+            raise ValueError("Address specification must be 500 characters or fewer.")
+        payload["address_specification"] = specification or None
+    return payload
 
 
 def supabase_rest(
@@ -691,11 +731,21 @@ def login():
         }), 401
 
     try:
-        response_user = _serialize_user(user)
-        if not requires_face_verification(user.get("role")):
+        face_verification_required = requires_face_verification(user.get("role"))
+        test_face_bypass = (
+            face_verification_required and email in TEST_FACE_VERIFICATION_BYPASS_EMAILS
+        )
+        if not face_verification_required or test_face_bypass:
             response_user = issue_user_session(user)
+            if test_face_bypass:
+                app.logger.warning(
+                    "TEST-ONLY face verification bypass used for user id=%s",
+                    user.get("id"),
+                )
+        else:
+            response_user = _serialize_user(user)
         response_user.update({
-            "requiresFaceVerification": requires_face_verification(user.get("role")),
+            "requiresFaceVerification": face_verification_required and not test_face_bypass,
             "hasEnrolledFace": bool(user.get("avatar_url")),
         })
         if response_user["requiresFaceVerification"] and not response_user["hasEnrolledFace"]:
@@ -983,7 +1033,7 @@ def enroll_face():
 # Get / Update User
 # ---------------------------------------------------------------------------
 
-SELECT_FIELDS = "id,first_name,middle_name,last_name,dob,place_of_birth,gender,civil_status,contact,address,email,avatar_url,birth_certificate,children,role,created_at"
+SELECT_FIELDS = "id,first_name,middle_name,last_name,dob,place_of_birth,gender,civil_status,contact,address,address_specification,email,avatar_url,birth_certificate,children,role,created_at"
 
 
 def _serialize_user(u: dict) -> dict:
@@ -1007,6 +1057,7 @@ def _serialize_user(u: dict) -> dict:
         "civilStatus": u.get("civil_status") or "",
         "contact": u.get("contact") or "",
         "address": u.get("address") or "",
+        "addressSpecification": u.get("address_specification") or "",
         "email": u.get("email") or "",
         "avatarUrl": u.get("avatar_url") or "",
         "birthcert": birth_cert,
@@ -1130,6 +1181,11 @@ def user_profile(user_id):
                 val = data[key]
                 payload[col] = (str(val).strip() or None) if val is not None else None
 
+    try:
+        payload.update(address_profile_fields(data))
+    except ValueError as exc:
+        return jsonify({"message": str(exc)}), 400
+
     # Handle digital signature fields
     sig_val = data.get("digitalSignature") or data.get("signature")
     if sig_val is not None:
@@ -1147,7 +1203,17 @@ def user_profile(user_id):
     if "email" in payload and payload["email"]:
         payload["email"] = payload["email"].lower()
 
-    if "address" in data or any(k in data for k in ["houseNo", "street", "subdivision", "barangay"]):
+    address_parts_present = any(k in data for k in ["houseNo", "street", "subdivision", "barangay"])
+    if "address" in data:
+        if not isinstance(data["address"], str):
+            return jsonify({"message": "Address must be text."}), 400
+        if data["address"].strip():
+            payload["address"] = data["address"].strip()
+        elif address_parts_present:
+            payload["address"] = normalize_address(data)
+        else:
+            payload["address"] = None
+    elif address_parts_present:
         payload["address"] = normalize_address(data)
 
     if not payload:
@@ -1839,7 +1905,12 @@ def osca_document_application(service):
         latest = rows[0] if rows else None
         if service == "physical-id":
             requirements["hasPriorApplication"] = bool(latest)
-            if request.method == "POST" and request_type == "new" and latest:
+            if (
+                request.method == "POST"
+                and request_type == "new"
+                and latest
+                and not (latest.get("status") == "Returned" and latest.get("request_type") == "new")
+            ):
                 return jsonify({"message": "May nauna ka nang Physical ID application. Piliin ang replacement request para sa nawala o lumang card."}), 409
         eligibility_message = senior_service_eligibility_message(profile, supabase_rest)
         if eligibility_message:

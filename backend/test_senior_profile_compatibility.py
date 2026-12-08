@@ -13,7 +13,8 @@ class SeniorProfileCompatibilityTests(unittest.TestCase):
     def setUp(self):
         tree = ast.parse(Path(__file__).with_name("app.py").read_text(encoding="utf-8"))
         functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                     and node.name in {"_serialize_user", "user_profile", "normalize_address", "admin_users"}]
+                     and node.name in {"_serialize_user", "user_profile", "normalize_address",
+                                       "address_profile_fields", "admin_users"}]
         for node in functions:
             node.decorator_list = []
         self.patch = Mock(return_value=SimpleNamespace(ok=True, json=lambda: [{"id": 7}]))
@@ -25,6 +26,9 @@ class SeniorProfileCompatibilityTests(unittest.TestCase):
             "requests": SimpleNamespace(patch=self.patch), "_rest_headers": lambda **kwargs: {},
             "SENIOR_CATEGORIES": {"Physically Stable", "Bedridden", "PWD", "Has Illness", "Not Specified"},
             "SUPABASE_URL": "https://example.invalid", "SUPABASE_USERS_TABLE": "users",
+            "require_own_user_session": lambda user_id: ({"id": user_id}, None),
+            "require_admin_session": lambda roles: ({"id": 1}, None),
+            "notify_profile": Mock(),
         }
         exec(compile(ast.Module(body=functions, type_ignores=[]), "app-profile-contract", "exec"), self.context)
 
@@ -32,7 +36,7 @@ class SeniorProfileCompatibilityTests(unittest.TestCase):
         self.request.method = "GET"
         first_page = [{"id": index, "monthly_income": 5000, "category": "PWD",
                        "password_hash": "secret"} for index in range(100)]
-        self.context["supabase_rest"].side_effect = [first_page, [{"id": 100}]]
+        self.context["supabase_rest"].side_effect = [first_page, [{"id": 100}], []]
         body, status = self.context["admin_users"]()
         self.assertEqual(status, 200)
         self.assertEqual(len(body["users"]), 101)
@@ -52,7 +56,8 @@ class SeniorProfileCompatibilityTests(unittest.TestCase):
             "category": "Octogenarian", "password_hash": "secret", "token": "secret", "ip_address": "secret",
         })
         self.assertEqual(profile["id"], 7)
-        self.assertEqual(profile["birthcert"], "certificate.pdf")
+        self.assertIsNone(profile["birthcert"])
+        self.assertTrue(profile["hasBirthCertificate"])
         self.assertEqual(profile["digitalSignature"], "signature.png")
         self.assertEqual(profile["oscaIdNumber"], "SA-0007")
         self.assertEqual(profile["spouse"], "Juan")
@@ -66,8 +71,7 @@ class SeniorProfileCompatibilityTests(unittest.TestCase):
 
     def test_existing_profile_update_contract(self):
         self.assertEqual(self.update({"firstName": "Ana", "birthcert": "certificate.pdf"})[1], 200)
-        self.assertEqual(self.patch.call_args.kwargs["json"], {
-            "first_name": "Ana", "birth_certificate": "certificate.pdf"})
+        self.assertEqual(self.patch.call_args.kwargs["json"], {"first_name": "Ana"})
 
     def test_spouse_and_income_update(self):
         self.assertEqual(self.update({"spouse": " Juan ", "monthlyIncome": "1500.5"})[1], 200)

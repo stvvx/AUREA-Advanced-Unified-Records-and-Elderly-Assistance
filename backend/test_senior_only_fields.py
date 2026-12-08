@@ -36,7 +36,8 @@ class SeniorOnlyFieldTests(unittest.TestCase):
         notify = Mock()
         context = {"request": SimpleNamespace(method="POST", get_json=lambda **kw: {"signature": "signed"}),
                    "ensure_users_table": lambda: None, "supabase_rest": rest, "SUPABASE_USERS_TABLE": "users",
-                   "jsonify": lambda x: x, "_serialize_user": lambda x: x, "notify_profile": notify}
+                   "jsonify": lambda x: x, "_serialize_user": lambda x: x, "notify_profile": notify,
+                   "require_own_user_session": lambda user_id: ({"id": user_id}, None)}
         exec(compile(ast.Module(body=[node], type_ignores=[]), "signature-contract", "exec"), context)
         result, status = context["save_digital_signature"](7)
         self.assertEqual(status, 200)

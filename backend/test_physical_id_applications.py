@@ -61,7 +61,11 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
 
     @patch.object(backend, "supabase_rest")
     def test_first_card_reuses_profile_files_and_disregards_client_user_id(self, rest):
-        rest.side_effect = [[], [{"id": "reference", "status": "Pending"}]]
+        rest.side_effect = [
+            [{"birth_certificate": self.profile["birthcert"]}],
+            [],
+            [{"id": "reference", "status": "Pending"}],
+        ]
         response = self.client.post("/api/physical-id", json={
             "user_id": 999, "requestType": "new",
             "attachments": {"government_id": self.photo, "residency": self.photo},
@@ -90,6 +94,7 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
     @patch.object(backend, "supabase_rest")
     def test_returned_application_reuses_attachments_for_same_request_type(self, rest):
         rest.side_effect = [
+            [{"birth_certificate": self.profile["birthcert"]}],
             [{"id": "previous", "status": "Returned", "request_type": "new"}],
             [{"attachments": {"government_id": {"jpeg": self.photo}}}],
             [{"id": "resubmitted", "status": "Pending"}],
@@ -104,7 +109,8 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
     def test_duplicate_submission_is_blocked(self, rest):
         response = self.client.post("/api/physical-id", json={"requestType": "new"})
         self.assertEqual(response.status_code, 409)
-        rest.assert_called_once()
+        self.assertEqual(rest.call_count, 2)
+        self.assertEqual([call.args[1] for call in rest.call_args_list], ["seniors", "physical_id_applications"])
 
     @patch.object(backend, "supabase_rest")
     def test_review_is_restricted_and_requires_pickup_instructions(self, rest):
@@ -123,9 +129,10 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
     def test_philhealth_reuses_osca_id_and_government_id_from_released_request(self, rest):
         self.profile["oscaIdNumber"] = "AG-0007"
         self.profile["signature"] = None
-        rest.side_effect = [[], [{"government_id": {"jpeg": self.photo}}], [{"status": "Pending"}]]
+        rest.side_effect = [[], [{"government_id": {"jpeg": self.photo}}], [{"id": "application", "status": "Pending"}]]
         response = self.client.post("/api/philhealth", json={
             "confirmed": True, "attachments": {"pmrf": self.photo},
+            "philhealthForm": self.valid_philhealth_form(),
         })
         self.assertEqual(response.status_code, 201)
         self.assertEqual(rest.call_args_list[1].kwargs["params"]["status"], "eq.Released")
@@ -137,18 +144,33 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
         self.assertNotIn("signature", payload["applicant"])
 
     @patch.object(backend, "supabase_rest", return_value=[])
-    def test_philhealth_requires_pmrf_and_lists_representative_documents_when_needed(self, rest):
+    def test_philhealth_requires_digital_form_and_lists_representative_documents(self, rest):
         response = self.client.get("/api/philhealth?represented=true")
         documents = response.json["requirements"]["documents"]
         self.assertEqual({item["key"] for item in documents}, {
-            "pmrf", "senior_id", "government_id", "authorization", "representative_id",
+            "senior_id", "government_id", "authorization", "representative_id",
         })
         response = self.client.post("/api/philhealth", json={
             "confirmed": True, "attachments": {"government_id": self.photo, "senior_id": self.photo},
         })
         self.assertEqual(response.status_code, 400)
-        self.assertIn("PMRF", response.json["message"])
+        self.assertIn("digital PhilHealth form", response.json["message"])
         self.assertTrue(all(call.args[0] == "GET" for call in rest.call_args_list))
+
+    @staticmethod
+    def valid_philhealth_form():
+        return {
+            "purpose": "Initial Registration",
+            "lastName": "Reyes",
+            "firstName": "Ana",
+            "dateOfBirth": "1950-01-01",
+            "sex": "Female",
+            "civilStatus": "Single",
+            "citizenship": "Filipino",
+            "permanentAddress": "Aguho, Pateros",
+            "mobileNumber": "09123456789",
+            "memberType": "Individual Paying",
+        }
 
     @patch.object(backend, "supabase_rest")
     def test_only_authorized_staff_can_record_philhealth_endorsement(self, rest):

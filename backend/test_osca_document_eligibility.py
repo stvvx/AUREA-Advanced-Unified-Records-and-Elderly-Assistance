@@ -28,7 +28,7 @@ class OscaDocumentEligibilityTests(unittest.TestCase):
 
     @patch.object(backend, "supabase_rest")
     def test_requirements_show_osca_verification_before_applying(self, rest):
-        rest.side_effect = [[], []]
+        rest.side_effect = [[], [], []]
 
         response = self.client.get("/api/physical-id?requestType=new")
 
@@ -37,13 +37,13 @@ class OscaDocumentEligibilityTests(unittest.TestCase):
 
     @patch.object(backend, "supabase_rest")
     def test_unverified_user_cannot_submit_document_application(self, rest):
-        rest.side_effect = [[], []]
+        rest.side_effect = [[], [], []]
 
         response = self.client.post("/api/physical-id", json={"requestType": "new"})
 
         self.assertEqual(response.status_code, 403)
         self.assertIn("Ipa-verify muna", response.json["message"])
-        self.assertEqual(rest.call_count, 2)
+        self.assertEqual(rest.call_count, 3)
 
 
 if __name__ == "__main__":

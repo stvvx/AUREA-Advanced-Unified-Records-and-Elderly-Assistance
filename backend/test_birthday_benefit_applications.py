@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import app as backend
@@ -9,6 +9,10 @@ from services import email_notifications
 
 
 class BirthdayBenefitApplicationTests(unittest.TestCase):
+    @staticmethod
+    def qualifying_dob():
+        return f"{date.today().year - 80}-01-01"
+
     def test_release_email_identifies_status_change_and_amount(self):
         previous = {"benefit_status": "Approved", "benefit_amount": 10000, "date_released": None}
         saved = {**previous, "id": "reference", "user_id": 7, "benefit_status": "Released",
@@ -33,20 +37,46 @@ class BirthdayBenefitApplicationTests(unittest.TestCase):
         }
         empty = Mock(ok=True, status_code=200, content=b"[]")
         empty.json.return_value = []
+        auth_user = Mock(ok=True, status_code=200, content=b"user")
+        auth_user.json.return_value = [{
+            "id": 7, "role": "user", "dob": self.qualifying_dob(),
+            "token_expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        }]
         profile = Mock(ok=True, status_code=200, content=b"profile")
-        profile.json.return_value = [{"id": 7, "dob": "1940-01-01"}]
+        profile.json.return_value = [{"id": 7, "dob": self.qualifying_dob()}]
+
+        def supabase_response(method, url, **kwargs):
+            params = kwargs.get("params") or {}
+            if url.endswith("/users"):
+                return auth_user if "token" in params else profile
+            if url.endswith("/seniors"):
+                return empty
+            if url.endswith("/octogenarian_benefit_applications"):
+                return missing
+            if url.endswith("/birthday_benefit_applications"):
+                return empty
+            raise AssertionError(f"Unexpected Supabase request: {method} {url}")
+
         with (
             patch.object(memory_service.Config, "SUPABASE_URL", "https://example.test"),
             patch.object(memory_service.Config, "SUPABASE_SERVICE_ROLE_KEY", "test-key"),
-            patch.object(memory_service.requests, "request", side_effect=[missing, empty, profile, empty]) as rest,
+            patch.object(memory_service.requests, "request", side_effect=supabase_response) as rest,
         ):
-            response = backend.app.test_client().get("/api/benefit-applications/user/7")
+            response = backend.app.test_client().get(
+                "/api/benefit-applications/user/7",
+                headers={"Authorization": f"Bearer {'x' * 64}"},
+            )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["applications"], [])
         self.assertTrue(response.json["eligibility"]["can_apply"])
-        self.assertTrue(rest.call_args_list[1].args[1].endswith("/birthday_benefit_applications"))
-        self.assertEqual(rest.call_args_list[1].kwargs["params"], rest.call_args_list[0].kwargs["params"])
+        table_calls = [
+            call for call in rest.call_args_list
+            if call.args[1].endswith(("/octogenarian_benefit_applications", "/birthday_benefit_applications"))
+        ]
+        self.assertEqual(len(table_calls), 2)
+        self.assertTrue(table_calls[1].args[1].endswith("/birthday_benefit_applications"))
+        self.assertEqual(table_calls[1].kwargs["params"], table_calls[0].kwargs["params"])
 
     @patch.object(benefit_applications, "upload_benefit_document", return_value="https://example.test/photo.jpg")
     @patch.object(benefit_applications, "_supabase")
@@ -60,13 +90,18 @@ class BirthdayBenefitApplicationTests(unittest.TestCase):
             "email_address": "applicant@example.test",
             "full_body_picture_base64": "full-body-photo",
         }
+        qualifying_profile = {
+            "id": 7,
+            "role": "user",
+            "dob": self.qualifying_dob(),
+            "token_expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+        }
         for legacy_fields in ({}, {"endorsed_list_base64": "legacy-attachment", "endorsed_list_submitted": True}):
             with self.subTest(legacy_fields=legacy_fields):
                 rest.reset_mock()
                 upload.reset_mock()
                 rest.side_effect = [
-                    [{"id": 7, "role": "user", "dob": "1935-01-01",
-                      "token_expires_at": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()}],
+                    [qualifying_profile],
                     [{"is_verified": True}],
                     [],
                     [{"id": "application"}],

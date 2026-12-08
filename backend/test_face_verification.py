@@ -1,6 +1,8 @@
 import base64
 import io
 import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw
 import cv2
@@ -79,16 +81,27 @@ class FaceVerificationUnitTests(unittest.TestCase):
     def test_enroll_face_endpoint_validation(self):
         client = app.test_client()
 
-        # Missing user
+        # Enrollment requires the one-time token issued by registration.
         res = client.post("/api/auth/enroll-face", json={"image": "abc"})
-        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.status_code, 401)
 
-        # Blank image (no face)
         blank_bytes = io.BytesIO()
         Image.new("RGB", (200, 200), color="white").save(blank_bytes, format="JPEG")
         b64 = base64.b64encode(blank_bytes.getvalue()).decode("utf-8")
 
-        res = client.post("/api/auth/enroll-face", json={"userId": 99999, "image": b64})
+        expires_at = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+        with patch("app.ensure_users_table"), patch(
+            "app.supabase_rest",
+            return_value=[{
+                "id": 99999,
+                "role": "user",
+                "face_enrollment_expires_at": expires_at,
+            }],
+        ):
+            res = client.post("/api/auth/enroll-face", json={
+                "faceEnrollmentToken": "valid-one-time-token",
+                "image": b64,
+            })
         self.assertEqual(res.status_code, 400)
         self.assertIn("No face detected", res.json.get("message", ""))
 

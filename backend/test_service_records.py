@@ -11,7 +11,8 @@ class ServiceRecordsTests(unittest.TestCase):
 
     def test_combines_services_and_preserves_statuses_without_private_fields(self):
         tables = {
-            "users": [{"id": 1, "last_name": "Cruz", "first_name": "Ana", "role": "user", "token": "secret"}],
+            "users": [{"id": 1, "last_name": "Cruz", "first_name": "Ana", "role": "user", "token": "secret",
+                "address": "12 Sample Street", "address_specification": "Blue gate"}],
             "octogenarian_benefit_applications": [{"id": "b1", "user_id": 1, "benefit_type": "Octogenarian",
                 "benefit_status": "Released", "validation_status": "Approved", "benefit_amount": 10000,
                 "created_at": "2026-01-01", "applicant_signature": "private"}],
@@ -29,6 +30,7 @@ class ServiceRecordsTests(unittest.TestCase):
         self.assertEqual(records[1]["status"], "Released")
         self.assertEqual(records[1]["validation"], "Approved")
         self.assertEqual(records[1]["lastName"], "Cruz")
+        self.assertEqual(records[1]["addressSpecification"], "Blue gate")
         self.assertNotIn("token", records[0])
         self.assertNotIn("applicant_signature", records[1])
 

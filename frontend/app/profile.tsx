@@ -322,7 +322,7 @@ function PickerModal({
 // Screen
 // ---------------------------------------------------------------------------
 const snapshotOf = (f: Record<string, any>, kids: ChildProfile[]) =>
-  JSON.stringify([f.firstName, f.middleName, f.lastName, f.email, f.dob, f.placeOfBirth, f.gender, f.civilStatus, f.category, f.spouse, f.monthlyIncome, f.sourceOfIncome, f.occupation, f.contact, f.address, kids]);
+  JSON.stringify([f.firstName, f.middleName, f.lastName, f.email, f.dob, f.placeOfBirth, f.gender, f.civilStatus, f.category, f.spouse, f.monthlyIncome, f.sourceOfIncome, f.occupation, f.contact, f.address, f.addressSpecification, kids]);
 
 export default function ProfileScreen() {
   const { C, styles, dark } = useScreenTheme();
@@ -339,7 +339,6 @@ export default function ProfileScreen() {
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [incomeSourceOpen, setIncomeSourceOpen] = useState(false);
   const [monthlyIncomeOpen, setMonthlyIncomeOpen] = useState(false);
-
   const [children, setChildren] = useState<ChildProfile[]>(user?.children ?? []);
   const [childDobPickerId, setChildDobPickerId] = useState<string | null>(null);
   const [childDobDraft, setChildDobDraft] = useState(new Date());
@@ -364,6 +363,7 @@ export default function ProfileScreen() {
     category: SENIOR_CATEGORIES.includes(user?.category || '') ? user!.category! : 'Not Specified',
     contact: user?.contact ?? '',
     address: user?.address ?? '',
+    addressSpecification: user?.addressSpecification ?? '',
     profilePhoto: user?.profilePhoto ?? user?.avatarUrl ?? null,
   });
 
@@ -391,6 +391,7 @@ export default function ProfileScreen() {
       category: SENIOR_CATEGORIES.includes(user.category || '') ? user.category! : 'Not Specified',
       contact: user.contact ?? '',
       address: user.address ?? '',
+      addressSpecification: user.addressSpecification ?? '',
       profilePhoto: user.profilePhoto ?? user.avatarUrl ?? null,
     };
 
@@ -416,6 +417,7 @@ export default function ProfileScreen() {
           category: SENIOR_CATEGORIES.includes(profile.category || '') ? profile.category! : sessionFallback.category,
           contact: profile.contact ?? sessionFallback.contact,
           address: profile.address ?? sessionFallback.address,
+          addressSpecification: profile.addressSpecification ?? sessionFallback.addressSpecification,
           profilePhoto: nextProfilePhoto,
         };
         const nextChildren = profile.children ?? user.children ?? [];
@@ -433,7 +435,7 @@ export default function ProfileScreen() {
         setBaseline(snapshotOf(sessionFallback, children));
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, user?.token, user?.firstName, user?.lastName, user?.email, user?.middleName, user?.dob, user?.placeOfBirth, user?.gender, user?.civilStatus, user?.category, user?.spouse, user?.monthlyIncome, user?.sourceOfIncome, user?.occupation, user?.contact, user?.address, user?.birthcert, user?.isVerified]);
+  }, [user?.id, user?.token, user?.firstName, user?.lastName, user?.email, user?.middleName, user?.dob, user?.placeOfBirth, user?.gender, user?.civilStatus, user?.category, user?.spouse, user?.monthlyIncome, user?.sourceOfIncome, user?.occupation, user?.contact, user?.address, user?.addressSpecification, user?.birthcert, user?.isVerified]);
 
   // ── Birth certificate ──
   const handleBirthCertificatePick = async () => {
@@ -641,6 +643,7 @@ export default function ProfileScreen() {
         occupation: form.sourceOfIncome === 'Working' ? form.occupation.trim() : null,
         contact: form.contact.trim(),
         address: form.address.trim(),
+        addressSpecification: form.addressSpecification.trim(),
         children,
       });
       await updateProfile(updated);
@@ -949,8 +952,20 @@ export default function ProfileScreen() {
                 <TextField
                   label="Address"
                   value={form.address}
-                  onChangeText={(v) => updateField('address', v)}
+                  onChangeText={(value) => updateField('address', value)}
                   placeholder="House no., street, barangay, Pateros"
+                  multiline
+                  style={styles.textArea}
+                />
+                <View style={{ marginTop: 16 }}>
+                  <Text style={styles.sectionSubtitle}>Enter your complete street and barangay address so staff can find your delivery location.</Text>
+                </View>
+                <TextField
+                  label="House or place description (optional)"
+                  value={form.addressSpecification}
+                  onChangeText={(v) => updateField('addressSpecification', v)}
+                  placeholder="Describe your home or add landmarks for staff"
+                  maxLength={500}
                   multiline
                   style={styles.textArea}
                 />

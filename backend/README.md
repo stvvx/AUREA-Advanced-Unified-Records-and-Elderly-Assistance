@@ -97,6 +97,16 @@ For databases that already applied the original migration 025, run
 `migrations/037_fix_announcement_replacement_delete.sql` to update the function
 so its delete satisfies Supabase's safe-update requirement.
 
+## Profile delivery address
+
+Run `migrations/048_add_user_address_pin.sql` in the Supabase SQL editor to add
+the address specification field. Seniors enter a text address and optional
+landmark details; the OSCA mobile delivery map searches the address to preview a
+route and displays the specification to staff as a note only. Existing coordinate
+columns from the earlier pin-map design are not used by the current profile or
+delivery workflow. Address lookup and routing use OpenStreetMap's public
+Nominatim and OSRM services.
+
 The population dashboard reads `/api/population/pateros`. The backend checks the
 official PSA Pateros PSGC page at most daily and validates that barangay counts
 sum to the municipal total before accepting a release. It saves successful
@@ -105,3 +115,22 @@ requests or changes its page format. Failed checks retry after one hour. The UI
 shows the census year, last verification date, source links, and saved-data status.
 The separately labelled 2020 household age chart is historical and does not
 automatically update from the PSGC population page, which has no age breakdown.
+
+## Local face-verification test bypass
+
+For isolated user-flow testing only, the login endpoint can skip face verification
+for an explicit email allowlist. It is disabled by default and the backend refuses
+to start with the bypass enabled outside `development`, `test`, or `staging`.
+From PowerShell in `backend`, set the values before starting Flask:
+
+```powershell
+$env:AUREA_ENV = "development"
+$env:AUREA_ENABLE_TEST_FACE_BYPASS = "true"
+$env:AUREA_TEST_FACE_BYPASS_EMAILS = "first-test@example.test,second-test@example.test"
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+Use only test accounts and isolated data: successful allowlisted password logins
+receive a normal authenticated session without camera verification. Do not set
+these variables in production. Stop the server and use a fresh terminal to return
+to the default, face-verification-required behavior.

@@ -1,71 +1,115 @@
-import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
-import { Text, TextInput } from '../components/AppText';
+import * as Location from 'expo-location';
+import { Text } from '../components/AppText';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 
-type ServiceRecord = { id: string; firstName: string; middleName?: string; lastName: string; service: string; details: string; date: string | null; status: string; validation: string | null; serviceDate: string | null; amount: number | string | null; category?: string; address?: string };
+type ServiceRecord = { id: string; firstName: string; middleName?: string; lastName: string; service: string; details: string; date: string | null; status: string; validation: string | null; serviceDate: string | null; amount: number | string | null; category?: string; address?: string; addressSpecification?: string };
+type Coordinates = { latitude: number; longitude: number };
 
 const C = { bg: '#F2F5EF', card: '#FFFFFF', ink: '#13201A', muted: '#5B6E62', line: '#E1E9DD', green: '#1F5C3E', dark: '#0F3323', pale: '#E5F2E9', amber: '#A8620B', amberPale: '#FCF4E2' };
 const services = [
-  { key: 'physical_id', label: 'Senior citizen ID', detail: 'Review new and replacement ID requests for Pateros residents.', icon: 'card-outline' },
-  { key: 'purchase_booklet', label: 'Purchase booklet', detail: 'Review booklet requests that support access to senior benefits.', icon: 'book-outline' },
+  { key: 'birthday_benefits', label: 'Birthday benefits', detail: 'Deliver approved milestone benefits to eligible seniors.', icon: 'gift-outline' },
+  { key: 'physical_id', label: 'Senior citizen ID', detail: 'Deliver new and replacement ID requests for Pateros residents.', icon: 'card-outline' },
+  { key: 'financial_assistance', label: 'Financial assistance', detail: 'Deliver approved medical or burial assistance.', icon: 'cash-outline' },
+  { key: 'purchase_booklet', label: 'Purchase booklet', detail: 'Deliver booklets that support access to senior benefits.', icon: 'book-outline' },
+  { key: 'osca_transfer', label: 'OSCA transfer', detail: 'Deliver completed OSCA membership transfer documents.', icon: 'swap-horizontal-outline' },
 ] as const;
 const done = new Set(['released', 'confirmed', 'completed']);
 const closed = new Set(['released', 'confirmed', 'completed', 'cancelled', 'canceled', 'rejected', 'ineligible', 'denied']);
 const priorityCategories = new Set(['mobility limited', 'frail', 'bedridden', 'recovering from illness']);
 const recordServiceByKey: Record<string, string> = {
-  physical_id: 'Physical ID', purchase_booklet: 'Purchase Booklet',
+  birthday_benefits: 'Birthday Benefits',
+  physical_id: 'Physical ID',
+  financial_assistance: 'Financial Assistance',
+  purchase_booklet: 'Purchase Booklet',
+  osca_transfer: 'OSCA Transfer',
+};
+const documentRouteByService: Record<string, string> = {
+  'Physical ID': 'physical-id',
+  'Financial Assistance': 'financial-assistance',
+  'Purchase Booklet': 'purchase-booklet',
+  'OSCA Transfer': 'osca-transfer',
 };
 
-function buildDeliveryMapHtml(address: string): string {
-  const safeAddress = JSON.stringify(`${address}, Pateros, Metro Manila`).replace(/</g, '\\u003c');
+function hasDeliveryLocation(record: ServiceRecord): boolean {
+  return Boolean(record.address?.trim());
+}
+
+function buildDeliveryMapHtml(
+  address: string,
+  addressSpecification: string,
+  staffLocation?: Coordinates | null,
+): string {
+  const safeAddress = JSON.stringify(address.trim()).replace(/</g, '\\u003c');
+  const safeSpecification = JSON.stringify(addressSpecification.trim()).replace(/</g, '\\u003c');
+  const startLocation = JSON.stringify(staffLocation ? [staffLocation.latitude, staffLocation.longitude] : null);
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>
 html,body,#map{height:100%;width:100%;margin:0}#map{background:#e7eee8}.leaflet-control-attribution{font-size:9px}
-.map-status{position:absolute;z-index:1000;top:14px;left:14px;right:14px;max-width:430px;margin:auto;padding:11px 14px;border-radius:14px;background:#ffffffed;color:#173a29;font:600 13px system-ui;box-shadow:0 2px 12px #102b1d30}
-.destination-pin{width:30px;height:30px;border:3px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#b3432e;box-shadow:0 2px 9px #0005}.destination-pin:after{content:'';display:block;width:8px;height:8px;border-radius:50%;background:white;margin:8px}
-.origin-pin{width:18px;height:18px;border:3px solid white;border-radius:50%;background:#1f5c3e;box-shadow:0 1px 8px #0006}
-</style></head><body><div id="map"></div><div class="map-status" id="status">Finding the delivery address…</div>
+.nav-card{position:absolute;z-index:1000;top:12px;left:12px;right:12px;display:flex;align-items:center;gap:12px;max-width:480px;margin:auto;padding:13px 15px;border-radius:16px;background:#fff;color:#15251c;font:600 14px system-ui;box-shadow:0 3px 14px #102b1d30}
+.turn-icon{width:42px;height:42px;flex-shrink:0;display:grid;place-items:center;border-radius:12px;background:#1689ef;color:#fff;font-size:26px;font-weight:800}
+.nav-copy{min-width:0}.nav-instruction{font-size:15px;font-weight:800}.nav-subtitle{margin-top:3px;color:#627369;font-size:11px;font-weight:500}
+.staff-dot{width:32px;height:32px;border:4px solid #fff;border-radius:50%;display:grid;place-items:center;background:#1678e8;color:white;font:900 19px system-ui;box-shadow:0 2px 9px #0005}
+.destination-pin{width:31px;height:31px;border:3px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#e84646;box-shadow:0 2px 9px #0005}.destination-pin:after{content:'';display:block;width:8px;height:8px;border-radius:50%;background:#fff;margin:8px}
+.trip-card{position:absolute;z-index:1000;bottom:24px;left:12px;right:12px;max-width:480px;margin:auto;padding:15px 17px;border-radius:18px;background:#fff;color:#15251c;font:600 13px system-ui;box-shadow:0 3px 14px #102b1d30}
+.trip-heading{font-size:12px;color:#607167;margin-bottom:10px}.trip-stats{display:flex;align-items:baseline;gap:7px}.trip-time{font-size:27px;font-weight:900;color:#1689ef}.trip-unit{font-size:12px;color:#607167}.trip-distance{margin-left:auto;font-size:14px;font-weight:800}.trip-address{margin-top:9px;padding-top:9px;border-top:1px solid #e8eee9;color:#33453a;font-size:12px;line-height:18px}.trip-note{margin-top:5px;color:#607167;font-size:11px}
+</style></head><body><div id="map"></div>
+<div class="nav-card"><div class="turn-icon" id="turnIcon">➤</div><div class="nav-copy"><div class="nav-instruction" id="instruction">Ready when you are</div><div class="nav-subtitle" id="navStatus">Press Start to locate this address and preview the route.</div></div></div>
+<div class="trip-card"><div class="trip-heading" id="tripHeading">ROUTE PREVIEW</div><div class="trip-stats"><span class="trip-time" id="tripTime">--</span><span class="trip-unit">min</span><span class="trip-distance" id="tripDistance">-- km</span></div><div class="trip-address" id="tripAddress"></div></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
-const address=${safeAddress};const statusBox=document.getElementById('status');
-const oscaOffice=[14.543369,121.0701849];const oscaOfficeLabel='OSCA Office · Multi-purpose Building, Sta. Ana, Pateros';
-const map=L.map('map',{zoomControl:false}).setView(oscaOffice,16);L.control.zoom({position:'bottomright'}).addTo(map);
+const address=${safeAddress};const addressSpecification=${safeSpecification};const startLocation=${startLocation};
+const defaultCenter=[14.5448,121.0727];const map=L.map('map',{zoomControl:false}).setView(startLocation||defaultCenter,startLocation?16:14);L.control.zoom({position:'bottomright'}).addTo(map);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
-let destination=null,originMarker=null,routeLayer=null;
-function tell(message){statusBox.textContent=message;}
-function showDestination(point,label){destination=point;L.marker(point,{icon:L.divIcon({className:'',html:'<div class="destination-pin"></div>',iconSize:[30,36],iconAnchor:[15,34]})}).addTo(map).bindPopup(label);map.setView(point,16);}
-async function findDestination(){try{const url='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q='+encodeURIComponent(address);const response=await fetch(url,{headers:{'Accept-Language':'en'}});const results=await response.json();if(!results.length){tell('Address not found on the map. Check the saved address.');return;}const point=[Number(results[0].lat),Number(results[0].lon)];showDestination(point,'Delivery address');tell('Calculating directions from the OSCA office…');routeFrom(oscaOffice,oscaOfficeLabel);}catch(e){tell('Could not load the address map. Check your connection and try again.');}}
-async function routeFrom(start,startLabel){if(!destination)return;if(originMarker)map.removeLayer(originMarker);if(routeLayer)map.removeLayer(routeLayer);originMarker=L.marker(start,{icon:L.divIcon({className:'',html:'<div class="origin-pin"></div>',iconSize:[18,18],iconAnchor:[9,9]})}).addTo(map).bindPopup(startLabel);try{const url='https://router.project-osrm.org/route/v1/driving/'+start[1]+','+start[0]+';'+destination[1]+','+destination[0]+'?overview=full&geometries=geojson';const response=await fetch(url);const data=await response.json();if(!data.routes||!data.routes.length){tell('Destination shown. A driving route could not be found.');map.fitBounds(L.latLngBounds([start,destination]),{padding:[40,40]});return;}routeLayer=L.geoJSON(data.routes[0].geometry,{style:{color:'#e84735',weight:7,opacity:.9,lineCap:'round',lineJoin:'round'}}).addTo(map);map.fitBounds(routeLayer.getBounds(),{padding:[45,45]});const km=(data.routes[0].distance/1000).toFixed(1);const mins=Math.round(data.routes[0].duration/60);tell('Route ready · '+km+' km · about '+mins+' min · from '+startLabel);}catch(e){tell('Destination shown. Could not load turn-by-turn route.');map.fitBounds(L.latLngBounds([start,destination]),{padding:[40,40]});}}
-findDestination();window.addEventListener('resize',()=>map.invalidateSize());
+const instruction=document.getElementById('instruction'),navStatus=document.getElementById('navStatus'),tripHeading=document.getElementById('tripHeading'),tripTime=document.getElementById('tripTime'),tripDistance=document.getElementById('tripDistance'),tripAddress=document.getElementById('tripAddress');
+tripAddress.textContent=address;
+if(addressSpecification){const note=document.createElement('div');note.className='trip-note';note.textContent='Place note: '+addressSpecification;tripAddress.appendChild(note);}
+let destination=null,originMarker=null,destinationMarker=null,routeCasing=null,routeLayer=null;
+function setStatus(title,message){instruction.textContent=title;navStatus.textContent=message;}
+function showDestination(point){destination=point;if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=L.marker(point,{icon:L.divIcon({className:'',html:'<div class="destination-pin"></div>',iconSize:[31,37],iconAnchor:[15,35]})}).addTo(map).bindPopup('Map result — verify against the saved address');}
+function nextInstruction(route){const steps=route.legs&&route.legs[0]&&route.legs[0].steps||[];const step=steps.find(item=>item.distance>0)||steps[0];if(!step)return['Continue along the route','➤'];const maneuver=step.maneuver||{};const type=maneuver.type||'continue';const modifier=maneuver.modifier?(' '+maneuver.modifier):'';const road=step.name?' onto '+step.name:'';let icon='➤';if(modifier.includes('left'))icon='↰';else if(modifier.includes('right'))icon='↱';else if(type==='arrive')icon='⚑';return[(type==='depart'?'Head':type==='arrive'?'Arrive':type.replace(/_/g,' ')+modifier)+road,icon];}
+async function findDestination(){const queries=[];if(address.trim())queries.push(address.trim());const localAddress=[address.trim(),'Pateros, Metro Manila'].filter(Boolean).join(', ');if(localAddress&&localAddress!==queries[0])queries.push(localAddress);for(const query of queries){const url='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q='+encodeURIComponent(query);const response=await fetch(url,{headers:{'Accept-Language':'en'}});if(!response.ok)throw new Error('The address lookup service is unavailable. Check your connection and try again.');const results=await response.json();if(!results.length)continue;const lat=Number(results[0].lat),lon=Number(results[0].lon);if(Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=-90&&lat<=90&&lon>=-180&&lon<=180)return[lat,lon];}throw new Error('Address not found. Check the beneficiary’s saved address and try again.');}
+async function routeFrom(start){if(!destination)return;if(originMarker)map.removeLayer(originMarker);if(routeCasing)map.removeLayer(routeCasing);if(routeLayer)map.removeLayer(routeLayer);originMarker=L.marker(start,{icon:L.divIcon({className:'',html:'<div class="staff-dot">➤</div>',iconSize:[32,32],iconAnchor:[16,16]})}).addTo(map).bindPopup('Your current location');const url='https://router.project-osrm.org/route/v1/driving/'+start[1]+','+start[0]+';'+destination[1]+','+destination[0]+'?overview=full&geometries=geojson&steps=true';const response=await fetch(url);if(!response.ok)throw new Error('The routing service is unavailable. Check your connection and try again.');const data=await response.json();if(!data.routes||!data.routes.length)throw new Error('No driving route was found for this address.');const route=data.routes[0];routeCasing=L.geoJSON(route.geometry,{style:{color:'#fff',weight:15,opacity:.96,lineCap:'round',lineJoin:'round'}}).addTo(map);routeLayer=L.geoJSON(route.geometry,{style:{color:'#1689ef',weight:9,opacity:1,lineCap:'round',lineJoin:'round'}}).addTo(map);map.fitBounds(routeLayer.getBounds(),{paddingTopLeft:[32,92],paddingBottomRight:[32,138]});const stats=nextInstruction(route);document.getElementById('turnIcon').textContent=stats[1];setStatus(stats[0],'Follow the route and verify the destination pin against the saved address');const km=(route.distance/1000).toFixed(1);const mins=Math.max(1,Math.round(route.duration/60));tripHeading.textContent='ROUTE PREVIEW';tripTime.textContent=String(mins);tripDistance.textContent=km+' km';}
+async function startNavigation(){if(!startLocation){setStatus('Location required','Press Start after allowing location access.');return;}try{tripHeading.textContent='FINDING ADDRESS';tripTime.textContent='--';tripDistance.textContent='-- km';setStatus('Finding destination','Looking up the beneficiary address…');showDestination(await findDestination());setStatus('Building route','Calculating the route from your current location…');await routeFrom(startLocation);}catch(error){tripHeading.textContent='ROUTE UNAVAILABLE';setStatus('Could not build route',error instanceof Error?error.message:'Check the address and connection.');if(destination)map.setView(destination,16);}}
+if(startLocation)void startNavigation();
+else if(!address.trim())setStatus('Address needed','Add a complete beneficiary address to preview a route.');
+else setStatus('Ready when you are','Press Start to locate this address and preview the route.');
+window.addEventListener('resize',()=>map.invalidateSize());
 </script></body></html>`;
 }
 
 export default function AdminServiceDelivery() {
   const { user } = useAuth();
+  const token = user?.token;
   const router = useRouter();
   const [records, setRecords] = useState<ServiceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [query, setQuery] = useState('');
   const [selectedService, setSelectedService] = useState<string | null>(null);
+  const [serviceDropdownOpen, setServiceDropdownOpen] = useState(false);
   const [selectedApplication, setSelectedApplication] = useState<ServiceRecord | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [releaseError, setReleaseError] = useState('');
+  const [staffLocation, setStaffLocation] = useState<Coordinates | null>(null);
+  const [startingNavigation, setStartingNavigation] = useState(false);
+  const [navigationError, setNavigationError] = useState('');
 
   const load = useCallback(async () => {
-    if (!user?.token) { setLoading(false); setError('Sign in again to view service delivery.'); return; }
+    if (!token) { setLoading(false); setError('Sign in again to view service delivery.'); return; }
     setLoading(true); setError('');
     try {
-      const response = await fetch(`${API_BASE_URL}/api/admin/service-records`, { headers: { Authorization: `Bearer ${user.token}` } });
+      const response = await fetch(`${API_BASE_URL}/api/admin/service-records`, { headers: { Authorization: `Bearer ${token}` } });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'Could not load service delivery data.');
       setRecords(Array.isArray(data.records) ? data.records : []);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load service delivery data.');
     } finally { setLoading(false); }
-  }, [user?.token]);
+  }, [token]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
@@ -78,6 +122,112 @@ export default function AdminServiceDelivery() {
   const selected = services.find(service => service.key === selectedService);
   const selectedRecords = selected ? deliveryRecords.filter(row => row.service === recordServiceByKey[selected.key] && isOpen(row))
     .sort((a, b) => Number(priorityCategories.has(String(b.category || '').trim().toLowerCase())) - Number(priorityCategories.has(String(a.category || '').trim().toLowerCase())) || String(b.date || '').localeCompare(String(a.date || ''))) : [];
+  const pendingServices = services.filter(service => deliveryRecords.some(row => row.service === recordServiceByKey[service.key] && isOpen(row)));
+  const deliveryMapHtml = useMemo(
+    () => buildDeliveryMapHtml(
+      selectedApplication?.address?.trim() || '',
+      selectedApplication?.addressSpecification || '',
+      staffLocation,
+    ),
+    [selectedApplication?.address, selectedApplication?.addressSpecification, staffLocation],
+  );
+  const canRelease = (record: ServiceRecord) => record.service === 'Birthday Benefits'
+    ? statusOf(record) === 'approved' && Number(record.amount) > 0
+    : ['Physical ID', 'Financial Assistance', 'Purchase Booklet', 'OSCA Transfer'].includes(record.service)
+      && statusOf(record) === 'ready for pickup';
+  const releaseGuidance = (record: ServiceRecord) => {
+    if (!hasDeliveryLocation(record)) return 'A registered delivery address is needed before this service can be released from the map.';
+    if (record.service === 'Birthday Benefits') {
+      if (statusOf(record) !== 'approved') return 'Approve this benefit in Birthday Benefits before releasing it.';
+      if (!(Number(record.amount) > 0)) return 'Add an approved benefit amount before releasing it.';
+      return '';
+    }
+    return statusOf(record) === 'ready for pickup'
+      ? ''
+      : 'Complete the review and set this request to Ready for pickup before delivery.';
+  };
+  const releaseApplication = async () => {
+    if (!selectedApplication || !canRelease(selectedApplication)) return;
+    if (!user?.token) {
+      setReleaseError('Sign in again before updating a service record.');
+      return;
+    }
+    setUpdating(true);
+    setReleaseError('');
+    try {
+      const isBirthdayBenefit = selectedApplication.service === 'Birthday Benefits';
+      const serviceRoute = documentRouteByService[selectedApplication.service];
+      if (!isBirthdayBenefit && !serviceRoute) throw new Error('This service cannot be released from the delivery map.');
+      const applicationId = selectedApplication.id.slice(selectedApplication.id.indexOf(':') + 1);
+      const response = await fetch(
+        isBirthdayBenefit
+          ? `${API_BASE_URL}/api/benefit-applications/admin/${applicationId}`
+          : `${API_BASE_URL}/api/${serviceRoute}/admin/${applicationId}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+          body: JSON.stringify(isBirthdayBenefit
+            ? { benefit_status: 'Released' }
+            : { status: 'Released', note: 'Delivered via OSCA service delivery map.' }),
+        },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || data.error || 'Could not update this service record.');
+      setSelectedApplication(null);
+      await load();
+    } catch (e) {
+      setReleaseError(e instanceof Error ? e.message : 'Could not update this service record.');
+    } finally {
+      setUpdating(false);
+    }
+  };
+  const startNavigation = async () => {
+    if (Platform.OS === 'web') return;
+    setNavigationError('');
+    setStartingNavigation(true);
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (!permission.granted) {
+        const message = permission.canAskAgain
+          ? 'Allow location access to start directions to this beneficiary.'
+          : 'Enable location permission for AUREA in your device settings, then try again.';
+        setNavigationError(message);
+        Alert.alert('Location permission required', message);
+        return;
+      }
+      if (!(await Location.hasServicesEnabledAsync())) {
+        const message = 'Turn on your device location services and try again.';
+        setNavigationError(message);
+        Alert.alert('Location is turned off', message);
+        return;
+      }
+      const currentPosition = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.High,
+        mayShowUserSettingsDialog: true,
+      });
+      const { latitude, longitude } = currentPosition.coords;
+      if (
+        !Number.isFinite(latitude) || !Number.isFinite(longitude)
+        || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180
+      ) {
+        throw new Error('Your current location could not be determined. Check that location services are enabled and try again.');
+      }
+      setStaffLocation({ latitude, longitude });
+    } catch (error) {
+      const message = error instanceof Error
+        ? error.message
+        : 'Could not get your location. Check your device settings and try again.';
+      setNavigationError(message);
+      Alert.alert('Unable to start navigation', message);
+    } finally {
+      setStartingNavigation(false);
+    }
+  };
+  const closeNavigation = () => {
+    setSelectedApplication(null);
+    setStaffLocation(null);
+    setNavigationError('');
+  };
   return (
     <View style={s.page}>
       <View style={s.hero}>
@@ -89,12 +239,43 @@ export default function AdminServiceDelivery() {
         <View style={s.heroCopy}>
           <Text style={s.eyebrow}>AUREA SERVICE DELIVERY</Text>
           <Text style={s.title}>Support for every senior</Text>
-          <Text style={s.subtitle}>Help Pateros senior citizens access identification and the booklets they need to use their benefits.</Text>
+          <Text style={s.subtitle}>Find seniors awaiting delivery, navigate to their registered address, and record completed releases.</Text>
         </View>
-        <View style={s.searchBox}>
-          <Ionicons name="search" size={22} color={C.green} />
-          <TextInput value={query} onChangeText={setQuery} placeholder="Which Service?" placeholderTextColor="#718078" style={s.searchInput} accessibilityLabel="Which Service? Search services" />
-          {!!query && <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear service search"><Ionicons name="close-circle" size={20} color={C.muted} /></Pressable>}
+        <View style={s.servicePicker}>
+          <Pressable
+            onPress={() => setServiceDropdownOpen(open => !open)}
+            style={[s.searchBox, serviceDropdownOpen && s.searchBoxOpen]}
+            accessibilityRole="button"
+            accessibilityLabel={selected ? `Service: ${selected.label}` : 'Which Service?'}
+            accessibilityState={{ expanded: serviceDropdownOpen }}
+          >
+            <Ionicons name={selected?.icon || 'search'} size={22} color={C.green} />
+            <Text style={[s.searchLabel, !selected && s.searchPlaceholder]}>{selected?.label || 'Which Service?'}</Text>
+            <Ionicons name={serviceDropdownOpen ? 'chevron-up' : 'chevron-down'} size={20} color={C.muted} />
+          </Pressable>
+          {serviceDropdownOpen && <View style={s.serviceDropdown}>
+            <Text style={s.dropdownHeading}>Pending services and benefits</Text>
+            {loading ? <Text style={s.dropdownMessage}>Loading pending services…</Text>
+              : error ? <Text style={s.dropdownMessage}>{error}</Text>
+              : pendingServices.length ? pendingServices.map(service => {
+                const count = deliveryRecords.filter(row => row.service === recordServiceByKey[service.key] && isOpen(row)).length;
+                const active = selectedService === service.key;
+                return <Pressable
+                  key={service.key}
+                  onPress={() => {
+                    setSelectedService(service.key);
+                    setServiceDropdownOpen(false);
+                  }}
+                  style={({ pressed }) => [s.dropdownOption, active && s.dropdownOptionActive, pressed && s.dropdownOptionPressed]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                >
+                  <View style={s.dropdownServiceIcon}><Ionicons name={service.icon as any} size={19} color={C.green} /></View>
+                  <Text style={s.dropdownServiceName}>{service.label}</Text>
+                  <Text style={s.dropdownCount}>{count}</Text>
+                </Pressable>;
+              }) : <Text style={s.dropdownMessage}>No pending services or benefits.</Text>}
+          </View>}
         </View>
       </View>
       <ScrollView contentContainerStyle={s.content}>
@@ -107,47 +288,39 @@ export default function AdminServiceDelivery() {
           </View>
           {selected ? <>
             <View style={s.queueHeading}>
-              <Pressable onPress={() => setSelectedService(null)} style={s.backToServices} accessibilityRole="button"><Ionicons name="arrow-back" size={17} color={C.green} /><Text style={s.backText}>All services</Text></Pressable>
+              <Pressable onPress={() => { setSelectedService(null); setServiceDropdownOpen(true); }} style={s.backToServices} accessibilityRole="button"><Ionicons name="arrow-back" size={17} color={C.green} /><Text style={s.backText}>All services</Text></Pressable>
               <View style={s.sectionHeading}><View><Text style={s.sectionTitle}>{selected.label}</Text><Text style={s.muted}>Pending and unreleased requests, with priority needs shown first.</Text></View><Text style={s.resultCount}>{selectedRecords.length} to follow up</Text></View>
             </View>
             {selectedRecords.length ? <View style={s.queueList}>{selectedRecords.map((record) => {
               const category = String(record.category || 'Not Specified').trim() || 'Not Specified';
               const priority = priorityCategories.has(category.toLowerCase());
               const name = [record.firstName, record.middleName, record.lastName].filter(Boolean).join(' ') || 'Senior citizen';
-              return <Pressable key={record.id} onPress={() => setSelectedApplication(record)} style={({ pressed }) => [s.requestCard, priority && s.priorityCard, pressed && { opacity: 0.8 }]} accessibilityRole="button" accessibilityLabel={`View ${name}'s ${selected.label} application`}>
+              return <Pressable key={record.id} onPress={() => { setSelectedApplication(record); setStaffLocation(null); setNavigationError(''); }} style={({ pressed }) => [s.requestCard, priority && s.priorityCard, pressed && { opacity: 0.8 }]} accessibilityRole="button" accessibilityLabel={`View ${name}'s ${selected.label} application`}>
                 <View style={s.requestIdentity}><View style={[s.avatar, priority && s.priorityAvatar]}><Ionicons name="person" size={19} color={priority ? '#8A4B08' : C.green} /></View><View style={{ flex: 1 }}><Text style={s.requestName}>{name}</Text><Text style={s.requestDetail}>{record.details || selected.label}</Text></View><View style={s.statusPill}><Text style={s.statusText}>{record.status || 'Pending'}</Text></View></View>
                 <View style={s.requestMeta}><View style={[s.categoryPill, priority && s.categoryPriority]}><Ionicons name={priority ? 'alert-circle' : 'person-circle-outline'} size={14} color={priority ? '#8A4B08' : C.green} /><Text style={[s.categoryText, priority && s.categoryPriorityText]}>{category}</Text>{priority && <Text style={s.priorityLabel}>PRIORITY</Text>}</View><Text style={s.requestDate}>{record.date ? new Date(record.date).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' }) : 'Date unavailable'}</Text></View>
                 <View style={s.addressRow}><Ionicons name="location-outline" size={16} color={C.muted} /><Text style={s.addressText}>{record.address?.trim() || 'Address unavailable'}</Text></View>
+                {!!record.addressSpecification?.trim() && <Text style={s.muted}>User-provided place note: {record.addressSpecification}</Text>}
                 <View style={s.cardTapHint}><Text style={s.cardTapHintText}>View application and directions</Text><Ionicons name="chevron-forward" size={17} color={C.green} /></View>
               </Pressable>;
             })}</View> : <View style={s.empty}><Ionicons name="checkmark-circle-outline" size={28} color={C.green} /><Text style={s.cardTitle}>No pending or unreleased requests</Text><Text style={s.muted}>All requests for this service are completed, or the queue is clear.</Text></View>}
           </> : <>
-          <View style={s.sectionHeading}><View><Text style={s.sectionTitle}>Services for older adults</Text><Text style={s.muted}>Choose a service to review pending or unreleased requests.</Text></View><Text style={s.resultCount}>{services.filter(x => `${x.label} ${x.detail}`.toLowerCase().includes(query.trim().toLowerCase())).length} services</Text></View>
-          <View style={s.serviceGrid}>
-            {services.filter(x => `${x.label} ${x.detail}`.toLowerCase().includes(query.trim().toLowerCase())).map(service => {
-              const count = deliveryRecords.filter(row => row.service === recordServiceByKey[service.key] && isOpen(row)).length;
-              return <Pressable key={service.key} onPress={() => setSelectedService(service.key)} style={({ pressed }) => [s.serviceCard, pressed && { opacity: 0.75 }]} accessibilityRole="button">
-                <View style={s.serviceCardTop}><View style={s.serviceIcon}><Ionicons name={service.icon as any} size={21} color={C.green} /></View><Text style={s.count}>{count} requests</Text></View>
-                <Text style={s.serviceName}>{service.label}</Text><Text style={s.serviceDetail}>{service.detail}</Text>
-                <View style={s.openLink}><Text style={s.openLinkText}>View priority queue</Text><Ionicons name="arrow-forward-circle" size={22} color={C.green} /></View>
-              </Pressable>;
-            })}
-            {!services.some(x => `${x.label} ${x.detail}`.toLowerCase().includes(query.trim().toLowerCase())) && <View style={s.empty}><Ionicons name="search-outline" size={25} color={C.muted} /><Text style={s.muted}>No services match “{query}”.</Text></View>}
-          </View>
+          <View style={s.sectionHeading}><View><Text style={s.sectionTitle}>Pending deliveries</Text><Text style={s.muted}>Choose a service above to view its beneficiaries and addresses.</Text></View><Text style={s.resultCount}>{pendingServices.length} services</Text></View>
+          {!pendingServices.length && <View style={s.empty}><Ionicons name="checkmark-circle-outline" size={27} color={C.green} /><Text style={s.cardTitle}>No pending deliveries</Text><Text style={s.muted}>There are no unreleased requests ready for service delivery.</Text></View>}
           </>}
         </>}
       </ScrollView>
-      <Modal visible={!!selectedApplication} transparent={false} animationType="slide" onRequestClose={() => setSelectedApplication(null)}>
+      <Modal visible={!!selectedApplication} transparent={false} animationType="slide" onRequestClose={closeNavigation}>
         <View style={s.mapScreen}>
           <View style={s.mapCanvas}>
-            {selectedApplication?.address?.trim() ? Platform.OS === 'web' ? React.createElement('iframe', {
-              title: 'In-app directions to senior address', srcDoc: buildDeliveryMapHtml(selectedApplication.address), allow: 'geolocation',
-              style: { width: '100%', height: '100%', border: 0, display: 'block' },
-            }) : <WebView source={{ html: buildDeliveryMapHtml(selectedApplication.address) }} style={s.webMap} originWhitelist={['*']} javaScriptEnabled domStorageEnabled geolocationEnabled /> : (
+            {Platform.OS === 'web' ? (
+              <View style={s.noMap}><Ionicons name="phone-portrait-outline" size={38} color={C.green} /><Text style={s.cardTitle}>Navigation is phone-only</Text><Text style={s.muted}>Open this service delivery request in the AUREA mobile app to start directions.</Text></View>
+            ) : selectedApplication && hasDeliveryLocation(selectedApplication) ? (
+              <WebView source={{ html: deliveryMapHtml }} style={s.webMap} originWhitelist={['*']} javaScriptEnabled domStorageEnabled />
+            ) : (
               <View style={s.noMap}><Ionicons name="location-outline" size={38} color={C.muted} /><Text style={s.cardTitle}>Address unavailable</Text><Text style={s.muted}>This application does not have a saved address to map.</Text></View>
             )}
             <View style={s.mapTopBar}>
-              <Pressable onPress={() => setSelectedApplication(null)} style={s.roundButton} accessibilityRole="button" accessibilityLabel="Back to service applications"><Ionicons name="arrow-back" size={21} color="#FFFFFF" /></Pressable>
+              <Pressable onPress={closeNavigation} style={s.roundButton} accessibilityRole="button" accessibilityLabel="Back to service applications"><Ionicons name="arrow-back" size={21} color="#FFFFFF" /></Pressable>
               <View style={s.mapBrand}><Ionicons name="navigate" size={15} color="#FFFFFF" /><Text style={s.mapBrandText}>AUREA DIRECTIONS</Text></View>
             </View>
           </View>
@@ -157,9 +330,39 @@ export default function AdminServiceDelivery() {
             <Text style={s.muted}>{selectedApplication?.details || selected?.label || 'Service application'} · {selectedApplication?.status || 'Pending'}</Text>
             <View style={s.sheetMeta}>
               <View style={[s.modalCategory, selectedApplication && priorityCategories.has(String(selectedApplication.category || '').trim().toLowerCase()) && s.categoryPriority]}><Ionicons name="person-circle-outline" size={17} color={C.green} /><Text style={s.categoryText}>{selectedApplication?.category || 'Not Specified'}</Text>{selectedApplication && priorityCategories.has(String(selectedApplication.category || '').trim().toLowerCase()) && <Text style={s.priorityLabel}>PRIORITY</Text>}</View>
-              <Text style={s.sheetHint}>From the OSCA office, Sta. Ana</Text>
+              <Text style={s.sheetHint}>Route starts at your current location</Text>
             </View>
-            <View style={s.addressPanel}><Ionicons name="location" size={20} color={C.green} /><View style={{ flex: 1 }}><Text style={s.addressHeading}>Delivery address</Text><Text style={s.modalAddress}>{selectedApplication?.address?.trim() || 'Address unavailable'}</Text></View></View>
+            <View style={s.addressPanel}><Ionicons name="location" size={20} color={C.green} /><View style={{ flex: 1 }}><Text style={s.addressHeading}>Delivery address</Text><Text style={s.modalAddress}>{selectedApplication?.address?.trim() || 'Address unavailable'}</Text>{!!selectedApplication?.addressSpecification?.trim() && <Text style={s.muted}>User-provided place note: {selectedApplication.addressSpecification}</Text>}</View></View>
+            {Platform.OS === 'web' ? (
+              <Text style={s.webNavigationNotice}>Use the AUREA mobile app to navigate to this address.</Text>
+            ) : (
+              <>
+                <Pressable
+                  onPress={() => void startNavigation()}
+                  disabled={startingNavigation || !selectedApplication || !hasDeliveryLocation(selectedApplication)}
+                  accessibilityRole="button"
+                  accessibilityLabel={staffLocation ? 'Refresh current location and route' : 'Start navigation using current location'}
+                  style={({ pressed }) => [s.startButton, (startingNavigation || !selectedApplication || !hasDeliveryLocation(selectedApplication)) && s.releaseButtonDisabled, pressed && s.pressed]}
+                >
+                  {startingNavigation ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name={staffLocation ? 'refresh' : 'navigate'} size={20} color="#FFFFFF" />}
+                  <Text style={s.releaseButtonText}>{startingNavigation ? 'Getting your location…' : staffLocation ? 'Refresh location' : 'Start'}</Text>
+                </Pressable>
+                <Text style={s.locationPrivacy}>Your location is used for directions and is not saved by AUREA. Route requests use public mapping services.</Text>
+                {!!navigationError && <Text style={s.releaseHint}>{navigationError}</Text>}
+              </>
+            )}
+            {selectedApplication && (!canRelease(selectedApplication) || !hasDeliveryLocation(selectedApplication)) && <Text style={s.releaseHint}>{releaseGuidance(selectedApplication)}</Text>}
+            {!!releaseError && <Text style={s.releaseError}>{releaseError}</Text>}
+            {selectedApplication && <Pressable
+              onPress={() => void releaseApplication()}
+              disabled={updating || !canRelease(selectedApplication) || !hasDeliveryLocation(selectedApplication)}
+              accessibilityRole="button"
+              accessibilityLabel="Mark service as released"
+              style={({ pressed }) => [s.releaseButton, (updating || !canRelease(selectedApplication) || !hasDeliveryLocation(selectedApplication)) && s.releaseButtonDisabled, pressed && s.pressed]}
+            >
+              {updating ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" />}
+              <Text style={s.releaseButtonText}>{updating ? 'Updating service record…' : 'Mark as Delivered / Released'}</Text>
+            </Pressable>}
           </View>
         </View>
       </Modal>
@@ -169,25 +372,32 @@ export default function AdminServiceDelivery() {
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
-  hero: { backgroundColor: C.dark, paddingHorizontal: 24, paddingTop: 20, paddingBottom: 26, gap: 20, overflow: 'hidden' },
+  hero: { backgroundColor: C.dark, paddingHorizontal: 24, paddingTop: 20, paddingBottom: 26, gap: 20, overflow: 'visible', zIndex: 5, elevation: 5 },
   heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   roundButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
   heroBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 12, paddingVertical: 8 }, heroBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   heroCopy: { maxWidth: 650, gap: 5 }, eyebrow: { color: '#8BD5A9', fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
   title: { color: '#FFFFFF', fontSize: 29, fontWeight: '800' }, subtitle: { color: '#C9DDD0', fontSize: 14, marginTop: 2, lineHeight: 21 },
-  searchBox: { minHeight: 68, borderRadius: 18, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, maxWidth: 850, width: '100%', alignSelf: 'center' },
-  searchInput: { flex: 1, color: C.ink, fontSize: 18, fontWeight: '700', paddingVertical: 12 },
+  servicePicker: { position: 'relative', maxWidth: 850, width: '100%', alignSelf: 'center', zIndex: 10, elevation: 10 },
+  searchBox: { minHeight: 68, borderRadius: 18, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 20, width: '100%' },
+  searchBoxOpen: { borderBottomLeftRadius: 10, borderBottomRightRadius: 10 },
+  searchLabel: { flex: 1, color: C.ink, fontSize: 18, fontWeight: '700', paddingVertical: 12 },
+  searchPlaceholder: { color: '#718078' },
+  serviceDropdown: { position: 'absolute', top: 76, left: 0, right: 0, backgroundColor: '#FFFFFF', borderRadius: 14, borderWidth: 1, borderColor: C.line, padding: 8, maxHeight: 330, elevation: 12, shadowColor: '#13201A', shadowOpacity: 0.18, shadowRadius: 12, shadowOffset: { width: 0, height: 5 } },
+  dropdownHeading: { color: C.muted, fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.6, paddingHorizontal: 10, paddingVertical: 8 },
+  dropdownMessage: { color: C.muted, fontSize: 13, paddingHorizontal: 10, paddingVertical: 14 },
+  dropdownOption: { minHeight: 48, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10 },
+  dropdownOptionActive: { backgroundColor: C.pale },
+  dropdownOptionPressed: { opacity: 0.7 },
+  dropdownServiceIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: C.pale, alignItems: 'center', justifyContent: 'center' },
+  dropdownServiceName: { flex: 1, color: C.ink, fontSize: 14, fontWeight: '700' },
+  dropdownCount: { minWidth: 28, textAlign: 'center', color: C.green, fontSize: 12, fontWeight: '800', backgroundColor: C.pale, borderRadius: 14, paddingHorizontal: 7, paddingVertical: 4, overflow: 'hidden' },
   content: { padding: 20, gap: 16, maxWidth: 1100, width: '100%', alignSelf: 'center', paddingBottom: 40 },
   summaryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   summary: { flex: 1, minWidth: 220, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 16, padding: 18, gap: 4 },
   summaryLabel: { color: C.muted, fontSize: 13 }, summaryValue: { color: C.ink, fontSize: 28, fontWeight: '800' }, muted: { color: C.muted, fontSize: 13, lineHeight: 19 },
+  cardTitle: { color: C.ink, fontSize: 15, fontWeight: '800', textAlign: 'center' },
   sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, sectionTitle: { color: C.ink, fontSize: 21, fontWeight: '800' }, resultCount: { color: C.green, fontSize: 12, fontWeight: '800', backgroundColor: C.pale, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 20, overflow: 'hidden' },
-  serviceGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  serviceCard: { flexGrow: 1, flexBasis: 270, maxWidth: 540, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 17, padding: 17, gap: 10 },
-  serviceCardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  serviceIcon: { width: 42, height: 42, borderRadius: 13, backgroundColor: C.pale, alignItems: 'center', justifyContent: 'center' }, serviceName: { color: C.ink, fontSize: 16, fontWeight: '800' }, serviceDetail: { color: C.muted, fontSize: 13, lineHeight: 19, minHeight: 38 },
-  count: { color: C.green, backgroundColor: C.pale, borderRadius: 20, textAlign: 'center', overflow: 'hidden', paddingHorizontal: 10, paddingVertical: 5, fontSize: 11, fontWeight: '800' },
-  openLink: { marginTop: 2, borderTopWidth: 1, borderTopColor: C.line, paddingTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, openLinkText: { color: C.green, fontSize: 12, fontWeight: '800' },
   empty: { width: '100%', alignItems: 'center', justifyContent: 'center', padding: 28, gap: 10, backgroundColor: C.card, borderRadius: 16, borderWidth: 1, borderColor: C.line },
   queueHeading: { gap: 12 }, backToServices: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, paddingVertical: 5 }, backText: { color: C.green, fontSize: 13, fontWeight: '800' },
   queueList: { gap: 10 }, requestCard: { backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 15, padding: 15, gap: 12 }, priorityCard: { borderColor: '#E6B969', backgroundColor: '#FFFCF5' },
@@ -198,6 +408,15 @@ const s = StyleSheet.create({
   cardTapHint: { borderTopWidth: 1, borderTopColor: C.line, paddingTop: 9, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, cardTapHintText: { color: C.green, fontSize: 11, fontWeight: '800' },
   mapScreen: { flex: 1, backgroundColor: '#E7EEE8' }, mapCanvas: { flex: 1, position: 'relative' }, webMap: { flex: 1, backgroundColor: '#E7EEE8' }, mapTopBar: { position: 'absolute', top: 18, left: 18, right: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, mapBrand: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 22, backgroundColor: C.dark, paddingHorizontal: 14, paddingVertical: 11 }, mapBrandText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', letterSpacing: 0.5 }, noMap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
   mapSheet: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, marginTop: -20, paddingHorizontal: 22, paddingTop: 10, paddingBottom: 28, gap: 10, elevation: 12, shadowColor: '#13201A', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: -3 } }, sheetHandle: { width: 48, height: 5, borderRadius: 3, backgroundColor: '#CDD7CF', alignSelf: 'center', marginBottom: 5 }, modalTitle: { color: C.ink, fontSize: 21, fontWeight: '800' }, modalCategory: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderRadius: 20, backgroundColor: C.pale, paddingHorizontal: 10, paddingVertical: 7 }, sheetMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }, sheetHint: { color: C.green, fontSize: 11, fontWeight: '700' }, addressPanel: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: '#F7FAF6', borderWidth: 1, borderColor: C.line, borderRadius: 13, padding: 13 }, addressHeading: { color: C.ink, fontSize: 12, fontWeight: '800', marginBottom: 3 }, modalAddress: { color: C.muted, fontSize: 13, lineHeight: 19 },
+  releaseHint: { color: C.amber, backgroundColor: C.amberPale, borderRadius: 10, padding: 11, fontSize: 12, lineHeight: 18 },
+  releaseError: { color: '#B42318', fontSize: 12, lineHeight: 18 },
+  startButton: { minHeight: 48, borderRadius: 12, backgroundColor: C.dark, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14 },
+  locationPrivacy: { color: C.muted, fontSize: 10, lineHeight: 14, textAlign: 'center' },
+  webNavigationNotice: { color: C.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', paddingHorizontal: 12 },
+  releaseButton: { minHeight: 48, borderRadius: 12, backgroundColor: C.green, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14 },
+  releaseButtonDisabled: { opacity: 0.48 },
+  releaseButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  pressed: { opacity: 0.78 },
   state: { minHeight: 260, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 16, padding: 24 },
   retry: { backgroundColor: C.green, borderRadius: 10, paddingVertical: 10, paddingHorizontal: 18 }, retryText: { color: '#FFFFFF', fontWeight: '700' },
 });

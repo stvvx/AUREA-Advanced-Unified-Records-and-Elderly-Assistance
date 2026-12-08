@@ -10,7 +10,7 @@ google-genai>=1.14.0
 flask-cors==5.0.1
 groq>=1.7.0
 edge-tts
-
+gunicorn==27.0.1
 reportlab>=4.4,<5
 pypdf>=5,<7
 openpyxl>=3.1,<4

@@ -21,7 +21,9 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
       ],
       "package": "com.tup_jssrosario.AUREA"
     },
@@ -47,6 +49,12 @@
       "@react-native-community/datetimepicker",
       "expo-asset",
       "expo-audio",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "AUREA uses your location to navigate OSCA staff to a beneficiary after you press Start."
+        }
+      ],
       "expo-sharing",
       [
         "expo-image-picker",
@@ -71,8 +79,9 @@
         }
       },
       "eas": {
-        "projectId": "b3013be5-e3fe-4959-acaf-fe18c61bec6c"
+        "projectId": "ebe7d9ce-67e3-4cb3-9c7f-65b5c31a8428"
       }
-    }
+    },
+    "owner": "telfamini"
   }
 }

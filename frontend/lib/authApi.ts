@@ -121,6 +121,7 @@ export type UserProfile = {
   civilStatus?: string;
   contact: string;
   address: string;
+  addressSpecification?: string;
   email: string;
   avatarUrl?: string | null;
   profilePhoto?: string | null;

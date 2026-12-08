@@ -26,6 +26,7 @@ type User = {
   monthlyIncome?: number | string | null;
   contact?: string;
   address?: string;
+  addressSpecification?: string;
   avatarUrl?: string | null;
   profilePhoto?: string | null;
   birthcert?: string | null;
