@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
@@ -111,8 +111,16 @@ export default function AdminServiceDelivery() {
   const [updating, setUpdating] = useState(false);
   const [releaseError, setReleaseError] = useState('');
   const [staffLocation, setStaffLocation] = useState<Coordinates | null>(null);
+  const [mapDetailsCollapsed, setMapDetailsCollapsed] = useState(false);
   const [startingNavigation, setStartingNavigation] = useState(false);
   const [navigationError, setNavigationError] = useState('');
+  const sheetPanResponder = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dy) > 8,
+    onPanResponderRelease: (_, gesture) => {
+      if (gesture.dy > 35) setMapDetailsCollapsed(true);
+      if (gesture.dy < -35) setMapDetailsCollapsed(false);
+    },
+  }), []);
 
   const load = useCallback(async () => {
     if (!token) { setLoading(false); setError('Sign in again to view service delivery.'); return; }
@@ -235,6 +243,7 @@ export default function AdminServiceDelivery() {
         throw new Error('Your current location could not be determined. Check that location services are enabled and try again.');
       }
       setStaffLocation({ latitude, longitude });
+      setMapDetailsCollapsed(true);
     } catch (error) {
       const message = error instanceof Error
         ? error.message
@@ -248,6 +257,7 @@ export default function AdminServiceDelivery() {
   const closeNavigation = () => {
     setSelectedApplication(null);
     setStaffLocation(null);
+    setMapDetailsCollapsed(false);
     setNavigationError('');
   };
   return (
@@ -317,7 +327,7 @@ export default function AdminServiceDelivery() {
               const category = String(record.category || 'Not Specified').trim() || 'Not Specified';
               const priority = priorityCategories.has(category.toLowerCase());
               const name = [record.firstName, record.middleName, record.lastName].filter(Boolean).join(' ') || 'Senior citizen';
-              return <Pressable key={record.id} onPress={() => { setSelectedApplication(record); setStaffLocation(null); setNavigationError(''); }} style={({ pressed }) => [s.requestCard, priority && s.priorityCard, pressed && { opacity: 0.8 }]} accessibilityRole="button" accessibilityLabel={`View ${name}'s ${selected.label} application`}>
+              return <Pressable key={record.id} onPress={() => { setSelectedApplication(record); setStaffLocation(null); setMapDetailsCollapsed(false); setNavigationError(''); }} style={({ pressed }) => [s.requestCard, priority && s.priorityCard, pressed && { opacity: 0.8 }]} accessibilityRole="button" accessibilityLabel={`View ${name}'s ${selected.label} application`}>
                 <View style={s.requestIdentity}><View style={[s.avatar, priority && s.priorityAvatar]}><Ionicons name="person" size={19} color={priority ? '#8A4B08' : C.green} /></View><View style={{ flex: 1 }}><Text style={s.requestName}>{name}</Text><Text style={s.requestDetail}>{record.details || selected.label}</Text></View><View style={s.statusPill}><Text style={s.statusText}>{record.status || 'Pending'}</Text></View></View>
                 <View style={s.requestMeta}><View style={[s.categoryPill, priority && s.categoryPriority]}><Ionicons name={priority ? 'alert-circle' : 'person-circle-outline'} size={14} color={priority ? '#8A4B08' : C.green} /><Text style={[s.categoryText, priority && s.categoryPriorityText]}>{category}</Text>{priority && <Text style={s.priorityLabel}>PRIORITY</Text>}</View><Text style={s.requestDate}>{record.date ? new Date(record.date).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' }) : 'Date unavailable'}</Text></View>
                 <View style={s.addressRow}><Ionicons name="location-outline" size={16} color={C.muted} /><Text style={s.addressText}>{record.address?.trim() || 'Address unavailable'}</Text></View>
@@ -394,51 +404,78 @@ export default function AdminServiceDelivery() {
               <View style={s.mapBrand}><Ionicons name="navigate" size={15} color="#FFFFFF" /><Text style={s.mapBrandText}>AUREA DIRECTIONS</Text></View>
             </View>
           </View>
-          <ScrollView
-            style={s.mapSheet}
-            contentContainerStyle={s.mapSheetContent}
-            showsVerticalScrollIndicator
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={s.sheetHandle} />
-            <Text style={s.modalTitle}>{selectedApplication ? [selectedApplication.firstName, selectedApplication.middleName, selectedApplication.lastName].filter(Boolean).join(' ') || 'Senior citizen' : ''}</Text>
-            <Text style={s.muted}>{selectedApplication?.details || selected?.label || 'Service application'} · {selectedApplication?.status || 'Pending'}</Text>
-            <View style={s.sheetMeta}>
-              <View style={[s.modalCategory, selectedApplication && priorityCategories.has(String(selectedApplication.category || '').trim().toLowerCase()) && s.categoryPriority]}><Ionicons name="person-circle-outline" size={17} color={C.green} /><Text style={s.categoryText}>{selectedApplication?.category || 'Not Specified'}</Text>{selectedApplication && priorityCategories.has(String(selectedApplication.category || '').trim().toLowerCase()) && <Text style={s.priorityLabel}>PRIORITY</Text>}</View>
-              <Text style={s.sheetHint}>Route starts at your current location</Text>
+          <View style={[s.mapSheet, mapDetailsCollapsed && s.mapSheetCollapsed]}>
+            <View style={s.sheetTopRow}>
+              <View {...sheetPanResponder.panHandlers} style={s.sheetDragArea}>
+                <View style={s.sheetHandle} />
+                <Text style={s.sheetDragHint}>{mapDetailsCollapsed ? 'Swipe up to show details' : 'Swipe down to hide details'}</Text>
+              </View>
+              <Pressable
+                onPress={() => setMapDetailsCollapsed(collapsed => !collapsed)}
+                style={s.sheetToggle}
+                accessibilityRole="button"
+                accessibilityLabel={mapDetailsCollapsed ? 'Show delivery details' : 'Hide delivery details'}
+                accessibilityState={{ expanded: !mapDetailsCollapsed }}
+              >
+                <Ionicons name={mapDetailsCollapsed ? 'chevron-up' : 'chevron-down'} size={22} color={C.green} />
+              </Pressable>
             </View>
-            <View style={s.addressPanel}><Ionicons name="location" size={20} color={C.green} /><View style={{ flex: 1 }}><Text style={s.addressHeading}>Delivery address</Text><Text style={s.modalAddress}>{selectedApplication?.address?.trim() || 'Address unavailable'}</Text>{!!selectedApplication?.addressSpecification?.trim() && <Text style={s.muted}>User-provided place note: {selectedApplication.addressSpecification}</Text>}</View></View>
-            {Platform.OS === 'web' ? (
-              <Text style={s.webNavigationNotice}>Use the AUREA mobile app to navigate to this address.</Text>
+            {mapDetailsCollapsed ? (
+              <View style={s.collapsedSummary}>
+                <Text style={s.collapsedName} numberOfLines={1}>
+                  {[selectedApplication?.firstName, selectedApplication?.middleName, selectedApplication?.lastName].filter(Boolean).join(' ') || 'Senior citizen'}
+                </Text>
+                <Text style={s.collapsedStatus} numberOfLines={1}>
+                  {selectedApplication?.details || selected?.label || 'Service application'} · {selectedApplication?.status || 'Pending'}
+                </Text>
+              </View>
             ) : (
-              <>
-                <Pressable
-                  onPress={() => void startNavigation()}
-                  disabled={startingNavigation || !selectedApplication || !hasDeliveryLocation(selectedApplication)}
+              <ScrollView
+                style={s.mapSheetScroll}
+                contentContainerStyle={[s.mapSheetContent, { paddingBottom: Math.max(insets.bottom, 24) }]}
+                showsVerticalScrollIndicator
+                keyboardShouldPersistTaps="handled"
+              >
+                <Text style={s.modalTitle}>{selectedApplication ? [selectedApplication.firstName, selectedApplication.middleName, selectedApplication.lastName].filter(Boolean).join(' ') || 'Senior citizen' : ''}</Text>
+                <Text style={s.muted}>{selectedApplication?.details || selected?.label || 'Service application'} · {selectedApplication?.status || 'Pending'}</Text>
+                <View style={s.sheetMeta}>
+                  <View style={[s.modalCategory, selectedApplication && priorityCategories.has(String(selectedApplication.category || '').trim().toLowerCase()) && s.categoryPriority]}><Ionicons name="person-circle-outline" size={17} color={C.green} /><Text style={s.categoryText}>{selectedApplication?.category || 'Not Specified'}</Text>{selectedApplication && priorityCategories.has(String(selectedApplication.category || '').trim().toLowerCase()) && <Text style={s.priorityLabel}>PRIORITY</Text>}</View>
+                  <Text style={s.sheetHint}>Route starts at your current location</Text>
+                </View>
+                <View style={s.addressPanel}><Ionicons name="location" size={20} color={C.green} /><View style={{ flex: 1 }}><Text style={s.addressHeading}>Delivery address</Text><Text style={s.modalAddress}>{selectedApplication?.address?.trim() || 'Address unavailable'}</Text>{!!selectedApplication?.addressSpecification?.trim() && <Text style={s.muted}>User-provided place note: {selectedApplication.addressSpecification}</Text>}</View></View>
+                {Platform.OS === 'web' ? (
+                  <Text style={s.webNavigationNotice}>Use the AUREA mobile app to navigate to this address.</Text>
+                ) : (
+                  <>
+                    <Pressable
+                      onPress={() => void startNavigation()}
+                      disabled={startingNavigation || !selectedApplication || !hasDeliveryLocation(selectedApplication)}
+                      accessibilityRole="button"
+                      accessibilityLabel={staffLocation ? 'Refresh current location and route' : 'Start navigation using current location'}
+                      style={({ pressed }) => [s.startButton, (startingNavigation || !selectedApplication || !hasDeliveryLocation(selectedApplication)) && s.releaseButtonDisabled, pressed && s.pressed]}
+                    >
+                      {startingNavigation ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name={staffLocation ? 'refresh' : 'navigate'} size={20} color="#FFFFFF" />}
+                      <Text style={s.releaseButtonText}>{startingNavigation ? 'Getting your location…' : staffLocation ? 'Refresh location' : 'Start'}</Text>
+                    </Pressable>
+                    <Text style={s.locationPrivacy}>Your location is used for directions and is not saved by AUREA. Route requests use public mapping services.</Text>
+                    {!!navigationError && <Text style={s.releaseHint}>{navigationError}</Text>}
+                  </>
+                )}
+                {selectedApplication && (!canRelease(selectedApplication) || !hasDeliveryLocation(selectedApplication)) && <Text style={s.releaseHint}>{releaseGuidance(selectedApplication)}</Text>}
+                {!!releaseError && <Text style={s.releaseError}>{releaseError}</Text>}
+                {selectedApplication && <Pressable
+                  onPress={() => void releaseApplication()}
+                  disabled={updating || !canRelease(selectedApplication) || !hasDeliveryLocation(selectedApplication)}
                   accessibilityRole="button"
-                  accessibilityLabel={staffLocation ? 'Refresh current location and route' : 'Start navigation using current location'}
-                  style={({ pressed }) => [s.startButton, (startingNavigation || !selectedApplication || !hasDeliveryLocation(selectedApplication)) && s.releaseButtonDisabled, pressed && s.pressed]}
+                  accessibilityLabel="Mark service as released"
+                  style={({ pressed }) => [s.releaseButton, (updating || !canRelease(selectedApplication) || !hasDeliveryLocation(selectedApplication)) && s.releaseButtonDisabled, pressed && s.pressed]}
                 >
-                  {startingNavigation ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name={staffLocation ? 'refresh' : 'navigate'} size={20} color="#FFFFFF" />}
-                  <Text style={s.releaseButtonText}>{startingNavigation ? 'Getting your location…' : staffLocation ? 'Refresh location' : 'Start'}</Text>
-                </Pressable>
-                <Text style={s.locationPrivacy}>Your location is used for directions and is not saved by AUREA. Route requests use public mapping services.</Text>
-                {!!navigationError && <Text style={s.releaseHint}>{navigationError}</Text>}
-              </>
+                  {updating ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" />}
+                  <Text style={s.releaseButtonText}>{updating ? 'Updating service record…' : 'Mark as Delivered / Released'}</Text>
+                </Pressable>}
+              </ScrollView>
             )}
-            {selectedApplication && (!canRelease(selectedApplication) || !hasDeliveryLocation(selectedApplication)) && <Text style={s.releaseHint}>{releaseGuidance(selectedApplication)}</Text>}
-            {!!releaseError && <Text style={s.releaseError}>{releaseError}</Text>}
-            {selectedApplication && <Pressable
-              onPress={() => void releaseApplication()}
-              disabled={updating || !canRelease(selectedApplication) || !hasDeliveryLocation(selectedApplication)}
-              accessibilityRole="button"
-              accessibilityLabel="Mark service as released"
-              style={({ pressed }) => [s.releaseButton, (updating || !canRelease(selectedApplication) || !hasDeliveryLocation(selectedApplication)) && s.releaseButtonDisabled, pressed && s.pressed]}
-            >
-              {updating ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" />}
-              <Text style={s.releaseButtonText}>{updating ? 'Updating service record…' : 'Mark as Delivered / Released'}</Text>
-            </Pressable>}
-          </ScrollView>
+          </View>
         </View>
       </Modal>
     </View>
@@ -490,9 +527,19 @@ const s = StyleSheet.create({
   addressRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 }, addressText: { flex: 1, color: C.muted, fontSize: 12, lineHeight: 18 },
   cardTapHint: { borderTopWidth: 1, borderTopColor: C.line, paddingTop: 9, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, cardTapHintText: { color: C.green, fontSize: 11, fontWeight: '800' },
   mapScreen: { flex: 1, backgroundColor: '#E7EEE8' }, mapCanvas: { flex: 1, minHeight: 220, position: 'relative' }, webMap: { flex: 1, backgroundColor: '#E7EEE8' }, mapTopBar: { position: 'absolute', left: 18, right: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 2, elevation: 2 }, mapBrand: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 22, backgroundColor: C.dark, paddingHorizontal: 14, paddingVertical: 11 }, mapBrandText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', letterSpacing: 0.5 }, noMap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
-  mapSheet: { maxHeight: '65%', flexGrow: 0, backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, marginTop: -20, elevation: 12, shadowColor: '#13201A', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: -3 } },
-  mapSheetContent: { paddingHorizontal: 22, paddingTop: 10, paddingBottom: 28, gap: 10 },
-  sheetHandle: { width: 48, height: 5, borderRadius: 3, backgroundColor: '#CDD7CF', alignSelf: 'center', marginBottom: 5 }, modalTitle: { color: C.ink, fontSize: 21, fontWeight: '800' }, modalCategory: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderRadius: 20, backgroundColor: C.pale, paddingHorizontal: 10, paddingVertical: 7 }, sheetMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }, sheetHint: { color: C.green, fontSize: 11, fontWeight: '700' }, addressPanel: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: '#F7FAF6', borderWidth: 1, borderColor: C.line, borderRadius: 13, padding: 13 }, addressHeading: { color: C.ink, fontSize: 12, fontWeight: '800', marginBottom: 3 }, modalAddress: { color: C.muted, fontSize: 13, lineHeight: 19 },
+  mapSheet: { maxHeight: '65%', flexGrow: 0, flexShrink: 1, backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, marginTop: -20, elevation: 12, shadowColor: '#13201A', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: -3 } },
+  mapSheetCollapsed: { height: 112, maxHeight: 112, flexShrink: 0 },
+  sheetTopRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, borderBottomWidth: 1, borderBottomColor: '#F0F3EF' },
+  sheetDragArea: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  sheetHandle: { width: 48, height: 5, borderRadius: 3, backgroundColor: '#CDD7CF' },
+  sheetDragHint: { color: C.muted, fontSize: 10, fontWeight: '700' },
+  sheetToggle: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.pale },
+  collapsedSummary: { paddingHorizontal: 22, paddingTop: 9, paddingBottom: 10, gap: 3 },
+  collapsedName: { color: C.ink, fontSize: 15, fontWeight: '800' },
+  collapsedStatus: { color: C.muted, fontSize: 11, fontWeight: '600' },
+  mapSheetScroll: { flexShrink: 1 },
+  mapSheetContent: { paddingHorizontal: 22, paddingTop: 10, gap: 10 },
+  modalTitle: { color: C.ink, fontSize: 21, fontWeight: '800' }, modalCategory: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderRadius: 20, backgroundColor: C.pale, paddingHorizontal: 10, paddingVertical: 7 }, sheetMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }, sheetHint: { color: C.green, fontSize: 11, fontWeight: '700' }, addressPanel: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: '#F7FAF6', borderWidth: 1, borderColor: C.line, borderRadius: 13, padding: 13 }, addressHeading: { color: C.ink, fontSize: 12, fontWeight: '800', marginBottom: 3 }, modalAddress: { color: C.muted, fontSize: 13, lineHeight: 19 },
   releaseHint: { color: C.amber, backgroundColor: C.amberPale, borderRadius: 10, padding: 11, fontSize: 12, lineHeight: 18 },
   releaseError: { color: '#B42318', fontSize: 12, lineHeight: 18 },
   startButton: { minHeight: 48, borderRadius: 12, backgroundColor: C.dark, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14 },

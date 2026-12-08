@@ -67,7 +67,7 @@ const normalizeBaseUrl = () => {
     return envUrl;
   }
 
-  if (!__DEV__) return 'https://aurea-backend-1-7z1p.onrender.com';
+  if (!__DEV__) return 'https://aurea-advanced-unified-records-and.onrender.com';
   if (hasLanHost) return `http://${lanHost}:5000`;
   if (Platform.OS === 'android') return 'http://10.0.2.2:5000';
   return 'http://localhost:5000';

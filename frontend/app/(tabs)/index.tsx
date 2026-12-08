@@ -101,7 +101,7 @@ function apiBase() {
     }
     return env;
   }
-  if (!__DEV__) return 'https://aurea-backend-1-7z1p.onrender.com';
+  if (!__DEV__) return 'https://aurea-advanced-unified-records-and.onrender.com';
   if (hasLanHost) return `http://${host}:5000`;
   return Platform.OS === 'android' ? 'http://10.0.2.2:5000' : 'http://localhost:5000';
 }
