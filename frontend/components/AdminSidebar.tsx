@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type QueueRecord = {
   category?: string;
@@ -22,17 +23,21 @@ const queueCategoryByService: Record<string, string> = {
 const pendingStatuses = new Set(['pending', 'for processing', 'under review', 'submitted', 'open', 'acknowledged']);
 
 type Props = {
-  role: 'osca admin' | 'super admin';
+  role: 'osca admin' | 'super admin' | 'med admin';
   userName?: string;
   active?: string;
+  mobileDrawer?: boolean;
+  onClose?: () => void;
 };
 
-export default function AdminSidebar({ role, userName, active }: Props) {
+export default function AdminSidebar({ role, userName, active, mobileDrawer = false, onClose }: Props) {
   const router = useRouter();
   const { user } = useAuth();
   const { width } = useWindowDimensions();
-  const compact = width < 900;
+  const insets = useSafeAreaInsets();
+  const compact = width < 900 && !mobileDrawer;
   const superAdmin = role === 'super admin';
+  const medicalAdmin = role === 'med admin';
   const serviceItems = [
     { key: 'birthday', label: 'Birthday benefits', icon: 'gift', route: '/osca-birthday-benefits' },
     { key: 'physical', label: 'ID requests', icon: 'card', route: '/osca-physical-id' },
@@ -45,14 +50,12 @@ export default function AdminSidebar({ role, userName, active }: Props) {
     { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
     { key: 'cinema', label: 'Movie center', icon: 'film', route: '/osca-movie-center' },
   ];
-  const [servicesOpen, setServicesOpen] = useState(() => serviceItems.some((item) => item.key === active));
+  const [servicesExpanded, setServicesExpanded] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
   const hasActiveService = serviceItems.some((item) => item.key === active);
+  const servicesOpen = hasActiveService || servicesExpanded;
   useEffect(() => {
-    if (hasActiveService) setServicesOpen(true);
-  }, [hasActiveService]);
-  useEffect(() => {
-    if (superAdmin || !user?.token) return;
+    if (superAdmin || medicalAdmin || !user?.token) return;
     const controller = new AbortController();
     fetch(`${API_BASE_URL}/api/admin/transactions?category=all`, {
       headers: { Authorization: `Bearer ${user.token}` },
@@ -85,7 +88,7 @@ export default function AdminSidebar({ role, userName, active }: Props) {
     return () => controller.abort();
     // Queue counts refresh as the administrator moves between service screens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [superAdmin, user?.token, active]);
+  }, [superAdmin, medicalAdmin, user?.token, active]);
   const items = superAdmin
     ? [
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
@@ -99,7 +102,12 @@ export default function AdminSidebar({ role, userName, active }: Props) {
         { key: 'roles', label: 'Roles & access', icon: 'shield-checkmark', route: '/admin-management', params: { section: 'roles' } },
         { key: 'audit', label: 'Audit logs', icon: 'server', route: '/admin-management', params: { section: 'audit' } },
       ]
-    : [
+    : medicalAdmin
+      ? [
+          { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
+          { key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
+        ]
+      : [
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
         { key: 'announcements', label: 'Announcements', icon: 'megaphone', route: '/admin-announcements' },
         { key: 'seniors', label: 'Senior citizens', icon: 'people', route: '/admin-senior-citizens' },
@@ -115,12 +123,13 @@ export default function AdminSidebar({ role, userName, active }: Props) {
     } else {
       router.push(item.route as any);
     }
+    onClose?.();
   };
 
   const renderServicesMenu = () => (
     <>
       <Pressable
-        onPress={() => setServicesOpen((open) => !open)}
+        onPress={() => setServicesExpanded((open) => !open)}
         accessibilityRole="button"
         accessibilityLabel="Services menu"
         accessibilityState={{ expanded: servicesOpen, selected: hasActiveService }}
@@ -156,7 +165,11 @@ export default function AdminSidebar({ role, userName, active }: Props) {
   );
 
   return (
-    <View style={[styles.sidebar, compact && styles.sidebarCompact]}>
+    <View style={[
+      styles.sidebar,
+      compact && styles.sidebarCompact,
+      mobileDrawer && [styles.sidebarMobile, { width: Math.min(width * 0.86, 320), paddingTop: Math.max(insets.top, 24) }],
+    ]}>
       <View style={styles.brandRow}>
         <View style={styles.brandMark}>
           <Ionicons name="shield-checkmark" size={20} color="#FFFFFF" />
@@ -164,8 +177,18 @@ export default function AdminSidebar({ role, userName, active }: Props) {
         {!compact && (
           <View style={{ flex: 1 }}>
             <NativeText style={styles.brandName}>AUREA</NativeText>
-            <NativeText style={styles.brandRole}>{superAdmin ? 'Super admin' : 'OSCA admin'}</NativeText>
+            <NativeText style={styles.brandRole}>{superAdmin ? 'Super admin' : medicalAdmin ? 'Medical admin' : 'OSCA admin'}</NativeText>
           </View>
+        )}
+        {mobileDrawer && (
+          <Pressable
+            onPress={onClose}
+            style={styles.drawerClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close staff navigation"
+          >
+            <Ionicons name="close" size={22} color="#41564A" />
+          </Pressable>
         )}
       </View>
       {!compact && <View style={styles.search}>
@@ -196,7 +219,7 @@ export default function AdminSidebar({ role, userName, active }: Props) {
         <View style={styles.avatar}><NativeText style={styles.avatarText}>{(userName || 'A').charAt(0).toUpperCase()}</NativeText></View>
         {!compact && <View style={{ flex: 1 }}>
           <NativeText style={styles.profileName} numberOfLines={1}>{userName || 'Administrator'}</NativeText>
-          <NativeText style={styles.profileRole}>{superAdmin ? 'System Administrator' : 'OSCA Administrator'}</NativeText>
+          <NativeText style={styles.profileRole}>{superAdmin ? 'System Administrator' : medicalAdmin ? 'Medical Administrator' : 'OSCA Administrator'}</NativeText>
         </View>}
       </View>
     </View>
@@ -215,7 +238,9 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
   },
   sidebarCompact: { width: 68, alignItems: 'center', paddingHorizontal: 8 },
+  sidebarMobile: { maxWidth: '86%', flexShrink: 0, borderRightWidth: 0, elevation: 18 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 },
+  drawerClose: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0F4EF' },
   brandMark: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1F5C3E' },
   brandName: { color: '#0F3323', fontSize: 16, fontWeight: '800', letterSpacing: 1 },
   brandRole: { color: '#71857A', fontSize: 10, marginTop: 1, textTransform: 'uppercase' },

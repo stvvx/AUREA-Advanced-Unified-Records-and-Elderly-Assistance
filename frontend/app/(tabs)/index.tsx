@@ -1100,25 +1100,6 @@ export default function DashboardScreen() {
                   </View>
                 ))}
               </View>
-
-              <TouchableOpacity
-                style={[s.cta, webPointer]}
-                onPress={() => router.push('/register')}
-                activeOpacity={0.88}
-                accessibilityRole="button"
-                accessibilityLabel="Register for AUREA"
-              >
-                <LinearGradient
-                  colors={[C.primaryMid, C.primaryDark]}
-                  start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
-                  style={s.ctaGrad}
-                >
-                  <Text style={s.ctaTxt}>Register for AUREA</Text>
-                  <View style={s.ctaArrow}>
-                    <Ionicons name="arrow-forward" size={18} color={dark ? C.accent : C.primaryDark} />
-                  </View>
-                </LinearGradient>
-              </TouchableOpacity>
             </>
           )}
         </View>

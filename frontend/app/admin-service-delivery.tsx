@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
 import * as Location from 'expo-location';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '../components/AppText';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
@@ -19,8 +20,8 @@ const services = [
   { key: 'purchase_booklet', label: 'Purchase booklet', detail: 'Deliver booklets that support access to senior benefits.', icon: 'book-outline' },
   { key: 'osca_transfer', label: 'OSCA transfer', detail: 'Deliver completed OSCA membership transfer documents.', icon: 'swap-horizontal-outline' },
 ] as const;
-const done = new Set(['released', 'confirmed', 'completed']);
-const closed = new Set(['released', 'confirmed', 'completed', 'cancelled', 'canceled', 'rejected', 'ineligible', 'denied']);
+const done = new Set(['released', 'delivered', 'confirmed', 'completed']);
+const closed = new Set(['released', 'delivered', 'confirmed', 'completed', 'cancelled', 'canceled', 'rejected', 'ineligible', 'denied']);
 const priorityCategories = new Set(['mobility limited', 'frail', 'bedridden', 'recovering from illness']);
 const recordServiceByKey: Record<string, string> = {
   birthday_benefits: 'Birthday Benefits',
@@ -44,37 +45,50 @@ function buildDeliveryMapHtml(
   address: string,
   addressSpecification: string,
   staffLocation?: Coordinates | null,
+  safeAreaTop = 0,
 ): string {
   const safeAddress = JSON.stringify(address.trim()).replace(/</g, '\\u003c');
   const safeSpecification = JSON.stringify(addressSpecification.trim()).replace(/</g, '\\u003c');
   const startLocation = JSON.stringify(staffLocation ? [staffLocation.latitude, staffLocation.longitude] : null);
+  const navigationCardTop = Math.max(76, safeAreaTop + 68);
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>
 html,body,#map{height:100%;width:100%;margin:0}#map{background:#e7eee8}.leaflet-control-attribution{font-size:9px}
-.nav-card{position:absolute;z-index:1000;top:12px;left:12px;right:12px;display:flex;align-items:center;gap:12px;max-width:480px;margin:auto;padding:13px 15px;border-radius:16px;background:#fff;color:#15251c;font:600 14px system-ui;box-shadow:0 3px 14px #102b1d30}
+.nav-card{position:absolute;z-index:1000;top:${navigationCardTop}px;left:12px;right:12px;display:flex;align-items:center;gap:12px;max-width:480px;margin:auto;padding:13px 15px;border-radius:16px;background:#fff;color:#15251c;font:600 14px system-ui;box-shadow:0 3px 14px #102b1d30}
 .turn-icon{width:42px;height:42px;flex-shrink:0;display:grid;place-items:center;border-radius:12px;background:#1689ef;color:#fff;font-size:26px;font-weight:800}
 .nav-copy{min-width:0}.nav-instruction{font-size:15px;font-weight:800}.nav-subtitle{margin-top:3px;color:#627369;font-size:11px;font-weight:500}
 .staff-dot{width:32px;height:32px;border:4px solid #fff;border-radius:50%;display:grid;place-items:center;background:#1678e8;color:white;font:900 19px system-ui;box-shadow:0 2px 9px #0005}
 .destination-pin{width:31px;height:31px;border:3px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#e84646;box-shadow:0 2px 9px #0005}.destination-pin:after{content:'';display:block;width:8px;height:8px;border-radius:50%;background:#fff;margin:8px}
 .trip-card{position:absolute;z-index:1000;bottom:24px;left:12px;right:12px;max-width:480px;margin:auto;padding:15px 17px;border-radius:18px;background:#fff;color:#15251c;font:600 13px system-ui;box-shadow:0 3px 14px #102b1d30}
 .trip-heading{font-size:12px;color:#607167;margin-bottom:10px}.trip-stats{display:flex;align-items:baseline;gap:7px}.trip-time{font-size:27px;font-weight:900;color:#1689ef}.trip-unit{font-size:12px;color:#607167}.trip-distance{margin-left:auto;font-size:14px;font-weight:800}.trip-address{margin-top:9px;padding-top:9px;border-top:1px solid #e8eee9;color:#33453a;font-size:12px;line-height:18px}.trip-note{margin-top:5px;color:#607167;font-size:11px}
+.map-only-note{margin-top:8px;color:#607167;font-size:10px;line-height:14px}
+.map-action{display:none;width:100%;margin-top:10px;border:0;border-radius:10px;padding:12px;font-size:13px;font-weight:800}
+.adjust-location{background:#e8f2eb;color:#174c35}
+.confirm-location{background:#1689ef;color:#fff}
+.cancel-adjustment{background:#f1f4f1;color:#33453a}
 </style></head><body><div id="map"></div>
 <div class="nav-card"><div class="turn-icon" id="turnIcon">➤</div><div class="nav-copy"><div class="nav-instruction" id="instruction">Ready when you are</div><div class="nav-subtitle" id="navStatus">Press Start to locate this address and preview the route.</div></div></div>
-<div class="trip-card"><div class="trip-heading" id="tripHeading">ROUTE PREVIEW</div><div class="trip-stats"><span class="trip-time" id="tripTime">--</span><span class="trip-unit">min</span><span class="trip-distance" id="tripDistance">-- km</span></div><div class="trip-address" id="tripAddress"></div></div>
+<div class="trip-card"><div class="trip-heading" id="tripHeading">ROUTE PREVIEW</div><div class="trip-stats"><span class="trip-time" id="tripTime">--</span><span class="trip-unit">min</span><span class="trip-distance" id="tripDistance">-- km</span></div><div class="trip-address" id="tripAddress"></div><div class="map-only-note">Map pin adjustments affect directions only. The senior's registered address will not change.</div><button id="adjustLocation" class="map-action adjust-location" type="button">Adjust map location</button><button id="manualRoute" class="map-action confirm-location" type="button">Use this map location and recalculate route</button><button id="cancelAdjustment" class="map-action cancel-adjustment" type="button">Cancel adjustment</button></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
 const address=${safeAddress};const addressSpecification=${safeSpecification};const startLocation=${startLocation};
 const defaultCenter=[14.5448,121.0727];const map=L.map('map',{zoomControl:false}).setView(startLocation||defaultCenter,startLocation?16:14);L.control.zoom({position:'bottomright'}).addTo(map);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
-const instruction=document.getElementById('instruction'),navStatus=document.getElementById('navStatus'),tripHeading=document.getElementById('tripHeading'),tripTime=document.getElementById('tripTime'),tripDistance=document.getElementById('tripDistance'),tripAddress=document.getElementById('tripAddress');
+const instruction=document.getElementById('instruction'),navStatus=document.getElementById('navStatus'),tripHeading=document.getElementById('tripHeading'),tripTime=document.getElementById('tripTime'),tripDistance=document.getElementById('tripDistance'),tripAddress=document.getElementById('tripAddress'),adjustLocation=document.getElementById('adjustLocation'),manualRoute=document.getElementById('manualRoute'),cancelAdjustment=document.getElementById('cancelAdjustment');
 tripAddress.textContent=address;
 if(addressSpecification){const note=document.createElement('div');note.className='trip-note';note.textContent='Place note: '+addressSpecification;tripAddress.appendChild(note);}
 let destination=null,originMarker=null,destinationMarker=null,routeCasing=null,routeLayer=null;
 function setStatus(title,message){instruction.textContent=title;navStatus.textContent=message;}
-function showDestination(point){destination=point;if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=L.marker(point,{icon:L.divIcon({className:'',html:'<div class="destination-pin"></div>',iconSize:[31,37],iconAnchor:[15,35]})}).addTo(map).bindPopup('Map result — verify against the saved address');}
+function showDestination(point,draggable=false){destination=Array.isArray(point)?point:[point.lat,point.lng];if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=L.marker(destination,{icon:L.divIcon({className:'',html:'<div class="destination-pin"></div>',iconSize:[31,37],iconAnchor:[15,35]}),draggable}).addTo(map).bindPopup('Map result — verify against the saved address');if(draggable)destinationMarker.on('dragend',()=>{const point=destinationMarker.getLatLng();destination=[point.lat,point.lng];manualRoute.style.display='block';setStatus('Confirm delivery point','Check the pin against the saved address, then recalculate the route.');});}
 function nextInstruction(route){const steps=route.legs&&route.legs[0]&&route.legs[0].steps||[];const step=steps.find(item=>item.distance>0)||steps[0];if(!step)return['Continue along the route','➤'];const maneuver=step.maneuver||{};const type=maneuver.type||'continue';const modifier=maneuver.modifier?(' '+maneuver.modifier):'';const road=step.name?' onto '+step.name:'';let icon='➤';if(modifier.includes('left'))icon='↰';else if(modifier.includes('right'))icon='↱';else if(type==='arrive')icon='⚑';return[(type==='depart'?'Head':type==='arrive'?'Arrive':type.replace(/_/g,' ')+modifier)+road,icon];}
-async function findDestination(){const queries=[];if(address.trim())queries.push(address.trim());const localAddress=[address.trim(),'Pateros, Metro Manila'].filter(Boolean).join(', ');if(localAddress&&localAddress!==queries[0])queries.push(localAddress);for(const query of queries){const url='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q='+encodeURIComponent(query);const response=await fetch(url,{headers:{'Accept-Language':'en'}});if(!response.ok)throw new Error('The address lookup service is unavailable. Check your connection and try again.');const results=await response.json();if(!results.length)continue;const lat=Number(results[0].lat),lon=Number(results[0].lon);if(Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=-90&&lat<=90&&lon>=-180&&lon<=180)return[lat,lon];}throw new Error('Address not found. Check the beneficiary’s saved address and try again.');}
-async function routeFrom(start){if(!destination)return;if(originMarker)map.removeLayer(originMarker);if(routeCasing)map.removeLayer(routeCasing);if(routeLayer)map.removeLayer(routeLayer);originMarker=L.marker(start,{icon:L.divIcon({className:'',html:'<div class="staff-dot">➤</div>',iconSize:[32,32],iconAnchor:[16,16]})}).addTo(map).bindPopup('Your current location');const url='https://router.project-osrm.org/route/v1/driving/'+start[1]+','+start[0]+';'+destination[1]+','+destination[0]+'?overview=full&geometries=geojson&steps=true';const response=await fetch(url);if(!response.ok)throw new Error('The routing service is unavailable. Check your connection and try again.');const data=await response.json();if(!data.routes||!data.routes.length)throw new Error('No driving route was found for this address.');const route=data.routes[0];routeCasing=L.geoJSON(route.geometry,{style:{color:'#fff',weight:15,opacity:.96,lineCap:'round',lineJoin:'round'}}).addTo(map);routeLayer=L.geoJSON(route.geometry,{style:{color:'#1689ef',weight:9,opacity:1,lineCap:'round',lineJoin:'round'}}).addTo(map);map.fitBounds(routeLayer.getBounds(),{paddingTopLeft:[32,92],paddingBottomRight:[32,138]});const stats=nextInstruction(route);document.getElementById('turnIcon').textContent=stats[1];setStatus(stats[0],'Follow the route and verify the destination pin against the saved address');const km=(route.distance/1000).toFixed(1);const mins=Math.max(1,Math.round(route.duration/60));tripHeading.textContent='ROUTE PREVIEW';tripTime.textContent=String(mins);tripDistance.textContent=km+' km';}
-async function startNavigation(){if(!startLocation){setStatus('Location required','Press Start after allowing location access.');return;}try{tripHeading.textContent='FINDING ADDRESS';tripTime.textContent='--';tripDistance.textContent='-- km';setStatus('Finding destination','Looking up the beneficiary address…');showDestination(await findDestination());setStatus('Building route','Calculating the route from your current location…');await routeFrom(startLocation);}catch(error){tripHeading.textContent='ROUTE UNAVAILABLE';setStatus('Could not build route',error instanceof Error?error.message:'Check the address and connection.');if(destination)map.setView(destination,16);}}
+async function findDestination(){const query=[address.trim(),'Pateros, Metro Manila, Philippines'].filter(Boolean).join(', ');if(!address.trim())throw new Error('Add a complete beneficiary address before requesting directions.');const params=new URLSearchParams({format:'jsonv2',limit:'5',countrycodes:'ph',viewbox:'121.040,14.570,121.100,14.520',bounded:'1',q:query});const response=await fetch('https://nominatim.openstreetmap.org/search?'+params.toString(),{headers:{'Accept-Language':'en'}});if(!response.ok)throw new Error('The address lookup service is unavailable. Check your connection and try again.');const results=await response.json();for(const result of results){const lat=Number(result.lat),lon=Number(result.lon);if(Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=14.52&&lat<=14.57&&lon>=121.04&&lon<=121.10)return[lat,lon];}return null;}
+let manualSelectionEnabled=false,previousDestination=null;function beginAdjustment(){previousDestination=destination?[...destination]:null;manualSelectionEnabled=true;adjustLocation.style.display='none';manualRoute.style.display='none';cancelAdjustment.style.display='block';if(destination)showDestination(destination,true);setStatus('Adjust map location','Drag the pin or tap the correct location, then confirm the new route.');}
+function cancelMapAdjustment(){manualSelectionEnabled=false;manualRoute.style.display='none';cancelAdjustment.style.display='none';adjustLocation.style.display='block';if(previousDestination){showDestination(previousDestination);setStatus('Route preview','The original map location is still selected.');}else{if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=null;destination=null;setStatus('No exact map match','Select Adjust map location to place a pin manually.');}previousDestination=null;}
+async function routeFrom(start){if(!destination)return;if(originMarker)map.removeLayer(originMarker);if(routeCasing)map.removeLayer(routeCasing);if(routeLayer)map.removeLayer(routeLayer);originMarker=L.marker(start,{icon:L.divIcon({className:'',html:'<div class="staff-dot">➤</div>',iconSize:[32,32],iconAnchor:[16,16]})}).addTo(map).bindPopup('Your current location');const url='https://router.project-osrm.org/route/v1/driving/'+start[1]+','+start[0]+';'+destination[1]+','+destination[0]+'?overview=full&geometries=geojson&steps=true';const response=await fetch(url);if(!response.ok)throw new Error('The routing service is unavailable. Check your connection and try again.');const data=await response.json();if(!data.routes||!data.routes.length)throw new Error('No driving route was found for this address.');const route=data.routes[0];routeCasing=L.geoJSON(route.geometry,{style:{color:'#fff',weight:15,opacity:.96,lineCap:'round',lineJoin:'round'}}).addTo(map);routeLayer=L.geoJSON(route.geometry,{style:{color:'#1689ef',weight:9,opacity:1,lineCap:'round',lineJoin:'round'}}).addTo(map);map.fitBounds(routeLayer.getBounds(),{paddingTopLeft:[32,92],paddingBottomRight:[32,138]});const stats=nextInstruction(route);document.getElementById('turnIcon').textContent=stats[1];setStatus(stats[0],'Follow the route and verify the destination pin against the saved address');const km=(route.distance/1000).toFixed(1);const mins=Math.max(1,Math.round(route.duration/60));tripHeading.textContent='ROUTE PREVIEW';tripTime.textContent=String(mins);tripDistance.textContent=km+' km';adjustLocation.style.display='block';cancelAdjustment.style.display='none';previousDestination=null;}
+adjustLocation.addEventListener('click',beginAdjustment);
+cancelAdjustment.addEventListener('click',cancelMapAdjustment);
+map.on('click',event=>{if(!manualSelectionEnabled)return;showDestination(event.latlng,true);manualRoute.style.display='block';cancelAdjustment.style.display='block';setStatus('Confirm delivery point','Check the pin against the saved address, then recalculate the route.');});
+manualRoute.addEventListener('click',async()=>{if(!destination)return;manualSelectionEnabled=false;manualRoute.style.display='none';cancelAdjustment.style.display='none';adjustLocation.style.display='block';try{setStatus('Building route','Calculating the route to the selected map point…');await routeFrom(startLocation);}catch(error){tripHeading.textContent='ROUTE UNAVAILABLE';setStatus('Could not build route',error instanceof Error?error.message:'Check the selected point and connection.');}});
+async function startNavigation(){if(!startLocation){setStatus('Location required','Press Start after allowing location access.');return;}try{tripHeading.textContent='FINDING ADDRESS';tripTime.textContent='--';tripDistance.textContent='-- km';setStatus('Finding destination','Looking up the beneficiary address…');const point=await findDestination();if(point){showDestination(point);setStatus('Building route','Calculating the route from your current location…');await routeFrom(startLocation);return;}tripHeading.textContent='PIN DELIVERY LOCATION';map.setView(defaultCenter,15);beginAdjustment();}catch(error){tripHeading.textContent='ROUTE UNAVAILABLE';setStatus('Could not build route',error instanceof Error?error.message:'Check the address and connection.');adjustLocation.style.display='block';if(destination)map.setView(destination,16);}}
 if(startLocation)void startNavigation();
 else if(!address.trim())setStatus('Address needed','Add a complete beneficiary address to preview a route.');
 else setStatus('Ready when you are','Press Start to locate this address and preview the route.');
@@ -86,11 +100,13 @@ export default function AdminServiceDelivery() {
   const { user } = useAuth();
   const token = user?.token;
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [records, setRecords] = useState<ServiceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedService, setSelectedService] = useState<string | null>(null);
   const [serviceDropdownOpen, setServiceDropdownOpen] = useState(false);
+  const [completedOpen, setCompletedOpen] = useState(false);
   const [selectedApplication, setSelectedApplication] = useState<ServiceRecord | null>(null);
   const [updating, setUpdating] = useState(false);
   const [releaseError, setReleaseError] = useState('');
@@ -119,6 +135,9 @@ export default function AdminServiceDelivery() {
   const deliveryRecords = records.filter(row => Object.values(recordServiceByKey).includes(row.service));
   const countPending = deliveryRecords.filter(isOpen).length;
   const countDone = deliveryRecords.filter(row => done.has(statusOf(row))).length;
+  const completedRecords = deliveryRecords
+    .filter(row => done.has(statusOf(row)))
+    .sort((a, b) => String(b.serviceDate || b.date || '').localeCompare(String(a.serviceDate || a.date || '')));
   const selected = services.find(service => service.key === selectedService);
   const selectedRecords = selected ? deliveryRecords.filter(row => row.service === recordServiceByKey[selected.key] && isOpen(row))
     .sort((a, b) => Number(priorityCategories.has(String(b.category || '').trim().toLowerCase())) - Number(priorityCategories.has(String(a.category || '').trim().toLowerCase())) || String(b.date || '').localeCompare(String(a.date || ''))) : [];
@@ -128,8 +147,9 @@ export default function AdminServiceDelivery() {
       selectedApplication?.address?.trim() || '',
       selectedApplication?.addressSpecification || '',
       staffLocation,
+      insets.top,
     ),
-    [selectedApplication?.address, selectedApplication?.addressSpecification, staffLocation],
+    [selectedApplication?.address, selectedApplication?.addressSpecification, staffLocation, insets.top],
   );
   const canRelease = (record: ServiceRecord) => record.service === 'Birthday Benefits'
     ? statusOf(record) === 'approved' && Number(record.amount) > 0
@@ -174,6 +194,8 @@ export default function AdminServiceDelivery() {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || data.error || 'Could not update this service record.');
       setSelectedApplication(null);
+      setSelectedService(null);
+      setCompletedOpen(true);
       await load();
     } catch (e) {
       setReleaseError(e instanceof Error ? e.message : 'Could not update this service record.');
@@ -307,6 +329,54 @@ export default function AdminServiceDelivery() {
           <View style={s.sectionHeading}><View><Text style={s.sectionTitle}>Pending deliveries</Text><Text style={s.muted}>Choose a service above to view its beneficiaries and addresses.</Text></View><Text style={s.resultCount}>{pendingServices.length} services</Text></View>
           {!pendingServices.length && <View style={s.empty}><Ionicons name="checkmark-circle-outline" size={27} color={C.green} /><Text style={s.cardTitle}>No pending deliveries</Text><Text style={s.muted}>There are no unreleased requests ready for service delivery.</Text></View>}
           </>}
+          <View style={s.completedSection}>
+            <Pressable
+              onPress={() => setCompletedOpen(open => !open)}
+              style={s.completedHeader}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: completedOpen }}
+            >
+              <View style={s.completedHeading}>
+                <View style={s.completedHeadingIcon}><Ionicons name="checkmark-done" size={18} color={C.green} /></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.sectionTitle}>Completed deliveries</Text>
+                  <Text style={s.muted}>Released services recorded for beneficiaries.</Text>
+                </View>
+                <Text style={s.resultCount}>{completedRecords.length}</Text>
+                <Ionicons name={completedOpen ? 'chevron-up' : 'chevron-down'} size={19} color={C.green} />
+              </View>
+            </Pressable>
+            {completedOpen && (completedRecords.length ? (
+              <View style={s.queueList}>
+                {completedRecords.map(record => {
+                  const name = [record.firstName, record.middleName, record.lastName].filter(Boolean).join(' ') || 'Senior citizen';
+                  return (
+                    <View key={record.id} style={[s.requestCard, s.completedCard]}>
+                      <View style={s.requestIdentity}>
+                        <View style={[s.avatar, s.completedAvatar]}><Ionicons name="checkmark" size={19} color={C.green} /></View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={s.requestName}>{name}</Text>
+                          <Text style={s.requestDetail}>{record.service} · {record.details || record.service}</Text>
+                        </View>
+                        <View style={s.completedStatus}><Text style={s.completedStatusText}>{record.status}</Text></View>
+                      </View>
+                      <View style={s.addressRow}>
+                        <Ionicons name="location-outline" size={16} color={C.muted} />
+                        <Text style={s.addressText}>{record.address?.trim() || 'Address unavailable'}</Text>
+                      </View>
+                      <Text style={s.requestDate}>
+                        {record.serviceDate || record.date
+                          ? new Date(record.serviceDate || record.date || '').toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })
+                          : 'Date unavailable'}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : (
+              <View style={s.empty}><Text style={s.muted}>No services have been marked delivered or released yet.</Text></View>
+            ))}
+          </View>
         </>}
       </ScrollView>
       <Modal visible={!!selectedApplication} transparent={false} animationType="slide" onRequestClose={closeNavigation}>
@@ -319,12 +389,17 @@ export default function AdminServiceDelivery() {
             ) : (
               <View style={s.noMap}><Ionicons name="location-outline" size={38} color={C.muted} /><Text style={s.cardTitle}>Address unavailable</Text><Text style={s.muted}>This application does not have a saved address to map.</Text></View>
             )}
-            <View style={s.mapTopBar}>
+            <View style={[s.mapTopBar, { top: Math.max(insets.top, 10) + 10 }]}>
               <Pressable onPress={closeNavigation} style={s.roundButton} accessibilityRole="button" accessibilityLabel="Back to service applications"><Ionicons name="arrow-back" size={21} color="#FFFFFF" /></Pressable>
               <View style={s.mapBrand}><Ionicons name="navigate" size={15} color="#FFFFFF" /><Text style={s.mapBrandText}>AUREA DIRECTIONS</Text></View>
             </View>
           </View>
-          <View style={s.mapSheet}>
+          <ScrollView
+            style={s.mapSheet}
+            contentContainerStyle={s.mapSheetContent}
+            showsVerticalScrollIndicator
+            keyboardShouldPersistTaps="handled"
+          >
             <View style={s.sheetHandle} />
             <Text style={s.modalTitle}>{selectedApplication ? [selectedApplication.firstName, selectedApplication.middleName, selectedApplication.lastName].filter(Boolean).join(' ') || 'Senior citizen' : ''}</Text>
             <Text style={s.muted}>{selectedApplication?.details || selected?.label || 'Service application'} · {selectedApplication?.status || 'Pending'}</Text>
@@ -363,7 +438,7 @@ export default function AdminServiceDelivery() {
               {updating ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="checkmark-circle-outline" size={20} color="#FFFFFF" />}
               <Text style={s.releaseButtonText}>{updating ? 'Updating service record…' : 'Mark as Delivered / Released'}</Text>
             </Pressable>}
-          </View>
+          </ScrollView>
         </View>
       </Modal>
     </View>
@@ -400,14 +475,24 @@ const s = StyleSheet.create({
   sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, sectionTitle: { color: C.ink, fontSize: 21, fontWeight: '800' }, resultCount: { color: C.green, fontSize: 12, fontWeight: '800', backgroundColor: C.pale, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 20, overflow: 'hidden' },
   empty: { width: '100%', alignItems: 'center', justifyContent: 'center', padding: 28, gap: 10, backgroundColor: C.card, borderRadius: 16, borderWidth: 1, borderColor: C.line },
   queueHeading: { gap: 12 }, backToServices: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, paddingVertical: 5 }, backText: { color: C.green, fontSize: 13, fontWeight: '800' },
+  completedSection: { gap: 12 },
+  completedHeader: { backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 15, padding: 12 },
+  completedHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  completedHeadingIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: C.pale, alignItems: 'center', justifyContent: 'center' },
+  completedCard: { borderColor: '#B8DCC4' },
+  completedAvatar: { backgroundColor: '#DDF1E4' },
+  completedStatus: { backgroundColor: '#DDF1E4', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6 },
+  completedStatusText: { color: C.green, fontSize: 11, fontWeight: '800', textTransform: 'capitalize' },
   queueList: { gap: 10 }, requestCard: { backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 15, padding: 15, gap: 12 }, priorityCard: { borderColor: '#E6B969', backgroundColor: '#FFFCF5' },
   requestIdentity: { flexDirection: 'row', alignItems: 'center', gap: 11 }, avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: C.pale, alignItems: 'center', justifyContent: 'center' }, priorityAvatar: { backgroundColor: '#FCEFD6' }, requestName: { color: C.ink, fontSize: 15, fontWeight: '800' }, requestDetail: { color: C.muted, fontSize: 12, marginTop: 3 },
   statusPill: { backgroundColor: C.amberPale, borderRadius: 20, paddingVertical: 5, paddingHorizontal: 9 }, statusText: { color: C.amber, fontSize: 11, fontWeight: '800', textTransform: 'capitalize' },
   requestMeta: { borderTopWidth: 1, borderTopColor: C.line, paddingTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }, categoryPill: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 20, paddingHorizontal: 9, paddingVertical: 6, backgroundColor: C.pale }, categoryPriority: { backgroundColor: '#FCEFD6' }, categoryText: { color: C.green, fontSize: 11, fontWeight: '800' }, categoryPriorityText: { color: '#8A4B08' }, priorityLabel: { color: '#8A4B08', fontSize: 9, fontWeight: '900', marginLeft: 3 }, requestDate: { color: C.muted, fontSize: 11 },
   addressRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 }, addressText: { flex: 1, color: C.muted, fontSize: 12, lineHeight: 18 },
   cardTapHint: { borderTopWidth: 1, borderTopColor: C.line, paddingTop: 9, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, cardTapHintText: { color: C.green, fontSize: 11, fontWeight: '800' },
-  mapScreen: { flex: 1, backgroundColor: '#E7EEE8' }, mapCanvas: { flex: 1, position: 'relative' }, webMap: { flex: 1, backgroundColor: '#E7EEE8' }, mapTopBar: { position: 'absolute', top: 18, left: 18, right: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, mapBrand: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 22, backgroundColor: C.dark, paddingHorizontal: 14, paddingVertical: 11 }, mapBrandText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', letterSpacing: 0.5 }, noMap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
-  mapSheet: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, marginTop: -20, paddingHorizontal: 22, paddingTop: 10, paddingBottom: 28, gap: 10, elevation: 12, shadowColor: '#13201A', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: -3 } }, sheetHandle: { width: 48, height: 5, borderRadius: 3, backgroundColor: '#CDD7CF', alignSelf: 'center', marginBottom: 5 }, modalTitle: { color: C.ink, fontSize: 21, fontWeight: '800' }, modalCategory: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderRadius: 20, backgroundColor: C.pale, paddingHorizontal: 10, paddingVertical: 7 }, sheetMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }, sheetHint: { color: C.green, fontSize: 11, fontWeight: '700' }, addressPanel: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: '#F7FAF6', borderWidth: 1, borderColor: C.line, borderRadius: 13, padding: 13 }, addressHeading: { color: C.ink, fontSize: 12, fontWeight: '800', marginBottom: 3 }, modalAddress: { color: C.muted, fontSize: 13, lineHeight: 19 },
+  mapScreen: { flex: 1, backgroundColor: '#E7EEE8' }, mapCanvas: { flex: 1, minHeight: 220, position: 'relative' }, webMap: { flex: 1, backgroundColor: '#E7EEE8' }, mapTopBar: { position: 'absolute', left: 18, right: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 2, elevation: 2 }, mapBrand: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 22, backgroundColor: C.dark, paddingHorizontal: 14, paddingVertical: 11 }, mapBrandText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', letterSpacing: 0.5 }, noMap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
+  mapSheet: { maxHeight: '65%', flexGrow: 0, backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, marginTop: -20, elevation: 12, shadowColor: '#13201A', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: -3 } },
+  mapSheetContent: { paddingHorizontal: 22, paddingTop: 10, paddingBottom: 28, gap: 10 },
+  sheetHandle: { width: 48, height: 5, borderRadius: 3, backgroundColor: '#CDD7CF', alignSelf: 'center', marginBottom: 5 }, modalTitle: { color: C.ink, fontSize: 21, fontWeight: '800' }, modalCategory: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', borderRadius: 20, backgroundColor: C.pale, paddingHorizontal: 10, paddingVertical: 7 }, sheetMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }, sheetHint: { color: C.green, fontSize: 11, fontWeight: '700' }, addressPanel: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: '#F7FAF6', borderWidth: 1, borderColor: C.line, borderRadius: 13, padding: 13 }, addressHeading: { color: C.ink, fontSize: 12, fontWeight: '800', marginBottom: 3 }, modalAddress: { color: C.muted, fontSize: 13, lineHeight: 19 },
   releaseHint: { color: C.amber, backgroundColor: C.amberPale, borderRadius: 10, padding: 11, fontSize: 12, lineHeight: 18 },
   releaseError: { color: '#B42318', fontSize: 12, lineHeight: 18 },
   startButton: { minHeight: 48, borderRadius: 12, backgroundColor: C.dark, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14 },

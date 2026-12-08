@@ -28,7 +28,6 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import Toast from '../components/Toast';
 import Constants from 'expo-constants';
-import AdminSidebar from '../components/AdminSidebar';
 import paterosBoundary from '../constants/pateros-boundary.json';
 import { SENIOR_CATEGORIES } from '../data/seniorCategories';
 
@@ -127,10 +126,7 @@ const PENDING_SERVICE_ROUTES: Record<string, string> = {
 };
 
 const MED_ACTIONS: Action[] = [
-  { icon: 'medkit',   label: 'Medical Records', desc: 'View health records' },
   { icon: 'calendar', label: 'Appointments',    desc: 'Manage health appointments', route: '/admin-checkup-appointments' },
-  { icon: 'flask',    label: 'Prescriptions',   desc: 'Track prescriptions' },
-  { icon: 'pulse',    label: 'Health Reports',  desc: 'Generate health summaries' },
 ];
 
 const SUPER_ACTIONS: Action[] = [
@@ -1184,10 +1180,6 @@ export default function AdminDashboard() {
         type={toast.type}
         onHide={() => setToast((t) => ({ ...t, visible: false }))}
       />
-      <View style={{ flex: 1, flexDirection: 'row' }}>
-      {(role === 'osca admin' || role === 'super admin') && (
-        <AdminSidebar role={role} userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()} active={activeTab === 'users' ? 'Home' : activeTab} />
-      )}
       <ScrollView
         ref={mainScroll}
         style={s.scroll}
@@ -1202,8 +1194,8 @@ export default function AdminDashboard() {
       >
         {/* ── ADMIN HERO ── */}
         <View style={isSuperAdmin ? s.adminHero : undefined}>
-        <View style={s.header}>
-          <View style={s.brand}>
+        <View style={[s.header, width < 600 && s.headerMobile]}>
+          <View style={[s.brand, width < 600 && s.brandMobile]}>
             <LinearGradient colors={[C.primaryBright, C.primaryMid]} style={s.logoGrad}>
               <Ionicons name="shield-checkmark" size={22} color={C.white} />
             </LinearGradient>
@@ -1213,7 +1205,7 @@ export default function AdminDashboard() {
               <Text style={s.brandSub}>Municipality of Pateros</Text>
             </View>
           </View>
-          <View style={s.headerActions}>
+          <View style={[s.headerActions, width < 600 && s.headerActionsMobile]}>
             {role === 'user' && (
               <Pressable
                 style={({ pressed }) => [s.iconBtn, pressed && s.pressed]}
@@ -1386,7 +1378,7 @@ export default function AdminDashboard() {
         {role !== 'osca admin' && (
           <View style={s.operationsSection}>
             <View style={s.sectionHeading}>
-              <View><Text style={s.operationsTitle}>OSCA operations</Text><Text style={s.operationsSub}>Manage senior services and resident support</Text></View>
+              <View><Text style={s.operationsTitle}>{role === 'med admin' ? 'Medical operations' : 'OSCA operations'}</Text><Text style={s.operationsSub}>{role === 'med admin' ? 'Manage health appointments and follow-up' : 'Manage senior services and resident support'}</Text></View>
               <Ionicons name="grid-outline" size={20} color={C.primary} />
             </View>
             <View style={s.actionGrid}>
@@ -1909,7 +1901,6 @@ export default function AdminDashboard() {
           </View>
         </View>
       </ScrollView>
-      </View>
     <Modal visible={!!selectedUser} transparent animationType="fade" onRequestClose={() => setSelectedUser(null)}>
       <View style={s.modalBackdrop}>
         <View style={s.modalCard}>
@@ -1971,6 +1962,9 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     backgroundColor: C.primaryDark, borderRadius: 22,
     padding: 14, marginTop: sp(1), marginBottom: sp(5),
   },
+  headerMobile: { flexDirection: 'column', alignItems: 'stretch', gap: 12 },
+  brandMobile: { width: '100%', minWidth: 0 },
+  headerActionsMobile: { alignSelf: 'flex-end' },
   adminHero: {
     backgroundColor: C.primaryDark, borderRadius: 24,
     marginTop: sp(1), marginBottom: sp(5), overflow: 'hidden',

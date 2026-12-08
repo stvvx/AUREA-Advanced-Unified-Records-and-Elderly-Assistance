@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { LogBox, View } from 'react-native';
+import { LogBox, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Stack, usePathname } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 import {
   useFonts,
@@ -94,8 +96,12 @@ function AppNavigator() {
   const { user } = useAuth();
   const pathname = usePathname();
   const role = user?.role?.trim().toLowerCase();
-  const sidebarRole = role === 'osca admin' || role === 'super admin' ? role : null;
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const sidebarRole = role === 'osca admin' || role === 'super admin' || role === 'med admin' ? role : null;
   const adminRoutes: Record<string, string> = {
+    '/admin-dashboard': 'Home',
     '/admin-announcements': 'announcements',
     '/admin-senior-citizens': 'seniors',
     '/osca-birthday-benefits': 'birthday',
@@ -113,11 +119,18 @@ function AppNavigator() {
     '/admin-community-reports': 'community-reports',
     '/osca-movie-center': 'cinema',
     '/chat': 'chat',
+    '/admin-management': 'users',
+    '/osca-feedback': 'feedback',
   };
+  const hasAdminNavigation = Boolean(sidebarRole && Object.prototype.hasOwnProperty.call(adminRoutes, pathname));
+  const showMobileAdminNavigation = hasAdminNavigation && width < 900;
+  const activeLabel = adminRoutes[pathname] === 'Home' ? 'Dashboard'
+    : adminRoutes[pathname] === 'checkups' ? 'Appointments'
+      : adminRoutes[pathname]?.replace(/[-_]/g, ' ');
   return (
     <ThemeProvider value={colorScheme === 'dark' ? appDarkTheme : DefaultTheme}>
       <View style={{ flex: 1, flexDirection: 'row' }}>
-        {sidebarRole && Object.prototype.hasOwnProperty.call(adminRoutes, pathname) && (
+        {hasAdminNavigation && !showMobileAdminNavigation && sidebarRole && (
           <AdminSidebar
             role={sidebarRole}
             userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()}
@@ -125,6 +138,23 @@ function AppNavigator() {
           />
         )}
         <View style={{ flex: 1 }}>
+          {showMobileAdminNavigation && (
+            <View style={[styles.mobileAdminHeader, { paddingTop: Math.max(insets.top, 8) }]}>
+              <Pressable
+                onPress={() => setAdminMenuOpen(true)}
+                style={styles.mobileMenuButton}
+                accessibilityRole="button"
+                accessibilityLabel="Open staff navigation"
+              >
+                <Ionicons name="menu" size={23} color="#FFFFFF" />
+              </Pressable>
+              <View style={styles.mobileHeaderCopy}>
+                <Text style={styles.mobileHeaderTitle}>AUREA STAFF</Text>
+                <Text style={styles.mobileHeaderSubtitle} numberOfLines={1}>{activeLabel}</Text>
+              </View>
+              <View style={styles.mobileHeaderSpacer} />
+            </View>
+          )}
           <Stack>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="assistant" options={{ headerShown: false }} />
@@ -166,8 +196,56 @@ function AppNavigator() {
             <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
           </Stack>
         </View>
+        {showMobileAdminNavigation && sidebarRole && (
+          <Modal
+            visible={adminMenuOpen}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setAdminMenuOpen(false)}
+          >
+            <View style={styles.drawerOverlay}>
+              <Pressable
+                style={StyleSheet.absoluteFill}
+                onPress={() => setAdminMenuOpen(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Close staff navigation"
+              />
+              <AdminSidebar
+                role={sidebarRole}
+                userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()}
+                active={adminRoutes[pathname]}
+                mobileDrawer
+                onClose={() => setAdminMenuOpen(false)}
+              />
+            </View>
+          </Modal>
+        )}
         <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
       </View>
     </ThemeProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  mobileAdminHeader: {
+    backgroundColor: '#0F3323',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+  },
+  mobileMenuButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  mobileHeaderCopy: { flex: 1 },
+  mobileHeaderTitle: { color: '#A8D9B9', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  mobileHeaderSubtitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', textTransform: 'capitalize', marginTop: 2 },
+  mobileHeaderSpacer: { width: 42 },
+  drawerOverlay: { flex: 1, flexDirection: 'row', backgroundColor: 'rgba(9,24,16,0.42)' },
+});

@@ -88,6 +88,14 @@ pulling it, run the command above to rebuild locally. Commit and push the staged
 environment removals together with the script and documentation so the whole
 team receives the fix.
 
+## Render deployment
+
+For the Render Web Service, set the root directory to `backend`, the build
+command to `pip install -r requirements.txt`, and the start command to
+`gunicorn app:app`. Add required environment variables in Render's Environment
+settings; never commit or upload `backend/.env`. Check the deployed service at
+`/api/health`.
+
 Before deploying announcement replacement, run
 `migrations/025_replace_announcement.sql` in the Supabase SQL editor. Publishing
 a new announcement then deletes all previous announcements in the same
