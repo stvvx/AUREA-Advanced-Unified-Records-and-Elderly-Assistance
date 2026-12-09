@@ -48,19 +48,24 @@
       ],
       "@react-native-community/datetimepicker",
       "expo-asset",
-      "expo-audio",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow AUREA to record a short voice note for an emergency report."
+        }
+      ],
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "AUREA uses your location to navigate OSCA staff to a beneficiary after you press Start."
+          "locationWhenInUsePermission": "AUREA uses your location when you request directions or include your current location in an emergency report."
         }
       ],
       "expo-sharing",
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Allow AUREA to photograph your senior citizen ID.",
-          "photosPermission": "Allow AUREA to select your senior citizen ID photo."
+          "cameraPermission": "Allow AUREA to take a photo for an emergency report or senior citizen ID.",
+          "photosPermission": "Allow AUREA to select a photo for an emergency report or senior citizen ID."
         }
       ],
       "expo-notifications",

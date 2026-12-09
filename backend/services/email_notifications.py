@@ -42,7 +42,9 @@ STATUS_LABELS = {
     "Released": "Na-release na", "Cancelled": "Na-cancel na", "Confirmed": "Confirmed na",
     "Returned": "Ibinalik para sa correction", "Endorsed": "Na-endorse na",
     "Ready for pickup": "Ready for pickup", "Completed": "Completed na",
-    "Submitted": "Na-submit na", "Acknowledged": "Natanggap na ng staff", "Closed": "Closed na",
+    "Submitted": "Na-submit na", "Acknowledged": "Natanggap na ng staff",
+    "In Progress": "Inaaksyunan na", "Referred": "Na-refer na", "Resolved": "Nalutas na",
+    "Closed": "Closed na",
     "open": "Open", "in_progress": "Inaaksyunan na", "resolved": "Resolved na", "closed": "Closed na",
     "published": "Published", "hidden": "Naka-hide",
 }
@@ -50,6 +52,7 @@ STATUS_FIELDS = {"validation_status": "Verification status", "benefit_status": "
 DETAIL_FIELDS = {
     "benefit_amount": "Halaga ng benefit", "date_validated": "Petsa ng verification",
     "date_released": "Petsa ng release", "scheduled_at": "Schedule",
+    "referred_to": "Referral destination",
 }
 NOTE_FIELDS = {"review_note", "findings_concerns_recommendations", "admin_note", "resolution_note"}
 PROFILE_CHECKLIST = (
@@ -257,6 +260,52 @@ def notify_push_and_sms(user_id, subject, body):
             )
         except requests.RequestException:
             logger.warning("Could not send push notification.")
+
+
+def notify_emergency_push(user_ids, subject, body):
+    """Send an emergency push alert to staff with push notifications enabled."""
+    recipients = sorted({str(user_id) for user_id in user_ids if user_id is not None})
+    if not recipients:
+        return
+    try:
+        response = requests.get(
+            f"{Config.SUPABASE_URL}/rest/v1/notification_preferences",
+            headers=Config.supabase_headers(),
+            params={
+                "user_id": f"in.({','.join(recipients)})",
+                "select": "user_id,push_enabled,push_token",
+            },
+            timeout=(3, 5),
+        )
+        response.raise_for_status()
+        preferences = response.json() or []
+    except requests.RequestException:
+        logger.warning("Could not load emergency alert push preferences.")
+        return
+
+    for preference in preferences:
+        if not preference.get("push_enabled") or not preference.get("push_token"):
+            continue
+        try:
+            response = requests.post(
+                "https://exp.host/--/api/v2/push/send",
+                json={
+                    "to": preference["push_token"],
+                    "title": subject,
+                    "body": body,
+                    "sound": "default",
+                    "priority": "high",
+                },
+                timeout=10,
+            )
+            response.raise_for_status()
+            result = response.json()
+            if isinstance(result, dict):
+                result_data = result.get("data")
+                if isinstance(result_data, dict) and result_data.get("status") == "error":
+                    logger.warning("Expo rejected emergency alert push notification.")
+        except requests.RequestException:
+            logger.warning("Could not send emergency alert push notification.")
 
 
 def transaction_update(row, changes, previous):

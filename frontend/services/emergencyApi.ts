@@ -3,16 +3,37 @@ import { API_BASE_URL } from './loloApi';
 export type EmergencyReport = {
   id: string;
   category: string;
-  status: 'Submitted' | 'Acknowledged' | 'Closed';
+  status: 'Submitted' | 'Acknowledged' | 'In Progress' | 'Referred' | 'Resolved' | 'Closed';
   review_note?: string | null;
+  referred_to?: string | null;
   reporter?: string;
+  details?: {
+    latitude?: number;
+    longitude?: number;
+    attachments?: { name: string; mimeType: string; url: string }[];
+  };
   created_at: string;
 };
 
+export const emergencyCategories: Record<string, string> = {
+  fire: 'Fire',
+  crime: 'Crime',
+  medical_aid: 'Medical Aid',
+  humanitarian_aid: 'Humanitarian Aid',
+  sea_emergency: 'Sea Emergency',
+  medical: 'Medical emergency',
+  accident: 'Aksidente',
+  safety: 'Banta sa kaligtasan',
+  other: 'Iba pa',
+};
+
 export const emergencyStatus = {
-  Submitted: 'Na-save na ang report. Naghihintay ng review.',
-  Acknowledged: 'Nabasa na ng OSCA ang report.',
-  Closed: 'Isinara na ng OSCA ang report.',
+  Submitted: 'Naipadala na. Naghihintay ng aksyon.',
+  Acknowledged: 'Natanggap na ng staff.',
+  'In Progress': 'Inaaksyunan na.',
+  Referred: 'Na-refer na sa ibang opisina.',
+  Resolved: 'Nalutas na.',
+  Closed: 'Isinara na ng staff.',
 };
 
 export function emergencyReportTime(value: string) {

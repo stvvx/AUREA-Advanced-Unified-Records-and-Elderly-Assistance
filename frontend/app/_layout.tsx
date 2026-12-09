@@ -99,7 +99,7 @@ function AppNavigator() {
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const sidebarRole = role === 'osca admin' || role === 'super admin' || role === 'med admin' ? role : null;
+  const sidebarRole = role === 'osca admin' || role === 'super admin' || role === 'med admin' || role === 'health center' ? role : null;
   const adminRoutes: Record<string, string> = {
     '/admin-dashboard': 'Home',
     '/admin-announcements': 'announcements',
@@ -169,6 +169,7 @@ function AppNavigator() {
             <Stack.Screen name="benefit-selection" options={{ headerShown: false }} />
             <Stack.Screen name="benefit-application" options={{ headerShown: false }} />
             <Stack.Screen name="emergency" options={{ headerShown: false }} />
+            <Stack.Screen name="emergency-report" options={{ headerShown: false }} />
             <Stack.Screen name="osca-emergency" options={{ headerShown: false }} />
             <Stack.Screen name="admin-physical-id" options={{ headerShown: false }} />
             <Stack.Screen name="osca-physical-id" options={{ headerShown: false }} />

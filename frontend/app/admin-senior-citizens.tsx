@@ -206,6 +206,8 @@ const columnWidths: Record<SortKey, number> = {
   occupation: 200, category: 190, avatarUrl: 185, birthCertificate: 180,
   digitalSignature: 170, role: 140, createdAt: 210, isVerified: 150,
 };
+const DEFAULT_NATIVE_ROW_HEIGHT = 88;
+const MAX_NATIVE_ROW_HEIGHT = 128;
 const tableText = (record: Senior, key: SortKey) => display(cellValue(record, key));
 
 const htmlCell: React.CSSProperties = { padding: '10px 16px', borderBottom: `1px solid ${C.line}`, textAlign: 'left', verticalAlign: 'middle', lineHeight: '21px', overflowWrap: 'anywhere' };
@@ -217,11 +219,11 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
   onVerify?: (record: Senior) => void;
 }) {
   const nameColumns = columns.filter(([key]) => ['lastName', 'firstName', 'middleName'].includes(key));
-  const detailColumns = columns.filter(([key]) => !['lastName', 'firstName', 'middleName'].includes(key))
-    .map(([key, label]) => [key, label, columnWidths[key]] as const);
-  const detailWidth = detailColumns.reduce((sum, [, , columnWidth]) => sum + columnWidth, 0);
   const { width, height } = useWindowDimensions();
   const compact = width < 700;
+  const detailColumns = columns.filter(([key]) => !['lastName', 'firstName', 'middleName'].includes(key))
+    .map(([key, label]) => [key, label, compact && key === 'id' ? 180 : columnWidths[key]] as const);
+  const detailWidth = detailColumns.reduce((sum, [, , columnWidth]) => sum + columnWidth, 0);
   const nameWidth = width < 1100 ? 120 : 160;
   const showAvatar = nameWidth >= 160;
   const frozenWidth = compact ? 190 : nameWidth * 3;
@@ -244,7 +246,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
     if (Platform.OS === 'web') {
       rowElements.current[targetId]?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
     } else {
-      const offset = records.slice(0, targetIndex).reduce((sum, record) => sum + (rowHeights[String(record.id)] || 104), 56);
+      const offset = records.slice(0, targetIndex).reduce((sum, record) => sum + (rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT), 56);
       nativeScroll.current?.scrollTo({ y: offset, animated: true });
     }
   };
@@ -291,8 +293,8 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
   );
   const tableNavigator = <View style={t.tableNavigator}>{rowNavigator}{columnNavigator}</View>;
   const measureRow = (id: string, textHeight: number) => {
-    const measured = Math.max(88, Math.ceil(textHeight) + 32);
-    setRowHeights(current => measured > (current[id] || 88) ? { ...current, [id]: measured } : current);
+    const measured = Math.min(MAX_NATIVE_ROW_HEIGHT, Math.max(DEFAULT_NATIVE_ROW_HEIGHT, Math.ceil(textHeight) + 28));
+    setRowHeights(current => measured > (current[id] || DEFAULT_NATIVE_ROW_HEIGHT) ? { ...current, [id]: measured } : current);
   };
   const header = (key: SortKey, label: string) => (
     <Pressable onPress={() => onSort(key)} accessibilityRole="button" accessibilityLabel={`Sort by ${label}, ${sort === key && ascending ? 'descending' : 'ascending'}`} style={t.headingButton}>
@@ -391,7 +393,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
           <View style={[t.nativeHeader, { width: frozenWidth }]}>
             {compact ? <View style={{ width: frozenWidth, paddingHorizontal: 14 }}>{header('lastName', 'Senior citizen')}</View> : nameColumns.map(([key, label]) => <View key={key} style={{ width: nameWidth, paddingHorizontal: 14 }}>{header(key, label)}</View>)}
           </View>
-          {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || 104, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
+          {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
             {compact ? <View style={t.nativeCell}>{identity(record)}</View> : nameColumns.map(([key, label]) => <Pressable key={key}
               onPress={() => setSelectedRow(String(record.id))} accessibilityRole="button" accessibilityLabel={`${label}: ${tableText(record, key)}`}
               accessibilityState={{ selected: selectedRow === String(record.id) }}
@@ -401,7 +403,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
         <ScrollView ref={nativeDetailScroll} horizontal nestedScrollEnabled style={{ flex: 1 }} contentContainerStyle={{ width: detailWidth }} keyboardShouldPersistTaps="handled">
           <View style={{ width: detailWidth }}>
             <View style={t.nativeHeader}>{detailColumns.map(([key, label, columnWidth]) => <View key={key} style={{ width: columnWidth, paddingHorizontal: 16 }}>{header(key, label)}</View>)}</View>
-            {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || 104, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
+            {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
               {detailColumns.map(([key, , columnWidth]) => <View key={key} style={[t.nativeCell, { width: columnWidth }]}>{cell(record, key)}</View>)}
             </View>)}
           </View>
@@ -672,15 +674,20 @@ export default function AdminSeniorCitizens() {
       return <Pill text={enrolled ? 'Enrolled' : 'Not enrolled'} tone={enrolled ? 'good' : 'warn'} />;
     }
     if (key === 'children' && Array.isArray(value) && value.length > 0) {
-      return value.map((child, childIndex) => {
-        const details: Record<string, unknown> = child && typeof child === 'object' ? child : { name: child };
-        return (
-          <View key={String(details.id ?? childIndex)} style={s.child}>
-            <Text selectable style={[s.value, s.childName]}>{String(details.name || 'Name not provided')}</Text>
-            <Text selectable style={s.subValue}>Birthday: {birthday(details.dob)}</Text>
-          </View>
-        );
+      const children = value.map((child, childIndex) => {
+          const details: Record<string, unknown> = child && typeof child === 'object' ? child : { name: child };
+          return (
+            <View key={String(details.id ?? childIndex)} style={s.child}>
+              <Text selectable style={[s.value, s.childName]}>{String(details.name || 'Name not provided')}</Text>
+              <Text selectable style={s.subValue}>Birthday: {birthday(details.dob)}</Text>
+            </View>
+          );
       });
+      return Platform.OS === 'web' ? children : (
+        <ScrollView nestedScrollEnabled style={{ maxHeight: 76 }}>
+          {children}
+        </ScrollView>
+      );
     }
     if (documents.has(key)) {
       if (!value) return <Pill text="Missing" tone="warn" />;
@@ -712,7 +719,7 @@ export default function AdminSeniorCitizens() {
       if (Number.isFinite(t)) return <Text selectable style={s.value}>{new Date(t).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}</Text>;
     }
     const text = key === 'dob' ? birthday(value) : display(value);
-    return <Text selectable style={empty ? s.empty : s.value}>{text}</Text>;
+    return <Text selectable numberOfLines={Platform.OS !== 'web' && compact ? 3 : undefined} style={empty ? s.empty : s.value}>{text}</Text>;
   };
 
   const sortLabel = visibleFields.find(([key]) => key === sortKey)?.[1];
@@ -1085,6 +1092,6 @@ const t = StyleSheet.create({
   nativeTableRow: { flexDirection: 'row' },
   frozenPane: { borderRightWidth: 2, borderRightColor: '#BDD2C3', zIndex: 2 },
   nativeHeader: { flexDirection: 'row', alignItems: 'center', height: 56, backgroundColor: C.brandDark },
-  nativeRow: { flexDirection: 'row', borderTopWidth: 2, borderTopColor: 'transparent', borderBottomWidth: 2, borderBottomColor: C.line },
-  nativeCell: { flexShrink: 0, paddingHorizontal: 16, paddingVertical: 16, justifyContent: 'center' },
+  nativeRow: { flexDirection: 'row', overflow: 'hidden', borderTopWidth: 2, borderTopColor: 'transparent', borderBottomWidth: 2, borderBottomColor: C.line },
+  nativeCell: { flexShrink: 0, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center' },
 });

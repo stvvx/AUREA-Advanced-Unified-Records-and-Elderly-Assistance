@@ -66,6 +66,20 @@ are embedded in each email. Onboarding messages and applicable service notices
 include a submission checklist. SMTP failures are logged and the original
 action stays saved. Delivery is attempted once.
 
+## Emergency report alerts
+
+Run `migrations/049_emergency_staff_referrals_and_alerts.sql` in the Supabase SQL
+editor after the existing migrations. New reports create in-app red alerts for
+OSCA admins and medical/health-center staff; Expo push alerts are sent when a
+recipient has push notifications enabled. Staff can update the case status and
+record a referral destination from the Emergency Reports queue. Residents can
+submit an emergency type, incident location, contact number, and optional
+details; GPS coordinates are included only after location permission is granted.
+Up to five photos or voice notes are stored in the private
+`SUPABASE_DOCUMENTS_BUCKET` and shared with staff using short-lived signed links.
+Ensure that bucket exists before enabling attachments. The resident Emergency
+screen also offers a confirmed handoff to the phone's 911 dialer.
+
 ## Local setup
 
 Install Python 3.12 or newer with PATH enabled. From PowerShell in `backend`, run:

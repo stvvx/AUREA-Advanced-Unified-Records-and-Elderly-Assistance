@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, Re
 import { Text, TextInput } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 
@@ -44,6 +44,7 @@ function Avatar({ name, size = 42 }: { name?: string; size?: number }) {
 
 export default function ForumScreen() {
   const { user } = useAuth();
+  const router = useRouter();
   const [posts, setPosts] = useState<any[]>([]);
   const [body, setBody] = useState('');
   const [loading, setLoading] = useState(true);
@@ -189,16 +190,25 @@ export default function ForumScreen() {
           showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#1F5C3E" colors={['#1F5C3E']} />}
         >
-          {/* Hero header */}
+          <Pressable
+            style={styles.backButton}
+            onPress={() => router.back()}
+            accessibilityRole="button"
+            accessibilityLabel="Bumalik sa nakaraang pahina"
+          >
+            <Ionicons name="arrow-back" size={22} color="#1F5C3E" />
+            <Text style={styles.backButtonText}>Bumalik</Text>
+          </Pressable>
+
           <View style={styles.hero}>
             <View style={styles.heroDecorLarge} />
             <View style={styles.heroDecorSmall} />
             <View style={styles.heroText}>
-              <Text style={styles.eyebrow}>AUREA COMMUNITY</Text>
-              <Text style={styles.title}>Community Forum</Text>
-              <Text style={styles.subtitle}>Share helpful information, ask questions, and support fellow Pateros seniors.</Text>
+              <Text style={styles.eyebrow}>AUREA</Text>
+              <Text style={styles.title}>Komunidad</Text>
+              <Text style={styles.subtitle}>Mga usapan ng Pateros</Text>
             </View>
-            <View style={styles.heroIcon}><Ionicons name="people" size={30} color="#1F5C3E" /></View>
+            <View style={styles.heroIcon}><Ionicons name="people" size={34} color="#1F5C3E" /></View>
           </View>
 
           {/* Composer */}
@@ -387,28 +397,31 @@ const CARD_SHADOW = {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F6F8F2' },
-  container: { padding: 16, paddingBottom: 56 },
+  container: { padding: 18, paddingBottom: 56, gap: 4 },
   pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
 
+  backButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 52, paddingHorizontal: 14, marginBottom: 10, borderRadius: 16, backgroundColor: '#E8F3EC' },
+  backButtonText: { color: '#1F5C3E', fontSize: 17, fontWeight: '700' },
+
   // Hero
-  hero: { backgroundColor: '#1F5C3E', borderRadius: 24, padding: 22, marginBottom: 16, overflow: 'hidden', flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  hero: { backgroundColor: '#1F5C3E', borderRadius: 24, padding: 24, marginBottom: 16, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', gap: 16 },
   heroDecorLarge: { position: 'absolute', right: -40, top: -50, width: 160, height: 160, borderRadius: 80, backgroundColor: 'rgba(255,255,255,0.07)' },
   heroDecorSmall: { position: 'absolute', right: 50, bottom: -40, width: 90, height: 90, borderRadius: 45, backgroundColor: 'rgba(232,184,96,0.16)' },
   heroText: { flex: 1 },
-  heroIcon: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#F6F8F2', alignItems: 'center', justifyContent: 'center' },
-  eyebrow: { color: '#F2CE8B', fontSize: 11, fontWeight: '700', letterSpacing: 1.6 },
-  title: { color: '#FFFFFF', fontSize: 28, fontWeight: '800', marginTop: 4 },
-  subtitle: { color: 'rgba(255,255,255,0.86)', fontSize: 15, lineHeight: 22, marginTop: 8 },
+  heroIcon: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#F6F8F2', alignItems: 'center', justifyContent: 'center' },
+  eyebrow: { color: '#F2CE8B', fontSize: 13, fontWeight: '700', letterSpacing: 1.6 },
+  title: { color: '#FFFFFF', fontSize: 32, fontWeight: '800', marginTop: 4 },
+  subtitle: { color: 'rgba(255,255,255,0.9)', fontSize: 17, lineHeight: 24, marginTop: 6 },
 
   // Composer
-  composer: { backgroundColor: '#fff', borderRadius: 20, padding: 14, marginBottom: 18, borderWidth: 1, borderColor: '#E3ECDF', ...CARD_SHADOW },
+  composer: { backgroundColor: '#fff', borderRadius: 20, padding: 18, marginBottom: 18, borderWidth: 1, borderColor: '#E3ECDF', ...CARD_SHADOW },
   composerTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  composerInput: { flex: 1, minHeight: 56, maxHeight: 130, paddingHorizontal: 12, paddingVertical: 10, color: '#132018', fontSize: 16, lineHeight: 22, backgroundColor: '#F6F8F2', borderRadius: 14, textAlignVertical: 'top' },
+  composerInput: { flex: 1, minHeight: 64, maxHeight: 140, paddingHorizontal: 14, paddingVertical: 12, color: '#132018', fontSize: 18, lineHeight: 26, backgroundColor: '#F6F8F2', borderRadius: 14, textAlignVertical: 'top' },
   composerFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
   counter: { color: '#8A9C90', fontSize: 12 },
-  postButton: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 22, borderRadius: 22, backgroundColor: '#1F5C3E' },
+  postButton: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 52, paddingHorizontal: 24, borderRadius: 26, backgroundColor: '#1F5C3E' },
   postButtonDisabled: { backgroundColor: '#A9BDB0' },
-  postButtonText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  postButtonText: { color: '#fff', fontSize: 17, fontWeight: '700' },
 
   // Message
   messageCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: '#FCF1DB', borderRadius: 14, borderLeftWidth: 4, borderLeftColor: '#D9A441', paddingHorizontal: 14, paddingVertical: 12, marginBottom: 16 },
@@ -418,31 +431,31 @@ const styles = StyleSheet.create({
 
   // Section
   sectionRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
-  sectionTitle: { color: '#132018', fontSize: 20, fontWeight: '800' },
+  sectionTitle: { color: '#132018', fontSize: 22, fontWeight: '800' },
   countPill: { backgroundColor: '#E8F3EC', borderRadius: 12, paddingHorizontal: 9, paddingVertical: 2 },
   countPillText: { color: '#1F5C3E', fontSize: 12, fontWeight: '700' },
 
   // Empty
   emptyCard: { alignItems: 'center', backgroundColor: '#fff', borderRadius: 20, paddingVertical: 36, paddingHorizontal: 20, borderWidth: 1, borderColor: '#E3ECDF', borderStyle: 'dashed' },
   emptyIcon: { width: 68, height: 68, borderRadius: 34, backgroundColor: '#E8F3EC', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  emptyTitle: { color: '#132018', fontSize: 17, fontWeight: '700' },
-  empty: { color: '#71857A', fontSize: 14, marginTop: 4 },
+  emptyTitle: { color: '#132018', fontSize: 19, fontWeight: '700' },
+  empty: { color: '#71857A', fontSize: 16, marginTop: 4 },
 
   // Avatar
   avatar: { alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: '#fff', fontWeight: '700' },
 
   // Post
-  post: { backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#E9F0E6', ...CARD_SHADOW },
+  post: { backgroundColor: '#fff', borderRadius: 20, padding: 18, marginBottom: 14, borderWidth: 1, borderColor: '#E9F0E6', ...CARD_SHADOW },
   postHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  author: { color: '#132018', fontSize: 16, fontWeight: '700' },
+  author: { color: '#132018', fontSize: 18, fontWeight: '700' },
   youBadge: { backgroundColor: '#E8F3EC', borderRadius: 8, paddingHorizontal: 7, paddingVertical: 1 },
   youBadgeText: { color: '#1F5C3E', fontSize: 11, fontWeight: '700' },
-  meta: { color: '#71857A', fontSize: 12, marginTop: 2 },
+  meta: { color: '#71857A', fontSize: 14, marginTop: 2 },
   ownerActions: { flexDirection: 'row', gap: 2 },
-  iconButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  postBody: { color: '#24392D', fontSize: 16, lineHeight: 24, marginTop: 14 },
+  iconButton: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  postBody: { color: '#24392D', fontSize: 18, lineHeight: 28, marginTop: 14 },
 
   input: { borderWidth: 1, borderColor: '#DCE7D8', borderRadius: 12, padding: 12, marginTop: 12, color: '#132018', fontSize: 15, backgroundColor: '#FBFCFA' },
   multiline: { minHeight: 90, textAlignVertical: 'top' },
@@ -455,10 +468,10 @@ const styles = StyleSheet.create({
 
   // Actions
   actionBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#EEF3EB' },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: '#F3F6F0' },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 16, borderRadius: 24, backgroundColor: '#F3F6F0' },
   pillLiked: { backgroundColor: '#FBEAE6' },
   pillActive: { backgroundColor: '#E8F3EC' },
-  pillText: { color: '#4F6558', fontSize: 13, fontWeight: '700' },
+  pillText: { color: '#4F6558', fontSize: 16, fontWeight: '700' },
   actionText: { color: '#1F5C3E', fontSize: 12, fontWeight: '700' },
   mutedText: { color: '#71857A', fontSize: 12, fontWeight: '700' },
   deleteText: { color: '#B3432E', fontSize: 12, fontWeight: '700' },
@@ -468,14 +481,14 @@ const styles = StyleSheet.create({
   comment: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   commentBubble: { flex: 1, backgroundColor: '#F6F8F2', borderRadius: 14, borderTopLeftRadius: 4, paddingHorizontal: 12, paddingVertical: 9 },
   commentMeta: { color: '#1F5C3E', fontSize: 12, fontWeight: '700', marginBottom: 2 },
-  commentBody: { color: '#3E5246', fontSize: 14, lineHeight: 20 },
+  commentBody: { color: '#3E5246', fontSize: 16, lineHeight: 24 },
   commentEditInput: { color: '#132018', fontSize: 14, borderBottomWidth: 1, borderBottomColor: '#DCE7D8', paddingVertical: 4 },
   commentActions: { flexDirection: 'row', gap: 16, marginTop: 4 },
   commentAction: { paddingVertical: 4 },
   noComments: { color: '#8A9C90', fontSize: 13, textAlign: 'center', paddingVertical: 6 },
   commentComposer: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, backgroundColor: '#F6F8F2', borderRadius: 24, paddingLeft: 16, paddingRight: 5 },
-  commentInput: { flex: 1, minHeight: 44, color: '#132018', fontSize: 14 },
-  sendButton: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#1F5C3E', alignItems: 'center', justifyContent: 'center' },
+  commentInput: { flex: 1, minHeight: 52, color: '#132018', fontSize: 16 },
+  sendButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#1F5C3E', alignItems: 'center', justifyContent: 'center' },
   sendButtonDisabled: { backgroundColor: '#A9BDB0' },
 
 });

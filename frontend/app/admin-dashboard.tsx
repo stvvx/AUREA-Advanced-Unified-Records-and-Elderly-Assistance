@@ -24,7 +24,7 @@ import { WebView } from 'react-native-webview';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import Toast from '../components/Toast';
 import Constants from 'expo-constants';
@@ -71,6 +71,7 @@ const sp = (n: number) => n * 4;
 const ROLE_META: Record<string, { label: string; color: string; icon: string }> = {
   'osca admin':  { label: 'OSCA Admin',  color: '#14503A', icon: 'people'  },
   'med admin':   { label: 'Med Admin',   color: '#164B6B', icon: 'medkit'  },
+  'health center': { label: 'Health Center', color: '#164B6B', icon: 'medkit' },
   'super admin': { label: 'Super Admin', color: '#5E3508', icon: 'shield'  },
 };
 
@@ -93,6 +94,13 @@ const TINTS = [
 ];
 
 type Action = { icon: string; label: string; desc: string; route?: string };
+type EmergencyAlert = {
+  id: string;
+  category: string;
+  status: string;
+  reporter?: string;
+  created_at: string;
+};
 
 const OSCA_ACTIONS: Action[] = [
   { icon: 'megaphone',      label: 'Announcements',      desc: 'Create and manage resident updates', route: '/admin-announcements' },
@@ -127,6 +135,11 @@ const PENDING_SERVICE_ROUTES: Record<string, string> = {
 
 const MED_ACTIONS: Action[] = [
   { icon: 'calendar', label: 'Appointments',    desc: 'Manage health appointments', route: '/admin-checkup-appointments' },
+  { icon: 'warning', label: 'Emergency reports', desc: 'Review alerts and update case referrals', route: '/osca-emergency' },
+];
+
+const HEALTH_CENTER_ACTIONS: Action[] = [
+  { icon: 'warning', label: 'Emergency reports', desc: 'Review alerts and update case referrals', route: '/osca-emergency' },
 ];
 
 const SUPER_ACTIONS: Action[] = [
@@ -140,7 +153,8 @@ const SUPER_ACTIONS: Action[] = [
 
 function getActions(role: string) {
   if (role === 'super admin') return SUPER_ACTIONS;
-  if (role === 'med admin')   return MED_ACTIONS;
+  if (role === 'med admin') return MED_ACTIONS;
+  if (role === 'health center') return HEALTH_CENTER_ACTIONS;
   return role === 'osca admin' ? OSCA_ACTIONS : [];
 }
 
@@ -303,6 +317,24 @@ async function fetchAnalytics(token?: string): Promise<any> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.message || 'Failed to fetch analytics.');
   return data;
+}
+
+async function fetchEmergencyAlerts(token: string, signal: AbortSignal): Promise<EmergencyAlert[]> {
+  const res = await fetch(`${API}/api/emergency-reports/staff?offset=0`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.message || 'Could not load emergency reports.');
+  const reports: EmergencyAlert[] = Array.isArray(data.reports) ? data.reports : [];
+  return reports.filter((report) => report.status === 'Submitted');
+}
+
+function formatEmergencyAlertDate(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Manila' });
 }
 
 async function fetchIssues(token?: string): Promise<any[]> {
@@ -915,6 +947,9 @@ export default function AdminDashboard() {
   const [transactions, setTransactions] = useState<any[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loadingTx, setLoadingTx]       = useState(false);
+  const [emergencyAlerts, setEmergencyAlerts] = useState<EmergencyAlert[]>([]);
+  const [emergencyAlertsLoaded, setEmergencyAlertsLoaded] = useState(false);
+  const [emergencyAlertError, setEmergencyAlertError] = useState('');
   const [refreshing, setRefreshing]     = useState(false);
   const [psaPopulation, setPsaPopulation] = useState<PsaPopulation | null>(null);
   const [psaError, setPsaError] = useState('');
@@ -940,6 +975,30 @@ export default function AdminDashboard() {
   const [toast, setToast] = useState({ visible: false, message: '', type: 'success' as 'success' | 'error' });
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') =>
     setToast({ visible: true, message, type }), []);
+
+  const refreshEmergencyAlerts = useCallback(async (signal: AbortSignal) => {
+    if (user?.role?.trim().toLowerCase() !== 'osca admin' || !user.token) return;
+    try {
+      const reports = await fetchEmergencyAlerts(user.token, signal);
+      if (!signal.aborted) {
+        setEmergencyAlerts(reports);
+        setEmergencyAlertError('');
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        setEmergencyAlertError(error instanceof Error ? error.message : 'Could not load emergency reports.');
+      }
+    } finally {
+      if (!signal.aborted) setEmergencyAlertsLoaded(true);
+    }
+  }, [user]);
+
+  useFocusEffect(useCallback(() => {
+    if (user?.role?.trim().toLowerCase() !== 'osca admin' || !user.token) return;
+    const controller = new AbortController();
+    void refreshEmergencyAlerts(controller.signal);
+    return () => controller.abort();
+  }, [user, refreshEmergencyAlerts]));
 
   const handleLogout = async () => {
     await logout();
@@ -1294,6 +1353,80 @@ export default function AdminDashboard() {
         </View>
 
         {role === 'osca admin' && (
+          <View style={[s.urgentEmergencyCard, emergencyAlerts.length > 0 && s.urgentEmergencyCardActive]}>
+            <View style={s.urgentEmergencyHeader}>
+              <View style={[s.urgentEmergencyIcon, emergencyAlerts.length === 0 && s.urgentEmergencyIconQuiet]}>
+                <Ionicons
+                  name={emergencyAlerts.length > 0 ? 'warning' : 'shield-checkmark'}
+                  size={21}
+                  color={emergencyAlerts.length > 0 ? C.danger : C.primary}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.urgentEmergencyEyebrow}>URGENT · EMERGENCY REPORTS</Text>
+                <Text style={s.urgentEmergencyTitle}>
+                  {emergencyAlerts.length > 0
+                    ? `${emergencyAlerts.length} new ${emergencyAlerts.length === 1 ? 'alert' : 'alerts'}`
+                    : emergencyAlertsLoaded ? 'No new emergency alerts' : 'Checking for emergency alerts…'}
+                </Text>
+              </View>
+              {emergencyAlerts.length > 0 && (
+                <View style={s.urgentEmergencyCount}>
+                  <Text style={s.urgentEmergencyCountText}>{emergencyAlerts.length}</Text>
+                </View>
+              )}
+            </View>
+            {emergencyAlertError ? (
+              <Text style={s.urgentEmergencyMeta}>{emergencyAlertError}</Text>
+            ) : emergencyAlerts.length > 0 ? (
+              <View style={s.urgentEmergencyList}>
+                {emergencyAlerts.slice(0, 3).map((report) => (
+                  <View key={report.id} style={s.urgentEmergencyReport}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.urgentEmergencyReportName}>
+                        {report.reporter || report.category.replace(/_/g, ' ')}
+                      </Text>
+                      <Text style={s.urgentEmergencyMeta}>
+                        {report.category.replace(/_/g, ' ')} · {formatEmergencyAlertDate(report.created_at)}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={17} color={C.danger} />
+                  </View>
+                ))}
+              </View>
+            ) : emergencyAlertsLoaded ? (
+              <Text style={s.urgentEmergencyMeta}>Newly submitted reports will appear here for immediate follow-up.</Text>
+            ) : (
+              <ActivityIndicator size="small" color={C.danger} />
+            )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={emergencyAlerts.length
+                ? `Review ${emergencyAlerts.length} new emergency reports`
+                : 'Open the emergency reports queue'}
+              onPress={() => router.push('/osca-emergency')}
+              style={({ pressed }) => [s.urgentEmergencyOpen, pressed && s.pressed]}
+            >
+              <Text style={s.urgentEmergencyOpenText}>
+                {emergencyAlerts.length > 0 ? 'Review emergency alerts' : 'Open emergency reports'}
+              </Text>
+              <Ionicons name="arrow-forward" size={17} color={C.white} />
+            </Pressable>
+            {emergencyAlertError && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  const controller = new AbortController();
+                  void refreshEmergencyAlerts(controller.signal);
+                }}
+              >
+                <Text style={s.urgentEmergencyRetry}>Try again</Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+
+        {role === 'osca admin' && (
           <View style={s.pendingServiceSection}>
             <View style={s.pendingHeader}>
               <Pressable
@@ -1378,7 +1511,7 @@ export default function AdminDashboard() {
         {role !== 'osca admin' && (
           <View style={s.operationsSection}>
             <View style={s.sectionHeading}>
-              <View><Text style={s.operationsTitle}>{role === 'med admin' ? 'Medical operations' : 'OSCA operations'}</Text><Text style={s.operationsSub}>{role === 'med admin' ? 'Manage health appointments and follow-up' : 'Manage senior services and resident support'}</Text></View>
+              <View><Text style={s.operationsTitle}>{role === 'med admin' || role === 'health center' ? 'Medical operations' : 'OSCA operations'}</Text><Text style={s.operationsSub}>{role === 'med admin' || role === 'health center' ? 'Manage health appointments and emergency follow-up' : 'Manage senior services and resident support'}</Text></View>
               <Ionicons name="grid-outline" size={20} color={C.primary} />
             </View>
             <View style={s.actionGrid}>
@@ -2019,6 +2152,22 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
   operationsTitle: { fontFamily: 'FraunTitle', fontSize: 20, color: C.ink },
   operationsSub: { fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint, marginTop: 2 },
+  urgentEmergencyCard: { backgroundColor: C.card, borderRadius: 20, borderWidth: 1.5, borderColor: C.danger, marginBottom: sp(5), padding: sp(4), ...shadow(C.danger, 0.1, 12, 4) },
+  urgentEmergencyCardActive: { backgroundColor: C.dangerSoft },
+  urgentEmergencyHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  urgentEmergencyIcon: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C.dangerSoft },
+  urgentEmergencyIconQuiet: { backgroundColor: C.primarySoft },
+  urgentEmergencyEyebrow: { fontFamily: 'InterBody', fontSize: 10, lineHeight: 15, fontWeight: '800', letterSpacing: 0.8, color: C.danger },
+  urgentEmergencyTitle: { fontFamily: 'FraunTitle', fontSize: 20, lineHeight: 26, color: C.ink },
+  urgentEmergencyCount: { minWidth: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: C.danger },
+  urgentEmergencyCountText: { fontFamily: 'InterBody', fontSize: 15, fontWeight: '800', color: C.white },
+  urgentEmergencyList: { marginTop: 12, borderTopWidth: 1, borderTopColor: C.line },
+  urgentEmergencyReport: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: C.line },
+  urgentEmergencyReportName: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '800', color: C.ink },
+  urgentEmergencyMeta: { fontFamily: 'InterBody', fontSize: 12, lineHeight: 18, color: C.inkSoft, marginTop: 5 },
+  urgentEmergencyOpen: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, borderRadius: 13, backgroundColor: C.danger, marginTop: 12, paddingHorizontal: 14 },
+  urgentEmergencyOpenText: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '800', color: C.white },
+  urgentEmergencyRetry: { fontFamily: 'InterBody', fontSize: 13, fontWeight: '700', color: C.danger, paddingTop: 12, textAlign: 'center' },
   pendingServiceSection: { backgroundColor: C.card, borderRadius: 24, borderWidth: 1, borderColor: C.line, marginBottom: sp(5), padding: sp(4), ...shadow(C.ink, 0.06, 10, 3) },
   categoryAlert: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.goldSoft, borderWidth: 1, borderColor: '#EAD7B0', borderRadius: 18, padding: 16, marginTop: -sp(2), marginBottom: sp(5) },
   categoryAlertIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F5E4BF' },

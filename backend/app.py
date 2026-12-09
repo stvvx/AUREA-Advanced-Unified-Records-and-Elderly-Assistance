@@ -15,7 +15,7 @@ import re
 import requests
 from dotenv import load_dotenv
 from services.birthday_benefit_table import renamed_birthday_benefit_path
-from services.email_notifications import ACTIVITY_LABELS, PROFILE_CHECKLIST, notify_activity, notify_profile, notify_user
+from services.email_notifications import ACTIVITY_LABELS, PROFILE_CHECKLIST, notify_activity, notify_emergency_push, notify_profile, notify_user
 from flask import Flask, jsonify, request, send_file
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from services.registration_id import scan_registration_id
@@ -1661,7 +1661,7 @@ def resident_emergency_reports():
     profile, error = require_admin_session({"user", "senior", "senior citizen"})
     if error:
         return error
-    request.max_content_length = 16 * 1024
+    request.max_content_length = 8 * 1024 * 1024
     reports = emergency_reports
     params = {"user_id": f"eq.{profile['id']}", "select": reports.SUMMARY}
     try:
@@ -1673,7 +1673,12 @@ def resident_emergency_reports():
         if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{12,80}", key):
             raise ValueError("I-refresh ang Emergency screen at subukan ulit.")
         details = reports.report_details(data)
+        attachments = reports.upload_attachments(profile["id"], key, data.get("attachments", []))
+        details["attachments"] = attachments
         details["reporter"] = " ".join(filter(None, (profile.get("firstName"), profile.get("lastName"))))
+        details["registered_contact"] = str(profile.get("contact") or "")[:60]
+        details["registered_address"] = str(profile.get("address") or "")[:400]
+        details["contact"] = details["contact"] or details["registered_contact"]
         try:
             rows = supabase_rest("POST", reports.TABLE, params={"select": reports.SUMMARY}, payload={
                 "user_id": profile["id"], "request_key": key, "details": details,
@@ -1682,13 +1687,33 @@ def resident_emergency_reports():
             existing = supabase_rest("GET", reports.TABLE, params={**params, "request_key": f"eq.{key}"})
             if existing:
                 return jsonify({"report": existing[0]}), 200
+            reports.delete_attachments(attachments)
             raise
+        try:
+            staff = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
+                "select": "id,role",
+                "role": "in.(osca admin,med admin,health center)",
+            }) or []
+            notify_emergency_push(
+                [member.get("id") for member in staff],
+                "🚨 BAGONG EMERGENCY ALERT",
+                f"May bagong {reports.CATEGORIES[details['category']]} report. Buksan ang pila ng emergency sa AUREA.",
+            )
+        except RuntimeError:
+            app.logger.warning("Could not load emergency alert recipients.")
         return jsonify({"report": rows[0]}), 201
     except ValueError as exc:
         return jsonify({"message": str(exc)}), 400
-    except RuntimeError:
+    except RuntimeError as exc:
         app.logger.error("Emergency report storage request failed")
-        return jsonify({"message": "Hindi ma-save ngayon ang report. Kung kailangan ng agarang tulong, tumawag sa 911."}), 503
+        storage_error = str(exc).lower()
+        if "referred_to" in storage_error or "emergency_reports_status_check" in storage_error:
+            message = "Hindi pa naka-set up ang emergency report system. Ipa-apply sa administrator ang migration 049 sa Supabase."
+        elif request.method == "GET":
+            message = "Hindi ma-load ang mga dating report. Subukang i-refresh o gumawa ng bagong report."
+        else:
+            message = "Hindi ma-save ngayon ang report. Kung kailangan ng agarang tulong, tumawag sa 911."
+        return jsonify({"message": message}), 503
 
 
 @app.route("/api/emergency-reports/staff", methods=["GET", "OPTIONS"], defaults={"report_id": None})
@@ -1696,7 +1721,7 @@ def resident_emergency_reports():
 def staff_emergency_reports(report_id):
     if request.method == "OPTIONS":
         return "", 204
-    _, error = require_admin_session({"osca admin"})
+    _, error = require_admin_session({"osca admin", "med admin", "health center"})
     if error:
         return error
     reports = emergency_reports
@@ -1704,7 +1729,7 @@ def staff_emergency_reports(report_id):
         if report_id is None:
             offset = max(0, request.args.get("offset", default=0, type=int))
             rows = supabase_rest("GET", reports.TABLE, params={
-                "select": f"{reports.SUMMARY},reporter:details->>reporter", "status": "in.(Submitted,Acknowledged)",
+                "select": f"{reports.SUMMARY},reporter:details->>reporter", "status": "neq.Closed",
                 "order": "created_at.desc,id.desc", "limit": "26", "offset": str(offset),
             }) or []
             return jsonify({"reports": rows[:25], "hasMore": len(rows) > 25, "categories": reports.CATEGORIES})
@@ -1714,16 +1739,29 @@ def staff_emergency_reports(report_id):
             return jsonify({"message": "Hindi makita ang report."}), 404
         report = rows[0]
         if request.method == "GET":
+            details = report.get("details") if isinstance(report.get("details"), dict) else {}
+            details["attachments"] = reports.signed_attachments(details.get("attachments", []))
+            report["details"] = details
             return jsonify({"report": report})
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             raise ValueError("Ilagay ang status ng report.")
-        status, note = data.get("status"), data.get("note", "")
-        if not status or status != reports.TRANSITIONS.get(report["status"]):
-            return jsonify({"message": "Nagbago na ang status. I-refresh ang listahan."}), 409
+        status = data.get("status")
+        referred_to = data.get("referred_to", report.get("referred_to") or "")
+        note = data.get("note", report.get("review_note") or "")
+        if status not in reports.STATUSES:
+            raise ValueError("Pumili ng wastong status ng report.")
+        if not isinstance(referred_to, str) or len(referred_to) > 100:
+            raise ValueError("Hanggang 100 character lamang ang opisina o department.")
+        if status == "Referred" and not referred_to.strip():
+            raise ValueError("Ilagay kung saang opisina o department ire-refer ang kaso.")
         if not isinstance(note, str) or len(note) > 500 or (status == "Closed" and not note.strip()):
             raise ValueError("Ilagay ang follow-up note bago isara ang report. Hanggang 500 characters.")
-        update = {"status": status, "review_note": note.strip() or None}
+        update = {
+            "status": status,
+            "referred_to": referred_to.strip() or None,
+            "review_note": note.strip() or None,
+        }
         supabase_rest("PATCH", reports.TABLE, params={**params, "status": f"eq.{report['status']}"}, payload=update)
         updated = supabase_rest("GET", reports.TABLE, params={**params, "select": reports.SUMMARY})
         if not updated or any(updated[0].get(key) != value for key, value in update.items()):

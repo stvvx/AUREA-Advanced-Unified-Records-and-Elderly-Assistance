@@ -158,29 +158,6 @@ const PATEROS_FACTS = [
   },
 ];
 
-const HOW_TO_USE_STEPS = [
-  {
-    icon: 'log-in',
-    title: 'Mag-log In',
-    text: 'Pindutin ang "Log in" sa itaas, o magpatulong sa kapamilya kung kailangan.',
-  },
-  {
-    icon: 'search',
-    title: 'Hanapin ang Kailangan',
-    text: 'Gamitin ang search bar o piliin sa "Available Benefits" ang serbisyong gusto mo, tulad ng Birthday Benefits o Physical ID.',
-  },
-  {
-    icon: 'create',
-    title: 'Punan ang Form',
-    text: 'Isulat ang mga hinihinging impormasyon. Ligtas at pribado ang iyong mga detalye.',
-  },
-  {
-    icon: 'checkmark-done',
-    title: 'Ipadala at Subaybayan',
-    text: 'Pindutin ang "Submit" pagkatapos, at makikita mo ang katayuan ng iyong aplikasyon dito sa app.',
-  },
-];
-
 const PATEROS_PROFILE = {
   population2024: '67,319',
   barangays: 10,
@@ -259,9 +236,6 @@ export default function DashboardScreen() {
 
   const infoColumns = isDesktop ? 4 : isTablet ? 2 : 1;
   const infoCardWidthPct = `${100 / infoColumns}%` as const;
-
-  const howToColumns = isTablet ? 2 : 1;
-  const howToWidthPct = `${100 / howToColumns}%` as const;
 
   const [toast, setToast] = React.useState({
     visible: false, message: '', type: 'success' as 'success' | 'error',
@@ -1059,27 +1033,6 @@ export default function DashboardScreen() {
             </View>
           </View>
 
-          {/* ── How to use ── */}
-          <SectionHeader title="Paano Gamitin ang AUREA" subtitle="Sundin ang 4 na madaling hakbang" />
-          <View style={s.howToWrap}>
-            {HOW_TO_USE_STEPS.map((st, i) => (
-              <View key={st.title} style={{ width: howToWidthPct, padding: sp(1.5) }}>
-                <View style={s.howToCard}>
-                  <View style={s.howToIconWrap}>
-                    <Ionicons name={st.icon as any} size={24} color={C.white} />
-                    <View style={s.howToNumber}>
-                      <Text style={s.howToNumberText}>{i + 1}</Text>
-                    </View>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.howToTitle}>{st.title}</Text>
-                    <Text style={s.howToText}>{st.text}</Text>
-                  </View>
-                </View>
-              </View>
-            ))}
-          </View>
-
           {/* ── Logged out: How it works + CTA ── */}
           {!user && (
             <>
@@ -1612,46 +1565,6 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   paterosSource: { fontFamily: 'InterBody', fontSize: 11, lineHeight: 16, color: C.inkFaint, marginTop: 16, paddingHorizontal: sp(4) },
   sourceLinks: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 8, paddingHorizontal: sp(4), paddingBottom: sp(4) },
   sourceLink: { fontFamily: 'InterBody', fontSize: 11.5, fontWeight: '700', color: C.accent },
-
-  // How to use
-  howToWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginHorizontal: -sp(1.5),
-    marginBottom: sp(6),
-  },
-  howToCard: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: sp(3.5),
-    backgroundColor: C.primaryDark,
-    borderRadius: 22,
-    padding: sp(4),
-    ...shadow(C.primaryDark, 0.22, 10, 4),
-  },
-  howToIconWrap: {
-    width: 50, height: 50, borderRadius: 25,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    alignItems: 'center', justifyContent: 'center',
-  },
-  howToNumber: {
-    position: 'absolute',
-    top: -4, right: -4,
-    width: 22, height: 22, borderRadius: 11,
-    backgroundColor: C.goldLight,
-    alignItems: 'center', justifyContent: 'center',
-    borderWidth: 2, borderColor: C.primaryDark,
-  },
-  howToNumberText: { fontFamily: 'InterBody', fontWeight: '800', fontSize: 11, color: dark ? C.accent : C.primaryDark },
-  howToTitle: {
-    fontFamily: 'InterBody', fontWeight: '700', fontSize: 16.5,
-    color: C.white, marginBottom: 5,
-  },
-  howToText: {
-    fontFamily: 'InterBody', fontSize: 14.5, lineHeight: 21,
-    color: 'rgba(255,255,255,0.88)',
-  },
 
   // Logged-out steps + CTA
   stepsWrap: {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View, useWindowDimensions } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
@@ -23,7 +23,7 @@ const queueCategoryByService: Record<string, string> = {
 const pendingStatuses = new Set(['pending', 'for processing', 'under review', 'submitted', 'open', 'acknowledged']);
 
 type Props = {
-  role: 'osca admin' | 'super admin' | 'med admin';
+  role: 'osca admin' | 'super admin' | 'med admin' | 'health center';
   userName?: string;
   active?: string;
   mobileDrawer?: boolean;
@@ -32,12 +32,14 @@ type Props = {
 
 export default function AdminSidebar({ role, userName, active, mobileDrawer = false, onClose }: Props) {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 900 && !mobileDrawer;
   const superAdmin = role === 'super admin';
   const medicalAdmin = role === 'med admin';
+  const healthCenter = role === 'health center';
+  const medicalRole = medicalAdmin || healthCenter;
   const serviceItems = [
     { key: 'birthday', label: 'Birthday benefits', icon: 'gift', route: '/osca-birthday-benefits' },
     { key: 'physical', label: 'ID requests', icon: 'card', route: '/osca-physical-id' },
@@ -52,10 +54,11 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
   ];
   const [servicesExpanded, setServicesExpanded] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
+  const [loggingOut, setLoggingOut] = useState(false);
   const hasActiveService = serviceItems.some((item) => item.key === active);
   const servicesOpen = hasActiveService || servicesExpanded;
   useEffect(() => {
-    if (superAdmin || medicalAdmin || !user?.token) return;
+    if (superAdmin || medicalRole || !user?.token) return;
     const controller = new AbortController();
     fetch(`${API_BASE_URL}/api/admin/transactions?category=all`, {
       headers: { Authorization: `Bearer ${user.token}` },
@@ -88,7 +91,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
     return () => controller.abort();
     // Queue counts refresh as the administrator moves between service screens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [superAdmin, medicalAdmin, user?.token, active]);
+  }, [superAdmin, medicalRole, user?.token, active]);
   const items = superAdmin
     ? [
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
@@ -102,10 +105,11 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         { key: 'roles', label: 'Roles & access', icon: 'shield-checkmark', route: '/admin-management', params: { section: 'roles' } },
         { key: 'audit', label: 'Audit logs', icon: 'server', route: '/admin-management', params: { section: 'audit' } },
       ]
-    : medicalAdmin
+    : medicalRole
       ? [
           { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
-          { key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
+          ...(medicalAdmin ? [{ key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' }] : []),
+          { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
         ]
       : [
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
@@ -124,6 +128,23 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
       router.push(item.route as any);
     }
     onClose?.();
+  };
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logout();
+      onClose?.();
+      router.replace('/login');
+    } catch (error) {
+      Alert.alert(
+        'Hindi makapag-logout',
+        error instanceof Error ? error.message : 'Subukan ulit mag-logout.',
+      );
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   const renderServicesMenu = () => (
@@ -177,7 +198,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         {!compact && (
           <View style={{ flex: 1 }}>
             <NativeText style={styles.brandName}>AUREA</NativeText>
-            <NativeText style={styles.brandRole}>{superAdmin ? 'Super admin' : medicalAdmin ? 'Medical admin' : 'OSCA admin'}</NativeText>
+            <NativeText style={styles.brandRole}>{superAdmin ? 'Super admin' : healthCenter ? 'Health Center' : medicalAdmin ? 'Medical admin' : 'OSCA admin'}</NativeText>
           </View>
         )}
         {mobileDrawer && (
@@ -219,9 +240,25 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         <View style={styles.avatar}><NativeText style={styles.avatarText}>{(userName || 'A').charAt(0).toUpperCase()}</NativeText></View>
         {!compact && <View style={{ flex: 1 }}>
           <NativeText style={styles.profileName} numberOfLines={1}>{userName || 'Administrator'}</NativeText>
-          <NativeText style={styles.profileRole}>{superAdmin ? 'System Administrator' : medicalAdmin ? 'Medical Administrator' : 'OSCA Administrator'}</NativeText>
+          <NativeText style={styles.profileRole}>{superAdmin ? 'System Administrator' : healthCenter ? 'Health Center staff' : medicalAdmin ? 'Medical Administrator' : 'OSCA Administrator'}</NativeText>
         </View>}
       </View>
+      <Pressable
+        onPress={() => void handleLogout()}
+        disabled={loggingOut}
+        accessibilityRole="button"
+        accessibilityLabel={loggingOut ? 'Logging out' : 'Log out'}
+        accessibilityState={{ disabled: loggingOut }}
+        style={({ pressed }) => [
+          styles.logoutButton,
+          compact && styles.logoutButtonCompact,
+          pressed && styles.pressed,
+          loggingOut && styles.logoutDisabled,
+        ]}
+      >
+        <Ionicons name="log-out-outline" size={19} color="#A32F26" />
+        {!compact && <NativeText style={styles.logoutText}>{loggingOut ? 'Logging out…' : 'Log out'}</NativeText>}
+      </Pressable>
     </View>
   );
 }
@@ -268,4 +305,17 @@ const styles = StyleSheet.create({
   avatarText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   profileName: { color: '#0F1F16', fontSize: 12, fontWeight: '800' },
   profileRole: { color: '#7A8E83', fontSize: 10, marginTop: 2 },
+  logoutButton: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+    marginTop: 8,
+    borderRadius: 11,
+    backgroundColor: '#FFF1F0',
+  },
+  logoutButtonCompact: { width: 44 },
+  logoutText: { color: '#A32F26', fontSize: 13, fontWeight: '700' },
+  logoutDisabled: { opacity: 0.55 },
 });
