@@ -55,6 +55,27 @@ TWILIO_FROM_NUMBER=
 Residents can also store an Expo push token and enable SMS/push through
 `notification_preferences`; email remains enabled by default.
 
+## Announcement push notifications
+
+Run `migrations/050_announcement_push_notifications.sql` in the Supabase SQL
+editor after migration 049. It adds an idempotency marker for announcement
+push dispatches and enforces unique device-token ownership. Expo push sends are
+queued after a successful announcement publication; drafts and edits to an
+already-published announcement do not create duplicate pushes. Push delivery
+failures are logged without rolling back the announcement.
+
+The frontend already contains the Expo project ID in `app.json`. For projects
+using Expo's push security access token, set `EXPO_ACCESS_TOKEN` in the backend
+environment; it is optional for the Expo Push API. Configure valid FCM/APNs
+credentials for the EAS project before expecting device delivery. Push payloads
+open `/announcement/<id>` in the app.
+
+Expo Go on Android does not support remote push notifications for SDK 53 and
+newer, including this project's SDK 58. A development or production build is
+required on Android. Expo Go on iOS can be used on a physical device to test
+remote pushes when the EAS project has working APNs credentials. Backend tests
+mock the Expo API and never send real notifications.
+
 Use `SMTP_SECURITY=ssl` and port 465 for implicit TLS. Restart Flask after
 configuring SMTP. Email delivery uses the existing accounts and needs zero
 database migrations or separate processes.

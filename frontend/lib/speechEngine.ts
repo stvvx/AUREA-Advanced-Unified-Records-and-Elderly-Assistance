@@ -1,31 +1,4 @@
-/**
- * frontend/lib/speechEngine.ts
- *
- * LOLO AUREA Speech Engine
- *
- * TTS:
- *   Web    → Flask → Microsoft Edge Neural TTS → Base64 MP3 → Browser Audio
- *   Native → Flask → Microsoft Edge Neural TTS → Base64 MP3 → Expo Audio
- *
- * STT:
- *   Native → expo-av → Flask/Gemini STT
- *   Web    → Browser SpeechRecognition
- *
- * Lip Sync:
- *   Word-timing-based viseme animation, synced to the real audio
- *   playback position (no backend changes required). We don't have
- *   true amplitude/phoneme data, so instead we:
- *     1. Split the spoken text into words.
- *     2. Estimate each word's "weight" (syllable count) and spread
- *        the words across the real audio duration proportionally.
- *     3. Every tick, find which word the actual playback position
- *        currently falls into, and emit a mouth-open pulse per
- *        syllable within that word (with closed-mouth treatment for
- *        words starting m/b/p).
- *   This is an approximation, not true phoneme-accurate lip sync,
- *   but it tracks the real timing/pacing of the audio instead of
- *   being a fixed, disconnected animation.
- */
+
 
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
@@ -44,6 +17,10 @@ import {
   API_BASE_URL,
   sendLoloAudioSTT,
 } from '../services/loloApi';
+
+// expo-audio exposes its recorder constructor on the module instance, not as a named value export.
+// eslint-disable-next-line import/namespace
+const NativeAudioRecorder = AudioModule.AudioRecorder;
 
 export type VisemeCallback = (
   amplitude: number,
@@ -81,6 +58,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
 
   private handsFreeSession = 0;
   private handsFreeStopping: Promise<unknown> = Promise.resolve();
+  private webFinalizeTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Browser STT only
   private recognition: any = null;
@@ -631,7 +609,7 @@ if (!sound.isLoaded) {
       console.log(
         `[LATENCY] audio_playback_initialization=${Date.now() - playbackInitStartedAt}ms`
       );
-    } catch (error: any) {
+    } catch {
       this.isSpeakingActive = false;
       this.stopVisemeAnimation();
       if (this.currentSound) { try { this.currentSound.pause(); } catch {} this.currentSound.remove(); this.currentSound = null; }
@@ -1377,11 +1355,12 @@ if (!sound.isLoaded) {
     this.handsFreeActive = true;
 
     return this.isWeb
-      ? this.handsFreeWeb(onTranscript, onError)
+      ? this.handsFreeWeb(onTranscript, onError, session)
       : this.handsFreeNative(onTranscript, onError, session);
   }
 
   public stopHandsFree(): void {
+    const wasListening = this.isListeningActive;
     this.handsFreeSession++;   // cancels any running or pending recording cycle
     this.handsFreeActive = false;
     this.isListeningActive = false;
@@ -1390,12 +1369,20 @@ if (!sound.isLoaded) {
       clearInterval(this.vadTimer);
       this.vadTimer = null;
     }
+    if (this.webFinalizeTimer) {
+      clearTimeout(this.webFinalizeTimer);
+      this.webFinalizeTimer = null;
+    }
 
     if (this.isWeb) {
+      if (wasListening) {
+        console.log('[LOLO STT] Browser hands-free listening stopped.');
+      }
       try { this.recognition?.stop(); } catch {}
     } else if (this.handsFreeRecorder) {
       const r = this.handsFreeRecorder;
       this.handsFreeRecorder = null;
+      console.log('[LOLO STT] Native recording stopped by caller.');
       this.handsFreeStopping = Promise.resolve(r.stop()).catch(() => {});
     }
   }
@@ -1403,7 +1390,8 @@ if (!sound.isLoaded) {
   // ---------------- WEB ----------------
   private async handsFreeWeb(
     onTranscript: (t: string) => void,
-    onError?: (e: any) => void
+    onError: ((e: any) => void) | undefined,
+    session: number
   ): Promise<boolean> {
     if (!this.recognition) {
       onError?.(new Error('No SpeechRecognition'));
@@ -1411,40 +1399,102 @@ if (!sound.isLoaded) {
     }
 
     let delivered = false;
+    let finalTranscript = '';
+    let interimTranscript = '';
+    let lastResultAt = 0;
+    const END_SILENCE_MS = 1200;
+
+    const isCurrentSession = () =>
+      this.handsFreeActive && session === this.handsFreeSession;
+
+    const scheduleDelivery = () => {
+      if (this.webFinalizeTimer) {
+        clearTimeout(this.webFinalizeTimer);
+      }
+
+      const delay = Math.max(0, lastResultAt + END_SILENCE_MS - Date.now());
+      this.webFinalizeTimer = setTimeout(() => {
+        this.webFinalizeTimer = null;
+        if (!isCurrentSession() || delivered || !lastResultAt) return;
+
+        if (Date.now() - lastResultAt < END_SILENCE_MS) {
+          scheduleDelivery();
+          return;
+        }
+
+        const transcript = [finalTranscript, interimTranscript]
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+        if (!transcript) return;
+
+        delivered = true;
+        this.isListeningActive = false;
+        console.log('[LOLO STT] Browser transcription completed; delivering transcript.');
+        this.stopHandsFree();
+        onTranscript(transcript);
+      }, delay);
+    };
 
     this.recognition.onresult = (event: any) => {
+      if (!isCurrentSession() || delivered) return;
+      interimTranscript = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript.trim();
+        if (!transcript) continue;
         if (event.results[i].isFinal) {
-          const t = event.results[i][0].transcript.trim();
-          if (t && !delivered) {
-            delivered = true;
-            this.stopHandsFree();
-            onTranscript(t);
-          }
+          finalTranscript = [finalTranscript, transcript].filter(Boolean).join(' ');
+        } else {
+          interimTranscript = [interimTranscript, transcript].filter(Boolean).join(' ');
         }
+      }
+
+      if (finalTranscript || interimTranscript) {
+        lastResultAt = Date.now();
+        scheduleDelivery();
       }
     };
 
     this.recognition.onerror = (e: any) => {
-      if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      if (
+        isCurrentSession() &&
+        e.error !== 'no-speech' &&
+        e.error !== 'aborted'
+      ) {
+        this.handsFreeActive = false;
+        this.isListeningActive = false;
         onError?.(e.error);
       }
     };
 
     this.recognition.onend = () => {
-      if (this.handsFreeActive && !delivered) {
+      if (isCurrentSession() && !delivered) {
+        if (interimTranscript) {
+          finalTranscript = [finalTranscript, interimTranscript]
+            .filter(Boolean)
+            .join(' ');
+          interimTranscript = '';
+        }
         setTimeout(() => {
-          if (this.handsFreeActive) {
-            try { this.recognition.start(); } catch {}
+          if (isCurrentSession() && !delivered) {
+            try {
+              this.recognition.start();
+              this.isListeningActive = true;
+              console.log('[LOLO STT] Browser recognition resumed.');
+            } catch (error) {
+              console.warn('[LOLO STT] Browser recognition restart failed:', error);
+            }
           }
-        }, 300);
+        }, 150);
       }
     };
 
     try {
       this.recognition.lang = 'fil-PH';
+      this.recognition.continuous = true;
       this.recognition.start();
       this.isListeningActive = true;
+      console.log('[LOLO STT] Browser hands-free listening started.');
       return true;
     } catch (e) {
       onError?.(e);
@@ -1476,10 +1526,9 @@ if (!sound.isLoaded) {
 
     this.isListeningActive = true;
 
-    const MIN_VOICED_MS    = 250;
-    const SILENCE_END_MS   = 450;
+    const MIN_VOICED_MS    = 350;
+    const SILENCE_END_MS   = 1200;
     const IDLE_RESTART_MS  = 12000;
-    const MAX_UTTERANCE_MS = 15000;
     const POLL_MS          = 60;
     const WARMUP_MS        = 400;
     const MARGIN_DB        = 12;
@@ -1493,7 +1542,7 @@ if (!sound.isLoaded) {
           isMeteringEnabled: true,
         } as any;
 
-        const rec = new AudioModule.AudioRecorder(options);
+        const rec = new NativeAudioRecorder(options);
         await rec.prepareToRecordAsync(options);
 
         // stopHandsFree()/startHandsFree() may have run while we were preparing
@@ -1501,7 +1550,7 @@ if (!sound.isLoaded) {
 
         rec.record();
         this.handsFreeRecorder = rec;
-        console.log('[LOLO STT] Recording started, uri will be:', (rec as any).uri);
+        console.log('[LOLO STT] Native recording started.');
 
         const startedAt = Date.now();
         let floorDb: number | null = null;
@@ -1533,18 +1582,22 @@ if (!sound.isLoaded) {
           try { await rec.stop(); } catch {}
 
           if (session !== this.handsFreeSession || !this.handsFreeActive) return;
-          if (fromIdle) { void cycle(); return; }
+          if (fromIdle) {
+            console.log('[LOLO STT] No speech detected; restarting microphone capture.');
+            void cycle();
+            return;
+          }
 
           try {
             const uri: string | null = (rec as any).uri ?? null;
-            console.log('[LOLO STT] Stopping, uri:', uri, 'speechDetected:', speechDetected);
+            console.log('[LOLO STT] Native recording stopped; submitting utterance.');
             if (!uri) throw new Error('No recording URI after stop');
 
             const b64 = await FileSystem.readAsStringAsync(uri, {
               encoding: FileSystem.EncodingType.Base64,
             });
-            console.log('[LOLO STT] Audio b64 length:', b64.length, '| sending to', API_BASE_URL);
 
+            const transcriptionStartedAt = Date.now();
             let sttResponse: Response;
             try {
               sttResponse = await fetch(`${API_BASE_URL}/api/lolo/speech/stt`, {
@@ -1570,7 +1623,9 @@ if (!sound.isLoaded) {
             // cancelled while waiting for STT (user typed, muted, etc.)
             if (session !== this.handsFreeSession) return;
 
-            console.log('[LOLO STT] STT result:', res.success, '| text:', res.text, '| source:', res.source);
+            console.log(
+              `[LOLO STT] Transcription completed in ${Date.now() - transcriptionStartedAt}ms; success=${Boolean(res.success)}.`
+            );
 
             const text = (res.text || '').trim();
             if (res.success && text) {
@@ -1587,9 +1642,11 @@ if (!sound.isLoaded) {
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             console.warn('[LOLO STT] STT error:', msg);
+            if (session === this.handsFreeSession) {
+              this.handsFreeActive = false;
+              this.isListeningActive = false;
+            }
             onError?.(e instanceof Error ? e : new Error(msg));
-            // stale automatically if the caller restarts listening first
-            setTimeout(() => void cycle(), 1200);
           }
         };
 
@@ -1605,6 +1662,7 @@ if (!sound.isLoaded) {
           const dt = Math.min(now - lastTickAt, 250);
           lastTickAt = now;
           const elapsed = now - startedAt;
+          let voiceActive = false;
 
           if (db !== null && db > -155) {
             // noise floor: drops to new lows instantly, creeps up slowly (~1.7 dB/s)
@@ -1613,6 +1671,7 @@ if (!sound.isLoaded) {
             const threshold = Math.max(floorDb + MARGIN_DB, -42);
 
             if (elapsed >= WARMUP_MS && db > threshold) {
+              voiceActive = true;
               voicedMs += dt;
               lastVoiceAt = now;
               if (voicedMs >= MIN_VOICED_MS) speechDetected = true;
@@ -1626,12 +1685,17 @@ if (!sound.isLoaded) {
             }
           }
 
+          if (!speechDetected && !voiceActive) {
+            voicedMs = Math.max(0, voicedMs - dt * 2);
+          }
+
           if (speechDetected && now - lastVoiceAt > SILENCE_END_MS) {
+            console.log(
+              `[LOLO VAD] End of speech detected after ${SILENCE_END_MS}ms of silence.`
+            );
             void finish(false);
           } else if (!speechDetected && elapsed > IDLE_RESTART_MS) {
             void finish(true);
-          } else if (elapsed > MAX_UTTERANCE_MS) {
-            void finish(false);
           }
         };
 
@@ -1713,7 +1777,7 @@ if (!sound.isLoaded) {
         }
 
         const recording =
-          new AudioModule.AudioRecorder(RecordingPresets.HIGH_QUALITY);
+          new NativeAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
         await recording
           .prepareToRecordAsync();
@@ -1774,6 +1838,7 @@ if (!sound.isLoaded) {
         this.recognition.stop();
       } catch {}
 
+      this.recognition.continuous = false;
       this.recognition.onresult =
         (event: any) => {
           let interimTranscript =

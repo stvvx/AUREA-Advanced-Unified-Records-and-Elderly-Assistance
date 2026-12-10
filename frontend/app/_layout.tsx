@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { LogBox, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { Stack, usePathname } from 'expo-router';
+import { Stack, usePathname, useRouter } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
+import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,6 +24,15 @@ import { preloadBlenderElder3D } from '../components/assistant/BlenderElder3D';
 
 void SplashScreen.preventAutoHideAsync().catch((error: unknown) => {
   console.error('[APP] Could not keep the splash screen visible:', error);
+});
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
 });
 
 // Suppress non-fatal development warnings from blocking the UI
@@ -92,6 +102,7 @@ const appDarkTheme = {
 };
 
 function AppNavigator() {
+  const router = useRouter();
   const { colorScheme } = useSettings();
   const { user } = useAuth();
   const pathname = usePathname();
@@ -99,6 +110,30 @@ function AppNavigator() {
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  useEffect(() => {
+    let lastHandledId: string | null = null;
+    const openAnnouncement = (response: Notifications.NotificationResponse) => {
+      const requestId = response.notification.request.identifier;
+      if (requestId === lastHandledId) return;
+      const data = response.notification.request.content.data;
+      const announcementId = data?.announcementId;
+      if (typeof announcementId !== 'string' || !announcementId) return;
+      lastHandledId = requestId;
+      router.push({
+        pathname: '/announcement/[id]',
+        params: { id: announcementId },
+      });
+      Notifications.clearLastNotificationResponse();
+    };
+
+    const lastResponse = Notifications.getLastNotificationResponse();
+    if (lastResponse) openAnnouncement(lastResponse);
+    const subscription = Notifications.addNotificationResponseReceivedListener(
+      openAnnouncement
+    );
+    return () => subscription.remove();
+  }, [router]);
+
   const sidebarRole = role === 'osca admin' || role === 'super admin' || role === 'med admin' || role === 'health center' ? role : null;
   const adminRoutes: Record<string, string> = {
     '/admin-dashboard': 'Home',
@@ -193,6 +228,7 @@ function AppNavigator() {
             <Stack.Screen name="admin-benefits" options={{ headerShown: false }} />
             <Stack.Screen name="admin-movie-center" options={{ headerShown: false }} />
             <Stack.Screen name="admin-announcements" options={{ headerShown: false }} />
+            <Stack.Screen name="announcement/[id]" options={{ headerShown: false }} />
             <Stack.Screen name="settings" options={{ headerShown: false }} />
             <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
           </Stack>

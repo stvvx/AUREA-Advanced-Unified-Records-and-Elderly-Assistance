@@ -3,6 +3,7 @@ import hashlib
 import json
 import secrets
 import ipaddress
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from decimal import Decimal, InvalidOperation
 import mimetypes
@@ -15,7 +16,7 @@ import re
 import requests
 from dotenv import load_dotenv
 from services.birthday_benefit_table import renamed_birthday_benefit_path
-from services.email_notifications import ACTIVITY_LABELS, PROFILE_CHECKLIST, notify_activity, notify_emergency_push, notify_profile, notify_user
+from services.email_notifications import ACTIVITY_LABELS, PROFILE_CHECKLIST, is_expo_push_token, notify_activity, notify_announcement_push, notify_emergency_push, notify_profile, notify_user
 from flask import Flask, jsonify, request, send_file
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from services.registration_id import scan_registration_id
@@ -124,6 +125,10 @@ TEST_FACE_VERIFICATION_BYPASS_EMAILS = _load_test_face_verification_bypass_email
 _table_ready = False
 
 app = Flask(__name__)
+_announcement_push_executor = ThreadPoolExecutor(
+    max_workers=2,
+    thread_name_prefix="announcement-push",
+)
 registration_id_signer = URLSafeTimedSerializer(
     os.environ.get("SECRET_KEY") or SUPABASE_SERVICE_ROLE_KEY or secrets.token_hex(32),
     salt="registration-id-scan",
@@ -235,7 +240,8 @@ def supabase_rest(
     table: str,
     *,
     params=None,
-    payload=None
+    payload=None,
+    prefer_return=None,
 ):
     """
     Execute a request against the Supabase PostgREST API.
@@ -254,14 +260,19 @@ def supabase_rest(
     url = f"{SUPABASE_URL}/rest/v1/{table}"
 
     try:
+        if prefer_return is None:
+            prefer_return = (
+                method.upper() == "POST"
+                or (
+                    table in ACTIVITY_LABELS
+                    and method.upper() in {"PATCH", "DELETE"}
+                    and bool(os.environ.get("SMTP_HOST", "").strip())
+                )
+            )
         response = requests.request(
             method.upper(),
             url,
-            headers=_rest_headers(
-                prefer_return=(method.upper() == "POST" or
-                               (table in ACTIVITY_LABELS and method.upper() in {"PATCH", "DELETE"}
-                                and bool(os.environ.get("SMTP_HOST", "").strip())))
-            ),
+            headers=_rest_headers(prefer_return=prefer_return),
             params=params,
             json=payload,
             timeout=15,
@@ -275,7 +286,13 @@ def supabase_rest(
     if not response.ok:
         renamed_path = renamed_birthday_benefit_path(table, response)
         if renamed_path:
-            return supabase_rest(method, renamed_path, params=params, payload=payload)
+            return supabase_rest(
+                method,
+                renamed_path,
+                params=params,
+                payload=payload,
+                prefer_return=prefer_return,
+            )
         try:
             body = response.json()
 
@@ -3443,6 +3460,59 @@ def pateros_population():
     return jsonify(get_population()), 200
 
 
+def _send_announcement_push_safely(announcement):
+    try:
+        notify_announcement_push(announcement)
+    except Exception:
+        app.logger.exception(
+            "Unexpected push dispatch failure for announcement %s.",
+            announcement.get("id"),
+        )
+
+
+def _queue_announcement_push(announcement):
+    announcement_id = str((announcement or {}).get("id") or "").strip()
+    if not announcement_id:
+        app.logger.warning("Skipped announcement push because the announcement ID was missing.")
+        return
+
+    claimed_at = datetime.now(timezone.utc).isoformat()
+    try:
+        claimed = supabase_rest(
+            "PATCH",
+            "announcements",
+            params={
+                "id": f"eq.{announcement_id}",
+                "published": "eq.true",
+                "push_notification_claimed_at": "is.null",
+                "select": "id,title,body",
+            },
+            payload={"push_notification_claimed_at": claimed_at},
+            prefer_return=True,
+        )
+    except RuntimeError as exc:
+        app.logger.warning(
+            "Could not claim announcement %s for push dispatch: %s",
+            announcement_id,
+            exc,
+        )
+        return
+
+    if not claimed:
+        return
+
+    try:
+        _announcement_push_executor.submit(
+            _send_announcement_push_safely,
+            claimed[0],
+        )
+    except RuntimeError:
+        app.logger.exception(
+            "Could not queue push dispatch for announcement %s.",
+            announcement_id,
+        )
+
+
 @app.route("/api/announcements", methods=["GET", "POST", "OPTIONS"])
 def announcements():
     if request.method == "OPTIONS":
@@ -3499,27 +3569,48 @@ def announcements():
         return jsonify({"message": "Enter a title and announcement text within the allowed limits."}), 400
     active_from = payload.get("active_from")
     active_until = payload.get("active_until")
+    published_value = payload.get("published", True)
+    if not isinstance(published_value, bool):
+        return jsonify({"message": "The published status must be true or false."}), 400
+    published = published_value
     if active_from and active_until and str(active_until) < str(active_from):
         return jsonify({"message": "The active until date must be after the active from date."}), 400
     try:
         created = supabase_rest("POST", "rpc/replace_announcement", payload={
             "p_title": title, "p_body": body, "p_image_url": image_url,
-            "p_published": bool(payload.get("published", True)), "p_created_by": user["id"],
+            "p_published": published, "p_created_by": user["id"],
         })
         announcement = created[0] if isinstance(created, list) and created else created
         if active_from or active_until:
             supabase_rest("PATCH", "announcements", params={"id": f"eq.{announcement['id']}"},
                           payload={"active_from": active_from, "active_until": active_until})
+        if published:
+            _queue_announcement_push(announcement)
         return jsonify({"announcement": announcement}), 201
     except RuntimeError as exc:
         app.logger.error("Could not publish announcement to Supabase: %s", exc)
         return jsonify({"message": str(exc)}), 503
 
 
-@app.route("/api/announcements/<announcement_id>", methods=["PATCH", "DELETE", "OPTIONS"])
+@app.route("/api/announcements/<announcement_id>", methods=["GET", "PATCH", "DELETE", "OPTIONS"])
 def update_announcement(announcement_id):
     if request.method == "OPTIONS":
         return ("", 204)
+    if request.method == "GET":
+        try:
+            rows = supabase_rest("GET", "announcements", params={
+                "id": f"eq.{announcement_id}",
+                "published": "eq.true",
+                "select": "id,title,body,image_url,created_at,active_from,active_until",
+                "limit": "1",
+            })
+            if not rows:
+                return jsonify({"message": "Announcement not found."}), 404
+            return jsonify({"announcement": rows[0]}), 200
+        except RuntimeError as exc:
+            app.logger.error("Could not load announcement from Supabase: %s", exc)
+            return jsonify({"message": "Could not load this announcement right now."}), 503
+
     user, error = require_admin_session({"osca admin"})
     if error:
         return error
@@ -3528,6 +3619,16 @@ def update_announcement(announcement_id):
             supabase_rest("DELETE", "announcements", params={"id": f"eq.{announcement_id}"})
             return jsonify({"message": "Announcement deleted."}), 200
         payload = request.get_json(silent=True) or {}
+        previous_published = False
+        if "published" in payload:
+            if not isinstance(payload["published"], bool):
+                return jsonify({"message": "The published status must be true or false."}), 400
+            previous = supabase_rest("GET", "announcements", params={
+                "id": f"eq.{announcement_id}",
+                "select": "id,published",
+                "limit": "1",
+            })
+            previous_published = bool(previous and previous[0].get("published"))
         update = {}
         if "title" in payload:
             update["title"] = str(payload.get("title") or "").strip()
@@ -3539,15 +3640,29 @@ def update_announcement(announcement_id):
             if update["image_url"] and len(update["image_url"]) > 3_000_000:
                 return jsonify({"message": "Announcement images must be smaller than 2 MB."}), 400
         if "published" in payload:
-            update["published"] = bool(payload["published"])
+            update["published"] = payload["published"]
         for field in ("active_from", "active_until"):
             if field in payload:
                 update[field] = payload[field] or None
         if not update or (not update.get("title", "valid") or not update.get("body", "valid")):
             return jsonify({"message": "Provide valid announcement fields."}), 400
         update["updated_at"] = datetime.now(timezone.utc).isoformat()
-        updated = supabase_rest("PATCH", "announcements", params={"id": f"eq.{announcement_id}"}, payload=update)
-        return jsonify({"announcement": updated[0] if isinstance(updated, list) and updated else updated}), 200
+        updated = supabase_rest(
+            "PATCH",
+            "announcements",
+            params={"id": f"eq.{announcement_id}"},
+            payload=update,
+            prefer_return=True,
+        )
+        announcement = updated[0] if isinstance(updated, list) and updated else updated
+        if (
+            "published" in payload
+            and isinstance(announcement, dict)
+            and bool(announcement.get("published"))
+            and not previous_published
+        ):
+            _queue_announcement_push(announcement)
+        return jsonify({"announcement": announcement}), 200
     except RuntimeError as exc:
         app.logger.error("Could not update announcement in Supabase: %s", exc)
         return jsonify({"message": str(exc)}), 503
@@ -3616,6 +3731,76 @@ def app_notifications():
         return jsonify({"message": str(exc)}), 503
 
 
+@app.route("/api/notifications/push-token", methods=["PUT", "DELETE", "OPTIONS"])
+def push_notification_token():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    session_response, session_status = current_session()
+    if session_status != 200:
+        return session_response, session_status
+    user = (session_response.get_json(silent=True) or {}).get("user") or {}
+    user_id = user.get("id")
+    if user_id is None:
+        return jsonify({"message": "Your session is missing a user ID."}), 401
+
+    try:
+        if request.method == "DELETE":
+            supabase_rest(
+                "PATCH",
+                "notification_preferences",
+                params={
+                    "user_id": f"eq.{user_id}",
+                    "push_token": "not.is.null",
+                },
+                payload={"push_token": None, "updated_at": datetime.now(timezone.utc).isoformat()},
+            )
+            return jsonify({"registered": False}), 200
+
+        payload = request.get_json(silent=True) or {}
+        token = str(payload.get("push_token") or "").strip()
+        if not is_expo_push_token(token):
+            return jsonify({"message": "A valid Expo push token is required."}), 400
+
+        token_owner = supabase_rest("GET", "notification_preferences", params={
+            "push_token": f"eq.{token}",
+            "select": "user_id",
+            "limit": "1",
+        })
+        if token_owner and str(token_owner[0].get("user_id")) != str(user_id):
+            return jsonify({"message": "This device token is already linked to another account."}), 409
+
+        existing = supabase_rest("GET", "notification_preferences", params={
+            "user_id": f"eq.{user_id}",
+            "select": "user_id",
+            "limit": "1",
+        })
+        preferences = {
+            "push_enabled": True,
+            "push_token": token,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if existing:
+            supabase_rest(
+                "PATCH",
+                "notification_preferences",
+                params={"user_id": f"eq.{user_id}"},
+                payload=preferences,
+            )
+        else:
+            supabase_rest(
+                "POST",
+                "notification_preferences",
+                payload={"user_id": user_id, **preferences},
+            )
+        return jsonify({"registered": True}), 200
+    except RuntimeError as exc:
+        message = str(exc)
+        if "notification_preferences_push_token_unique" in message or "duplicate key" in message.lower():
+            return jsonify({"message": "This device token is already linked to another account."}), 409
+        app.logger.error("Could not update push token for user %s.", user_id)
+        return jsonify({"message": "Could not update push notification registration right now."}), 503
+
+
 @app.route("/api/notification-preferences", methods=["GET", "PUT", "OPTIONS"])
 def notification_preferences():
     if request.method == "OPTIONS":
@@ -3628,10 +3813,13 @@ def notification_preferences():
         rows = supabase_rest("GET", "notification_preferences", params={
             "user_id": f"eq.{user['id']}", "limit": "1",
         })
-        return jsonify({"preferences": rows[0] if rows else {
+        preferences = rows[0] if rows else {
             "email_enabled": True, "sms_enabled": False, "push_enabled": True,
-            "sms_number": "", "push_token": "",
-        }}), 200
+            "sms_number": "",
+        }
+        registered = bool(preferences.pop("push_token", None))
+        preferences["push_registered"] = registered
+        return jsonify({"preferences": preferences}), 200
     payload = request.get_json(silent=True) or {}
     preferences = {
         "user_id": user["id"],
@@ -3639,9 +3827,19 @@ def notification_preferences():
         "sms_enabled": bool(payload.get("sms_enabled", False)),
         "push_enabled": bool(payload.get("push_enabled", True)),
         "sms_number": str(payload.get("sms_number") or "").strip() or None,
-        "push_token": str(payload.get("push_token") or "").strip() or None,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
+    if "push_token" in payload:
+        token = str(payload.get("push_token") or "").strip()
+        if token and not is_expo_push_token(token):
+            return jsonify({"message": "A valid Expo push token is required."}), 400
+        if token:
+            token_owner = supabase_rest("GET", "notification_preferences", params={
+                "push_token": f"eq.{token}", "select": "user_id", "limit": "1",
+            })
+            if token_owner and str(token_owner[0].get("user_id")) != str(user["id"]):
+                return jsonify({"message": "This device token is already linked to another account."}), 409
+        preferences["push_token"] = token or None
     try:
         existing = supabase_rest("GET", "notification_preferences", params={
             "user_id": f"eq.{user['id']}", "limit": "1",
@@ -3652,7 +3850,12 @@ def notification_preferences():
                                  payload={key: value for key, value in preferences.items() if key != "user_id"})
         else:
             rows = supabase_rest("POST", "notification_preferences", payload=preferences)
-        return jsonify({"preferences": rows[0] if isinstance(rows, list) and rows else preferences}), 200
+        result = rows[0] if isinstance(rows, list) and rows else preferences
+        if isinstance(result, dict):
+            registered = bool(result.pop("push_token", None))
+            result = {key: value for key, value in result.items() if key != "push_token"}
+            result["push_registered"] = registered or bool(preferences.get("push_token"))
+        return jsonify({"preferences": result}), 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 503
 

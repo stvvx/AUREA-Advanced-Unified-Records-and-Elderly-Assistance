@@ -48,6 +48,8 @@ class Config:
         os.environ.get("SUPABASE_USERS_TABLE", "users").strip() or "users"
     )
 
+    EXPO_ACCESS_TOKEN: str = os.environ.get("EXPO_ACCESS_TOKEN", "").strip()
+
     SUPABASE_STORAGE_BUCKET: str = (
         os.environ.get("SUPABASE_STORAGE_BUCKET", "avatars").strip() or "avatars"
     )

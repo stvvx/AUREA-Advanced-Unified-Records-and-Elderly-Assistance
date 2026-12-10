@@ -3,6 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
+import type { DevicePushToken } from 'expo-notifications';
 import { Platform } from 'react-native';
 import { getUserSessionProfile, revokeUserSession, type ChildProfile } from '../lib/authApi';
 import { API_BASE_URL } from '../services/loloApi';
@@ -58,6 +60,7 @@ const AuthContext = createContext<AuthContextType>({
 });
 
 const STORAGE_KEY = '@aurea_user';
+const PUSH_PERMISSION_REQUESTED_KEY = '@aurea_push_permission_requested';
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -70,21 +73,85 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Native development/production builds still register normally.
     if (Platform.OS === 'android' && Constants.appOwnership === 'expo') return;
     let active = true;
-    const registerPushToken = async () => {
-      const permission = await Notifications.requestPermissionsAsync();
-      if (!active || !permission.granted) return;
-      const projectId = Constants.expoConfig?.extra?.eas?.projectId;
-      const token = (await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined)).data;
-      await fetch(`${API_BASE_URL}/api/notification-preferences`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
-        body: JSON.stringify({ push_enabled: true, push_token: token }),
-      }).catch(() => undefined);
+    let registrationInFlight = false;
+    let pendingDevicePushToken: DevicePushToken | undefined;
+    const registerPushToken = async (devicePushToken?: DevicePushToken) => {
+      if (!active) return;
+      if (registrationInFlight) {
+        if (devicePushToken) pendingDevicePushToken = devicePushToken;
+        return;
+      }
+      registrationInFlight = true;
+      try {
+        if (Platform.OS === 'android') {
+          await Notifications.setNotificationChannelAsync('announcements', {
+            name: 'Announcements',
+            importance: AndroidImportance.DEFAULT,
+            vibrationPattern: [0, 250, 250, 250],
+            lightColor: '#1F5C3E',
+          });
+        }
+
+        let permission = await Notifications.getPermissionsAsync();
+        if (permission.status !== 'granted') {
+          if (!permission.canAskAgain) return;
+          const alreadyPrompted = await AsyncStorage.getItem(PUSH_PERMISSION_REQUESTED_KEY);
+          if (alreadyPrompted === 'true') return;
+          await AsyncStorage.setItem(PUSH_PERMISSION_REQUESTED_KEY, 'true');
+          permission = await Notifications.requestPermissionsAsync();
+        }
+        if (!active || permission.status !== 'granted') return;
+
+        const projectId =
+          Constants.expoConfig?.extra?.eas?.projectId ||
+          Constants.easConfig?.projectId;
+        if (!projectId) {
+          throw new Error('Expo project ID is missing from app configuration.');
+        }
+
+        const token = (
+          await Notifications.getExpoPushTokenAsync({
+            projectId,
+            ...(devicePushToken ? { devicePushToken } : {}),
+          })
+        ).data;
+        if (!active) return;
+        const response = await fetch(`${API_BASE_URL}/api/notifications/push-token`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${user.token}`,
+          },
+          body: JSON.stringify({ push_token: token }),
+        });
+        if (!response.ok) {
+          throw new Error(`Push token registration failed (${response.status}).`);
+        }
+      } finally {
+        registrationInFlight = false;
+        const pending = pendingDevicePushToken;
+        pendingDevicePushToken = undefined;
+        if (active && pending) {
+          void registerPushToken(pending).catch((error) => {
+            if (__DEV__) console.warn('[Notifications] Push token refresh failed:', error);
+          });
+        }
+      }
     };
+
     void registerPushToken().catch((error) => {
       if (__DEV__) console.warn('[Notifications] Push registration unavailable:', error);
     });
-    return () => { active = false; };
+    const tokenListener = Notifications.addPushTokenListener((devicePushToken) => {
+      void registerPushToken(devicePushToken).catch((error) => {
+        if (__DEV__) console.warn('[Notifications] Push token refresh failed:', error);
+      });
+    });
+
+    return () => {
+      active = false;
+      tokenListener.remove();
+    };
   }, [user?.token]);
 
   // Restore session on app launch
@@ -188,7 +255,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
-    if (user?.token) await revokeUserSession(user.token);
+    if (user?.token) {
+      await fetch(`${API_BASE_URL}/api/notifications/push-token`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${user.token}` },
+      }).catch(() => undefined);
+      await revokeUserSession(user.token);
+    }
     await AsyncStorage.removeItem(STORAGE_KEY);
     setUser(null);
   };

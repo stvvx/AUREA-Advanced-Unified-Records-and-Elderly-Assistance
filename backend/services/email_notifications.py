@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import smtplib
 import ssl
 from datetime import datetime, timedelta, timezone
@@ -306,6 +307,157 @@ def notify_emergency_push(user_ids, subject, body):
                     logger.warning("Expo rejected emergency alert push notification.")
         except requests.RequestException:
             logger.warning("Could not send emergency alert push notification.")
+
+
+def is_expo_push_token(token):
+    return bool(
+        isinstance(token, str)
+        and re.fullmatch(
+            r"(?:Expo|Exponent)PushToken\[[^\]\s]{1,512}\]",
+            token,
+        )
+    )
+
+
+def _deactivate_expo_push_token(preference):
+    token = preference.get("push_token")
+    user_id = preference.get("user_id")
+    if not token or user_id is None:
+        return
+    try:
+        headers = Config.supabase_headers()
+        headers["Prefer"] = "return=minimal"
+        response = requests.patch(
+            f"{Config.SUPABASE_URL}/rest/v1/notification_preferences",
+            headers=headers,
+            params={
+                "user_id": f"eq.{user_id}",
+                "push_token": f"eq.{token}",
+            },
+            json={"push_token": None, "updated_at": datetime.now(timezone.utc).isoformat()},
+            timeout=(3, 5),
+        )
+        response.raise_for_status()
+    except requests.RequestException:
+        logger.warning("Could not deactivate an invalid Expo push token.")
+
+
+def notify_announcement_push(announcement):
+    """Send a published announcement to users with registered Expo push tokens."""
+    announcement_id = str(announcement.get("id") or "").strip()
+    title = " ".join(str(announcement.get("title") or "").split())
+    body = " ".join(str(announcement.get("body") or "").split())
+    if not announcement_id or not title or not body:
+        logger.warning("Skipped announcement push because required announcement fields were missing.")
+        return {"sent": 0, "failed": 0, "invalid": 0}
+
+    try:
+        response = requests.get(
+            f"{Config.SUPABASE_URL}/rest/v1/notification_preferences",
+            headers=Config.supabase_headers(),
+            params={
+                "select": "user_id,push_token",
+                "push_enabled": "eq.true",
+                "push_token": "not.is.null",
+            },
+            timeout=(3, 5),
+        )
+        response.raise_for_status()
+        preferences = response.json()
+    except (requests.RequestException, ValueError):
+        logger.warning("Could not load announcement push recipients.")
+        return {"sent": 0, "failed": 0, "invalid": 0}
+
+    if not isinstance(preferences, list):
+        logger.warning("Announcement push recipients response was invalid.")
+        return {"sent": 0, "failed": 0, "invalid": 0}
+
+    recipients = []
+    invalid_count = 0
+    for preference in preferences:
+        if not isinstance(preference, dict):
+            continue
+        token = preference.get("push_token")
+        if not is_expo_push_token(token):
+            if token:
+                _deactivate_expo_push_token(preference)
+                invalid_count += 1
+            continue
+        recipients.append((preference, token))
+
+    if not recipients:
+        return {"sent": 0, "failed": 0, "invalid": invalid_count}
+
+    preview = body if len(body) <= 140 else f"{body[:137].rstrip()}..."
+    messages = [
+        {
+            "to": token,
+            "title": "New Announcement from Lolo Aurea",
+            "body": f"{title}: {preview}",
+            "sound": "default",
+            "channelId": "announcements",
+            "data": {
+                "type": "announcement",
+                "announcementId": announcement_id,
+                "url": f"/announcement/{announcement_id}",
+            },
+        }
+        for _, token in recipients
+    ]
+
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if Config.EXPO_ACCESS_TOKEN:
+        headers["Authorization"] = f"Bearer {Config.EXPO_ACCESS_TOKEN}"
+
+    sent_count = 0
+    failed_count = 0
+    for offset in range(0, len(messages), 100):
+        batch = messages[offset:offset + 100]
+        batch_recipients = recipients[offset:offset + 100]
+        try:
+            response = requests.post(
+                "https://exp.host/--/api/v2/push/send",
+                headers=headers,
+                json=batch,
+                timeout=(3, 8),
+            )
+            response.raise_for_status()
+            result = response.json()
+        except (requests.RequestException, ValueError):
+            logger.warning(
+                "Expo push request failed for announcement %s (batch size %s).",
+                announcement_id,
+                len(batch),
+            )
+            failed_count += len(batch)
+            continue
+
+        tickets = result.get("data") if isinstance(result, dict) else None
+        if not isinstance(tickets, list):
+            logger.warning("Expo returned an invalid ticket response for announcement %s.", announcement_id)
+            failed_count += len(batch)
+            continue
+
+        for index, (_, ticket) in enumerate(zip(batch_recipients, tickets)):
+            if not isinstance(ticket, dict) or ticket.get("status") == "error":
+                failed_count += 1
+                details = ticket.get("details") if isinstance(ticket, dict) else {}
+                if isinstance(details, dict) and details.get("error") == "DeviceNotRegistered":
+                    _deactivate_expo_push_token(batch_recipients[index][0])
+                    invalid_count += 1
+            else:
+                sent_count += 1
+        if len(tickets) < len(batch):
+            failed_count += len(batch) - len(tickets)
+
+    logger.info(
+        "Announcement push dispatch completed for %s: accepted=%s failed=%s invalid=%s.",
+        announcement_id,
+        sent_count,
+        failed_count,
+        invalid_count,
+    )
+    return {"sent": sent_count, "failed": failed_count, "invalid": invalid_count}
 
 
 def transaction_update(row, changes, previous):
