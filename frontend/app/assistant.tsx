@@ -624,84 +624,65 @@ export default function AssistantScreen() {
         }
       >
 
-        {/* ═══════════════════════════════════════════════════════════════════ */}
-        {/* HEADER                                                              */}
-        {/* ═══════════════════════════════════════════════════════════════════ */}
-
-        <View style={styles.header}>
-
-                    <TouchableOpacity
-            style={[
-              styles.micButton,
-              !handsFree && styles.micButtonActive, // red = muted
-            ]}
-            onPress={handleToggleListening}
-            accessibilityLabel={
-              handsFree
-                ? 'I-mute ang mikropono'
-                : 'I-unmute ang mikropono'
-            }
-          >
-            <Ionicons
-              name={handsFree ? 'mic' : 'mic-off'}
-              size={26}
-              color="#FFFFFF"
-            />
-          </TouchableOpacity>
-
-          <View style={styles.headerTitles}>
-
-            <View style={styles.headerTitleRow}>
-
-              <Text style={styles.headerTitle}>
-                Lolo Pat
-              </Text>
-
-              <View style={styles.barongTag}>
-                <Text style={styles.barongTagText}>
-                  🇵🇭 3D BARONG COMPANION
-                </Text>
-              </View>
-
-            </View>
-
-            <Text style={styles.headerSubtitle}>
-              Pasalitang Gabay para sa Senior Citizen ng Pateros
-            </Text>
-
-          </View>
-
-          <TouchableOpacity
-            style={styles.memoriesBtn}
-            onPress={() => {
-              speechEngine.stop();
-              router.push('/memories' as any);
-            }}
-            accessibilityLabel="Tingnan ang mga Alaala ni Lolo"
-          >
-            <Ionicons
-              name="book-outline"
-              size={20}
-              color="#C4892E"
-            />
-
-            <Text style={styles.memoriesBtnText}>
-              Alaala
-            </Text>
-          </TouchableOpacity>
-
-        </View>
-
-        {/* ═══════════════════════════════════════════════════════════════════ */}
-        {/* BODY                                                                */}
-        {/* ═══════════════════════════════════════════════════════════════════ */}
-
         <ScrollView
           ref={scrollViewRef}
           style={styles.scrollBody}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
+
+          {/* ═══════════════════════════════════════════════════════════════════ */}
+          {/* HEADER                                                              */}
+          {/* ═══════════════════════════════════════════════════════════════════ */}
+
+          <View style={styles.headerArea}>
+            <View style={styles.headerButtonRow}>
+              <TouchableOpacity
+                style={styles.backButton}
+                onPress={() => router.back()}
+                accessibilityLabel="Bumalik"
+              >
+                <Ionicons name="arrow-back" size={18} color="#1F5C3E" />
+                <Text style={styles.backButtonText}>Bumalik</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.memoriesBtn}
+                onPress={() => {
+                  speechEngine.stop();
+                  router.push('/memories' as any);
+                }}
+                accessibilityLabel="Tingnan ang mga Alaala ni Lolo"
+              >
+                <Ionicons
+                  name="book-outline"
+                  size={20}
+                  color="#1F5C3E"
+                />
+                <Text style={styles.memoriesBtnText}>
+                  Alaala
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.headerCard}>
+              <View style={styles.headerCopy}>
+                <Text style={styles.headerEyebrow}>
+                  3D AI SENIOR COMPANION
+                </Text>
+                <Text style={styles.headerTitle}>
+                  Lolo Pat
+                </Text>
+                <Text style={styles.headerSubtitle}>
+                  Pasalitang gabay para sa senior citizens ng Pateros.
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* ═══════════════════════════════════════════════════════════════════ */}
+          {/* BODY                                                                */}
+          {/* ═══════════════════════════════════════════════════════════════════ */}
 
           <View
             style={[
@@ -1068,73 +1049,86 @@ const styles = StyleSheet.create({
   // HEADER
   // ─────────────────────────────────────────────────────────────────────────
 
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  headerArea: {
+    width: '100%',
+    maxWidth: 980,
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E4EAE0',
-    gap: 12,
+    paddingTop: 12,
+    paddingBottom: 4,
+    alignSelf: 'center',
   },
 
-  headerBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#EEF4EF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  headerTitles: {
-    flex: 1,
-  },
-
-  headerTitleRow: {
+  backButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
+    backgroundColor: '#DDF3E4',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 18,
+  },
+
+  headerButtonRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 12,
+  },
+
+  backButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#1F5C3E',
+  },
+
+  headerCard: {
+    width: '100%',
+    minHeight: 190,
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    paddingHorizontal: 24,
+    paddingVertical: 24,
+    backgroundColor: '#1F5C3E',
+    borderRadius: 28,
+  },
+
+  headerCopy: {
+    width: '100%',
+    flexShrink: 1,
+  },
+
+  headerEyebrow: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.4,
+    color: '#CDEBD5',
+    marginBottom: 10,
   },
 
   headerTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#132018',
-    letterSpacing: 0.2,
-  },
-
-  barongTag: {
-    backgroundColor: '#FDF7EB',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#E8D5B5',
-  },
-
-  barongTagText: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    color: '#7E5417',
-    letterSpacing: 0.5,
+    fontFamily: 'FraunTitle',
+    fontSize: 38,
+    lineHeight: 44,
+    color: '#FFFFFF',
   },
 
   headerSubtitle: {
-    fontSize: 12.5,
-    color: '#5B7064',
-    fontWeight: '500',
-    marginTop: 2,
+    fontFamily: 'InterBody',
+    fontSize: 17,
+    lineHeight: 24,
+    color: '#CDEBD5',
+    marginTop: 7,
+    width: '100%',
+    flexShrink: 1,
+    maxWidth: 520,
   },
 
   memoriesBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#FCF8ED',
-    borderWidth: 1,
-    borderColor: '#E8D5B5',
+    backgroundColor: '#DDF3E4',
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 16,
@@ -1143,7 +1137,7 @@ const styles = StyleSheet.create({
   memoriesBtnText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#92400E',
+    color: '#1F5C3E',
   },
 
   // ─────────────────────────────────────────────────────────────────────────
