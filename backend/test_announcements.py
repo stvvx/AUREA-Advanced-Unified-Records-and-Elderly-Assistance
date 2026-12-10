@@ -39,6 +39,7 @@ class AnnouncementTests(unittest.TestCase):
         response = self.client.get("/api/announcements")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["announcements"], [{"id": "published"}])
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
 
     @patch.object(backend, "supabase_rest", return_value=[{
         "id": "published-id", "title": "Clinic hours", "body": "Open at 9 AM.",

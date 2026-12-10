@@ -3549,7 +3549,9 @@ def announcements():
                     except ValueError:
                         pass
                 visible.append(row)
-            return jsonify({"announcements": visible}), 200
+            response = jsonify({"announcements": visible})
+            response.headers["Cache-Control"] = "no-store"
+            return response, 200
         except RuntimeError as exc:
             app.logger.error("Could not load announcements from Supabase: %s", exc)
             return jsonify({"message": str(exc)}), 503

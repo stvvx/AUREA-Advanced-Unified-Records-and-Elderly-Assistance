@@ -4,6 +4,8 @@ import React from 'react';
 import {
   View,
   ActivityIndicator,
+  AppState,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   StatusBar,
@@ -247,12 +249,15 @@ export default function DashboardScreen() {
   const [showAllBarangayPopulation, setShowAllBarangayPopulation] = React.useState(false);
   const [unreadChatCount, setUnreadChatCount] = React.useState(0);
   const [announcementsData, setAnnouncementsData] = React.useState<Announcement[]>([]);
+  const [refreshingAnnouncements, setRefreshingAnnouncements] = React.useState(false);
   const [appNotifications, setAppNotifications] = React.useState<any[]>([]);
   const [reviewOpen, setReviewOpen] = React.useState(false);
   const [reviewRating, setReviewRating] = React.useState(0);
   const [reviewComments, setReviewComments] = React.useState('');
   const [reviewSaving, setReviewSaving] = React.useState(false);
   const [dashboardProfile, setDashboardProfile] = React.useState<any>(null);
+  const announcementsRequest = React.useRef<AbortController | null>(null);
+  const announcementsScreenFocused = React.useRef(false);
   const displayedUnreadChatCount = user?.id ? unreadChatCount : 0;
   useFocusEffect(React.useCallback(() => {
     let active = true;
@@ -325,22 +330,68 @@ export default function DashboardScreen() {
   const showToast = (message: string, type: 'success' | 'error' = 'success') =>
     setToast({ visible: true, message, type });
 
-  React.useEffect(() => {
-    let active = true;
-    fetch(`${apiBase()}/api/announcements`)
-      .then(async (response) => {
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.message || 'Announcements are unavailable.');
-        return data;
-      })
-      .then((data) => {
-        if (active) setAnnouncementsData(data.announcements || []);
-      })
-      .catch(() => {
-        if (active) showToast('Announcements are temporarily unavailable.', 'error');
+  const refreshAnnouncements = React.useCallback(async (manual = false) => {
+    if (!announcementsScreenFocused.current || announcementsRequest.current) return;
+
+    const controller = new AbortController();
+    announcementsRequest.current = controller;
+    if (manual) setRefreshingAnnouncements(true);
+
+    try {
+      const response = await fetch(`${apiBase()}/api/announcements`, {
+        signal: controller.signal,
       });
-    return () => { active = false; };
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Announcements are unavailable.');
+
+      const nextAnnouncements: Announcement[] = Array.isArray(data.announcements)
+        ? data.announcements
+        : [];
+      if (!controller.signal.aborted && announcementsScreenFocused.current) {
+        setAnnouncementsData((current) => {
+          const unchanged = current.length === nextAnnouncements.length
+            && current.every((item, index) => {
+              const next = nextAnnouncements[index];
+              return item.id === next.id
+                && item.title === next.title
+                && item.body === next.body
+                && item.image_url === next.image_url;
+            });
+          return unchanged ? current : nextAnnouncements;
+        });
+      }
+    } catch {
+      if (!controller.signal.aborted && announcementsScreenFocused.current) {
+        setToast({ visible: true, message: 'Announcements are temporarily unavailable.', type: 'error' });
+      }
+    } finally {
+      if (announcementsRequest.current === controller) {
+        announcementsRequest.current = null;
+        if (manual) setRefreshingAnnouncements(false);
+      }
+    }
   }, []);
+
+  useFocusEffect(React.useCallback(() => {
+    announcementsScreenFocused.current = true;
+    setRefreshingAnnouncements(false);
+    void refreshAnnouncements();
+
+    const poll = setInterval(() => {
+      if (AppState.currentState === 'active') void refreshAnnouncements();
+    }, 60_000);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshAnnouncements();
+    });
+
+    return () => {
+      announcementsScreenFocused.current = false;
+      clearInterval(poll);
+      appStateSubscription.remove();
+      announcementsRequest.current?.abort();
+      announcementsRequest.current = null;
+    };
+  }, [refreshAnnouncements]));
 
   const submitReview = async () => {
     if (!user?.token || reviewRating === 0 || !reviewComments.trim()) {
@@ -469,6 +520,14 @@ export default function DashboardScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => setMenuOpen(false)}
+        refreshControl={Platform.OS === 'web' ? undefined : (
+          <RefreshControl
+            refreshing={refreshingAnnouncements}
+            onRefresh={() => { void refreshAnnouncements(true); }}
+            tintColor={C.primary}
+            colors={[C.primary]}
+          />
+        )}
       >
         <View
           style={[
