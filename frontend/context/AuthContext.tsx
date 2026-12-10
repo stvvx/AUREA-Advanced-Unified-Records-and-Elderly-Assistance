@@ -142,15 +142,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void registerPushToken().catch((error) => {
       if (__DEV__) console.warn('[Notifications] Push registration unavailable:', error);
     });
-    const tokenListener = Notifications.addPushTokenListener((devicePushToken) => {
-      void registerPushToken(devicePushToken).catch((error) => {
-        if (__DEV__) console.warn('[Notifications] Push token refresh failed:', error);
+    let removeTokenListener: (() => void) | undefined;
+    try {
+      const tokenListener = Notifications.addPushTokenListener((devicePushToken) => {
+        void registerPushToken(devicePushToken).catch((error) => {
+          if (__DEV__) console.warn('[Notifications] Push token refresh failed:', error);
+        });
       });
-    });
+      removeTokenListener = () => tokenListener.remove();
+    } catch (error) {
+      if (__DEV__) console.warn('[Notifications] Push token refresh listener unavailable:', error);
+    }
 
     return () => {
       active = false;
-      tokenListener.remove();
+      removeTokenListener?.();
     };
   }, [user?.token]);
 

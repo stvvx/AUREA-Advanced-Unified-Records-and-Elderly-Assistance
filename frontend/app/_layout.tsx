@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { LogBox, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { LogBox, Modal, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Stack, usePathname, useRouter } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
@@ -26,14 +26,20 @@ void SplashScreen.preventAutoHideAsync().catch((error: unknown) => {
   console.error('[APP] Could not keep the splash screen visible:', error);
 });
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
+if (Platform.OS !== 'web') {
+  try {
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+        shouldShowBanner: true,
+        shouldShowList: true,
+      }),
+    });
+  } catch (error) {
+    console.error('[APP] Could not initialize native notification presentation:', error);
+  }
+}
 
 // Suppress non-fatal development warnings from blocking the UI
 LogBox.ignoreLogs([
@@ -111,27 +117,59 @@ function AppNavigator() {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    let active = true;
     let lastHandledId: string | null = null;
     const openAnnouncement = (response: Notifications.NotificationResponse) => {
-      const requestId = response.notification.request.identifier;
-      if (requestId === lastHandledId) return;
-      const data = response.notification.request.content.data;
-      const announcementId = data?.announcementId;
-      if (typeof announcementId !== 'string' || !announcementId) return;
-      lastHandledId = requestId;
-      router.push({
-        pathname: '/announcement/[id]',
-        params: { id: announcementId },
-      });
-      Notifications.clearLastNotificationResponse();
+      if (!active) return;
+      try {
+        const requestId = response.notification.request.identifier;
+        if (requestId === lastHandledId) return;
+        lastHandledId = requestId;
+        const announcementId = response.notification.request.content.data?.announcementId;
+        if (typeof announcementId === 'string' && announcementId) {
+          router.push({
+            pathname: '/announcement/[id]',
+            params: { id: announcementId },
+          });
+        }
+      } catch (error) {
+        console.error('[APP] Could not handle notification response:', error);
+      } finally {
+        try {
+          Notifications.clearLastNotificationResponse();
+        } catch (error) {
+          console.error('[APP] Could not clear the handled notification response:', error);
+        }
+      }
     };
 
-    const lastResponse = Notifications.getLastNotificationResponse();
-    if (lastResponse) openAnnouncement(lastResponse);
-    const subscription = Notifications.addNotificationResponseReceivedListener(
-      openAnnouncement
-    );
-    return () => subscription.remove();
+    let removeResponseListener: (() => void) | undefined;
+    try {
+      const lastResponse = Notifications.getLastNotificationResponse();
+      if (lastResponse) openAnnouncement(lastResponse);
+    } catch (error) {
+      console.error('[APP] Could not read the last notification response:', error);
+    }
+
+    try {
+      const subscription = Notifications.addNotificationResponseReceivedListener(
+        openAnnouncement
+      );
+      removeResponseListener = () => subscription.remove();
+    } catch (error) {
+      console.error('[APP] Could not register the notification response listener:', error);
+    }
+
+    return () => {
+      active = false;
+      try {
+        removeResponseListener?.();
+      } catch (error) {
+        console.error('[APP] Could not remove the notification response listener:', error);
+      }
+    };
   }, [router]);
 
   const sidebarRole = role === 'osca admin' || role === 'super admin' || role === 'med admin' || role === 'health center' ? role : null;
