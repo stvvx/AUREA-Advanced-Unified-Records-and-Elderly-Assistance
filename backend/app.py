@@ -27,7 +27,7 @@ import assistant_service
 from routes import register_lolo_routes
 from services.senior_categories import SENIOR_CATEGORIES
 from services.senior_profiles import with_senior_fields, income_source_patch
-from services import checkup_appointments, emergency_reports, financial_assistance, osca_transfer_applications, philhealth_applications, philhealth_pmrf_pdf, physical_ids, purchase_booklet_applications, social_pension_applications
+from services import checkup_appointments, emergency_reports, financial_assistance, osca_transfer_applications, philhealth_applications, philhealth_pmrf_pdf, physical_ids, purchase_booklet_applications
 from services.senior_eligibility import senior_service_eligibility_message
 from services.service_records import fetch_all as fetch_service_rows, service_records
 from services.psa_population import get_population
@@ -380,7 +380,7 @@ def add_cors(response):
         "GET, POST, PUT, PATCH, DELETE, OPTIONS"
     )
     response.headers["Access-Control-Max-Age"] = "86400"
-    if request.path.startswith(("/api/physical-id", "/api/philhealth", "/api/social-pension", "/api/purchase-booklet", "/api/osca-transfer", "/api/checkup-appointments", "/api/emergency-reports", "/api/financial-assistance")):
+    if request.path.startswith(("/api/physical-id", "/api/philhealth", "/api/purchase-booklet", "/api/osca-transfer", "/api/checkup-appointments", "/api/emergency-reports", "/api/financial-assistance")):
         response.headers["Cache-Control"] = "no-store"
 
     return response
@@ -1895,12 +1895,11 @@ def staff_checkup_appointments(appointment_id):
 OSCA_DOCUMENT_SERVICES = {
     "physical-id": (physical_ids, ("Pending", "Ready for pickup"), None),
     "philhealth": (philhealth_applications, ("Pending", "Endorsed"), "coverage"),
-    "social-pension": (social_pension_applications, ("Pending", "Endorsed", "Approved"), "social-pension"),
     "purchase-booklet": (purchase_booklet_applications, ("Pending", "Ready for pickup"), None),
     "osca-transfer": (osca_transfer_applications, ("Pending", "Ready for pickup", "Released"), "transfer"),
     "financial-assistance": (financial_assistance, ("Pending", "Endorsed", "Ready for pickup"), None),
 }
-OSCA_DOCUMENT_ROUTE = '/api/<any("physical-id",philhealth,"social-pension","purchase-booklet","osca-transfer","financial-assistance"):service>'
+OSCA_DOCUMENT_ROUTE = '/api/<any("physical-id",philhealth,"purchase-booklet","osca-transfer","financial-assistance"):service>'
 
 
 @app.route(OSCA_DOCUMENT_ROUTE, methods=["GET", "POST", "OPTIONS"])
@@ -1925,7 +1924,7 @@ def osca_document_application(service):
     if not isinstance(representative, str) or len(representative) > 160:
         return jsonify({"message": "Ilagay ang pangalan ng immediate family member na pinapayagan mong mag-apply."}), 400
     representative = representative.strip()
-    if service in {"social-pension", "financial-assistance"} and representative:
+    if service == "financial-assistance" and representative:
         return jsonify({"message": "Gamitin ang sariling account ng applicant para i-submit ito."}), 400
     represented = data.get("represented") == "true" if request.method == "GET" else bool(representative)
     if service == "physical-id":
@@ -1939,9 +1938,7 @@ def osca_document_application(service):
             app.logger.exception("Physical ID application could not load the senior's PSA birth certificate")
             return jsonify({"message": "Hindi ma-load ang PSA birth certificate sa senior profile. Subukan ulit."}), 503
         profile["birthcert"] = senior_rows[0].get("birth_certificate") if senior_rows else None
-    if service == "social-pension":
-        requirements, reused = social_pension_applications.requirement_check(profile)
-    elif service == "philhealth":
+    if service == "philhealth":
         requirements, reused = philhealth_applications.requirement_check(profile, represented)
     elif service == "purchase-booklet":
         requirements, reused = purchase_booklet_applications.requirement_check(profile, represented)
@@ -2076,7 +2073,7 @@ def osca_document_application(service):
         applicant = physical_ids.applicant_snapshot(profile, representative)
         if service != "physical-id":
             applicant.pop("signature", None)
-        if service in {"social-pension", "philhealth"}:
+        if service == "philhealth":
             applicant["indigency_declared"] = True
         if service == "philhealth":
             applicant.pop("philhealthForm", None)
@@ -3275,7 +3272,6 @@ def admin_transactions():
             "birthday": ("octogenarian_benefit_applications", "id,benefit_type,benefit_status,validation_status,created_at"),
             "physical_id": ("physical_id_applications", "id,request_type,status,created_at"),
             "philhealth": ("philhealth_applications", "id,request_type,status,created_at"),
-            "social_pension": ("social_pension_applications", "id,request_type,status,created_at"),
             "purchase_booklet": ("purchase_booklet_applications", "id,request_type,status,created_at"),
             "osca_transfer": ("osca_transfer_applications", "id,request_type,status,created_at"),
             "financial_assistance": ("financial_assistance_applications", "id,request_type,status,created_at"),

@@ -480,12 +480,7 @@ export default function DashboardScreen() {
 
   const announcements = announcementsData.length ? announcementsData.map((item) => (
     <View key={item.id} style={s.announceCard}>
-      <View style={s.announceThumbWrap}>
-        {item.image_url
-          ? <Image source={{ uri: item.image_url }} style={s.announceImage} resizeMode="cover" />
-          : <Image source={PATEROS_LOGO} style={s.announceThumb} resizeMode="contain" />}
-      </View>
-      <View style={{ flex: 1 }}>
+      <View>
         <View style={s.announceTag}>
           <Ionicons name="megaphone" size={11} color={C.goldDark} />
           <Text style={s.announceTagText}>Announcement</Text>
@@ -493,9 +488,17 @@ export default function DashboardScreen() {
         <Text style={s.announceTitle}>{item.title}</Text>
         <Text style={s.announceText}>{item.body}</Text>
       </View>
+      <View style={s.announceImageFrame}>
+        <Image
+          source={item.image_url ? { uri: item.image_url } : PATEROS_LOGO}
+          style={item.image_url ? s.announceImage : s.announceFallbackImage}
+          resizeMode={item.image_url ? 'cover' : 'contain'}
+          accessibilityLabel={item.image_url ? 'Announcement image' : 'Pateros logo'}
+        />
+      </View>
     </View>
   )) : (
-    <View style={s.announceCard}>
+    <View style={[s.announceCard, s.announceEmptyCard]}>
       <View style={s.announceThumbWrap}><Image source={PATEROS_LOGO} style={s.announceThumb} resizeMode="contain" /></View>
       <View style={{ flex: 1 }}>
         <Text style={s.announceTitle}>No announcements yet</Text>
@@ -876,32 +879,6 @@ export default function DashboardScreen() {
           </View>
 
           <TouchableOpacity
-            style={[s.aiCard, s.emergencyCard, webPointer]}
-            onPress={() => openBenefit(emergencyBenefit.id)}
-            activeOpacity={0.88}
-            accessibilityRole="button"
-            accessibilityLabel="Emergency"
-          >
-            <LinearGradient
-              colors={dark ? ['#472922', '#2E211D'] : [emergencyBenefit.bg, '#FFF8F6']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={s.aiCardGrad}
-            >
-              <View style={[s.aiIconWrap, s.emergencyAccent]}>
-                <Ionicons name="warning" size={28} color={C.white} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[s.aiTitle, s.emergencyTitle]}>{emergencyBenefit.label}</Text>
-                <Text style={[s.aiDesc, s.emergencyDesc]}>Tumawag sa 911 o mag-save ng report para sa OSCA follow-up.</Text>
-              </View>
-              <View style={[s.aiArrow, s.emergencyAccent]}>
-                <Ionicons name="arrow-forward" size={18} color={C.white} />
-              </View>
-            </LinearGradient>
-          </TouchableOpacity>
-
-          <TouchableOpacity
             style={[s.aiCard, s.forumCard, webPointer]}
             onPress={() => router.push('/forum')}
             activeOpacity={0.88}
@@ -965,7 +942,7 @@ export default function DashboardScreen() {
                 </TouchableOpacity>
 
                 <View style={s.serviceGrid}>
-                  {BENEFIT_ITEMS.filter((item) => item.id !== emergencyBenefit.id).map((item) => (
+                  {BENEFIT_ITEMS.map((item) => (
                     <View key={item.label} style={{ width: tileWidthPct, padding: sp(1.5) }}>
                       <TouchableOpacity
                         style={[s.serviceItem, webPointer]}
@@ -1468,10 +1445,6 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     backgroundColor: C.ai,
     alignItems: 'center', justifyContent: 'center',
   },
-  emergencyCard: { borderColor: '#F2C7BC', ...shadow(C.danger, 0.12, 12, 4) },
-  emergencyAccent: { backgroundColor: dark ? '#9D402E' : C.danger },
-  emergencyTitle: { color: dark ? '#FFD1C8' : '#702B1D' },
-  emergencyDesc: { color: dark ? '#E6BCB3' : '#70473F' },
   forumCard: { borderColor: '#C1DDCB', ...shadow(C.primary, 0.12, 12, 4) },
   forumAccent: { backgroundColor: C.primary },
   forumTitle: { color: dark ? C.accent : C.primaryDark },
@@ -1507,7 +1480,7 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
 
   // Announcements
   announceCard: {
-    flexDirection: 'row', gap: 14,
+    flexDirection: 'column', gap: 14,
     backgroundColor: C.card, borderRadius: 20,
     padding: sp(3.5), marginBottom: sp(6),
     borderWidth: 1, borderColor: C.line,
@@ -1519,7 +1492,15 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     alignItems: 'center', justifyContent: 'center',
   },
   announceThumb: { width: 60, height: 60 },
-  announceImage: { width: 76, height: 76, borderRadius: 16 },
+  announceEmptyCard: { flexDirection: 'row', alignItems: 'center' },
+  announceImageFrame: {
+    width: '100%', aspectRatio: 16 / 9, maxHeight: 220,
+    borderRadius: 14, overflow: 'hidden',
+    backgroundColor: C.lineSoft,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  announceImage: { width: '100%', height: '100%' },
+  announceFallbackImage: { width: 88, height: 88 },
   announceTag: {
     alignSelf: 'flex-start',
     flexDirection: 'row', alignItems: 'center', gap: 4,

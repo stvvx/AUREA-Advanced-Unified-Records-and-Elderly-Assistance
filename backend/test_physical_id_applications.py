@@ -184,42 +184,6 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
         self.assertEqual(rest.call_args_list[1].args, ("PATCH", "philhealth_applications"))
 
     @patch.object(backend, "supabase_rest")
-    def test_social_pension_reuses_osca_id_and_portrait(self, rest):
-        self.profile["oscaIdNumber"] = "AG-0007"
-        rest.side_effect = [[], [{"status": "Pending"}]]
-        response = self.client.post("/api/social-pension", json={
-            "confirmed": True, "attachments": {"pension_intake": self.photo, "indigency_certificate": self.photo},
-        })
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(rest.call_args.args, ("POST", "social_pension_applications"))
-        payload = rest.call_args.kwargs["payload"]
-        self.assertEqual(payload["attachments"]["senior_id"], {"onFile": "AG-0007"})
-        self.assertEqual(payload["attachments"]["portrait"], {"onFile": self.profile["avatarUrl"]})
-
-    @patch.object(backend, "supabase_rest", return_value=[])
-    def test_social_pension_checks_age_and_requires_indigency_certificate(self, rest):
-        self.profile["oscaIdNumber"] = "AG-0007"
-        data = {"confirmed": True, "attachments": {"pension_intake": self.photo}}
-        response = self.client.post("/api/social-pension", json=data)
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("Certificate of Indigency", response.json["message"])
-        self.profile["dob"] = "2000-01-01"
-        response = self.client.post("/api/social-pension", json=data)
-        self.assertEqual(response.status_code, 403)
-        self.assertIn("edad 60", response.json["message"])
-        self.assertTrue(all(call.args[0] == "GET" for call in rest.call_args_list))
-
-    @patch.object(backend, "supabase_rest")
-    def test_social_pension_can_record_approval_only_after_endorsement(self, rest):
-        self.profile["role"] = "osca admin"
-        path = "/api/social-pension/admin/987aa56d-fa9d-4dca-9984-90adcf96620c"
-        decision = {"status": "Approved", "note": "Confirmed on the DSWD-NCR approved list."}
-        rest.side_effect = [[{"status": "Pending"}], [{"status": "Endorsed"}], [], [{"status": "Approved"}]]
-        self.assertEqual(self.client.patch(path, json=decision).status_code, 409)
-        self.assertEqual(self.client.patch(path, json=decision).status_code, 200)
-        self.assertEqual(rest.call_args_list[2].kwargs["params"]["status"], "eq.Endorsed")
-
-    @patch.object(backend, "supabase_rest")
     def test_purchase_booklet_reuses_osca_id_without_extras(self, rest):
         self.profile["oscaIdNumber"] = "AG-0007"
         self.profile["signature"] = None

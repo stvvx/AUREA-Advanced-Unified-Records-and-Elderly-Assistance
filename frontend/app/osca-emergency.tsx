@@ -1,11 +1,17 @@
-import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Linking, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useMemo, useState } from 'react';
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Text, TextInput } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { PhysicalIdButton, usePhysicalIdStyles } from '../components/PhysicalIdControls';
 import { useAuth } from '../context/AuthContext';
 import { emergencyReportTime, emergencyRequest, emergencyStatus, type EmergencyReport } from '../services/emergencyApi';
+
+/* ---------- Types ---------- */
+type Status = EmergencyReport['status'];
+
+type Attachment = { name: string; mimeType: string; url: string };
 
 type Detail = EmergencyReport & {
   details: {
@@ -18,41 +24,96 @@ type Detail = EmergencyReport & {
     registered_address?: string;
     latitude?: number;
     longitude?: number;
-    attachments?: { name: string; mimeType: string; url: string }[];
+    attachments?: Attachment[];
   };
 };
-type Queue = { reports: EmergencyReport[]; hasMore: boolean; categories: Record<string, string> };
-const EMERGENCY_STATUSES: EmergencyReport['status'][] = [
-  'Acknowledged',
-  'In Progress',
-  'Referred',
-  'Resolved',
-  'Closed',
-];
 
+type Queue = { reports: EmergencyReport[]; hasMore: boolean; categories: Record<string, string> };
+
+/** Everything the staff member can edit, grouped into one object. */
+type Draft = { status: Status; referredTo: string; note: string };
+
+/** One display row in the detail view. Rows with no value are dropped. */
+type Row = { key: string; label?: string; value?: string; selectable?: boolean };
+type DetailSection = { title: string; rows: Row[] };
+
+/* ---------- Constants ---------- */
+const PAGE_SIZE = 25;
+const STAFF_ROLES: ReadonlySet<string> = new Set(['osca admin', 'med admin', 'health center']);
+const EMERGENCY_STATUSES = ['Acknowledged', 'In Progress', 'Referred', 'Resolved', 'Closed'] as const satisfies readonly Status[];
+const EMPTY_DRAFT: Draft = { status: 'Acknowledged', referredTo: '', note: '' };
+const FALLBACK_CATEGORY = 'Emergency report';
+
+/* ---------- Pure helpers (derived data, no component state) ---------- */
+function isStaff(role?: string | null) {
+  return STAFF_ROLES.has(role?.trim().toLowerCase() ?? '');
+}
+
+function toDraft(report: Detail): Draft {
+  return { status: report.status, referredTo: report.referred_to ?? '', note: '' };
+}
+
+function canSave({ status, referredTo, note }: Draft) {
+  if (status === 'Referred' && !referredTo.trim()) return false;
+  if (status === 'Closed' && !note.trim()) return false;
+  return true;
+}
+
+function buildRows(report: Detail): Row[] {
+  const d = report.details;
+  const hasGps = typeof d.latitude === 'number' && typeof d.longitude === 'number';
+  const rows: Row[] = [
+    { key: 'ref', label: 'Reference', value: report.id, selectable: true },
+    { key: 'time', label: 'Submitted', value: emergencyReportTime(report.created_at) },
+    { key: 'reporter', label: 'Nag-report', value: d.reporter },
+    { key: 'location', label: 'Lokasyon', value: d.location, selectable: true },
+    { key: 'contact', label: 'Contact', value: d.contact, selectable: true },
+    { key: 'regContact', label: 'Registered contact', value: d.registered_contact, selectable: true },
+    { key: 'regAddress', label: 'Registered address', value: d.registered_address, selectable: true },
+    { key: 'gps', label: 'GPS coordinates', value: hasGps ? `${d.latitude!.toFixed(6)}, ${d.longitude!.toFixed(6)}` : undefined, selectable: true },
+    { key: 'referral', label: 'Referral', value: report.referred_to },
+    { key: 'lastNote', label: 'Huling note', value: report.review_note },
+  ];
+  return rows.filter((row) => !!row.value);
+}
+
+function groupRows(rows: Row[]): DetailSection[] {
+  const groups: DetailSection[] = [
+    { title: 'Report information', rows: rows.filter((row) => ['ref', 'time', 'reporter'].includes(row.key)) },
+    { title: 'Incident location', rows: rows.filter((row) => ['location', 'gps'].includes(row.key)) },
+    { title: 'Contact information', rows: rows.filter((row) => ['contact', 'regContact', 'regAddress'].includes(row.key)) },
+    { title: 'Case history', rows: rows.filter((row) => ['referral', 'lastNote'].includes(row.key)) },
+  ];
+  return groups.filter((group) => group.rows.length > 0);
+}
+
+/* ---------- Screen ---------- */
 export default function OscaEmergencyScreen() {
   const { user } = useAuth();
-  return (
-    <EmergencyQueue
-      key={user?.id}
-      token={['osca admin', 'med admin', 'health center'].includes(user?.role?.trim().toLowerCase() ?? '')
-        ? user?.token
-        : undefined}
-    />
-  );
+  return <EmergencyQueue key={user?.id} token={isStaff(user?.role) ? user?.token : undefined} />;
 }
 
 function EmergencyQueue({ token }: { token?: string }) {
   const s = usePhysicalIdStyles();
-  const router = useRouter();
+
+  // List state: offset + refreshKey replace the old `{ offset }` object that was
+  // re-created just to force a refetch.
+  const [offset, setOffset] = useState(0);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [queue, setQueue] = useState<Queue | null>(null);
-  const [page, setPage] = useState({ offset: 0 });
+
+  // Detail state: draft is one object instead of three loose useStates.
   const [selected, setSelected] = useState<Detail | null>(null);
-  const [selectedStatus, setSelectedStatus] = useState<EmergencyReport['status']>('Acknowledged');
-  const [referredTo, setReferredTo] = useState('');
-  const [note, setNote] = useState('');
+  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const patchDraft = (patch: Partial<Draft>) => setDraft((prev) => ({ ...prev, ...patch }));
+  const reload = (nextOffset = 0) => {
+    setOffset(nextOffset);
+    setRefreshKey((k) => k + 1);
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -61,7 +122,7 @@ function EmergencyQueue({ token }: { token?: string }) {
       setBusy(true);
       setError('');
       setSelected(null);
-      emergencyRequest<Queue>(token, `/staff?offset=${page.offset}`, 'GET', undefined, controller.signal)
+      emergencyRequest<Queue>(token, `/staff?offset=${offset}`, 'GET', undefined, controller.signal)
         .then((result) => {
           if (!controller.signal.aborted) setQueue(result);
         })
@@ -72,8 +133,14 @@ function EmergencyQueue({ token }: { token?: string }) {
           if (!controller.signal.aborted) setBusy(false);
         });
       return () => controller.abort();
-    }, [token, page]),
+    }, [token, offset, refreshKey]),
   );
+
+  // Derived data instead of re-scanning the array inside JSX.
+  const hasNew = useMemo(() => !!queue?.reports.some((r) => r.status === 'Submitted'), [queue]);
+  const rows = useMemo(() => (selected ? buildRows(selected) : []), [selected]);
+  const rowGroups = useMemo(() => groupRows(rows), [rows]);
+  const categoryOf = (key?: string) => (key && queue?.categories[key]) || FALLBACK_CATEGORY;
 
   async function open(id: string) {
     if (!token || busy) return;
@@ -82,9 +149,7 @@ function EmergencyQueue({ token }: { token?: string }) {
     try {
       const result = await emergencyRequest<{ report: Detail }>(token, `/staff/${id}`);
       setSelected(result.report);
-      setSelectedStatus(result.report.status);
-      setReferredTo(result.report.referred_to ?? '');
-      setNote('');
+      setDraft(toDraft(result.report));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Hindi mabuksan ang report.');
     } finally {
@@ -93,17 +158,17 @@ function EmergencyQueue({ token }: { token?: string }) {
   }
 
   async function update() {
-    if (!token || !selected || busy) return;
+    if (!token || !selected || busy || !canSave(draft)) return;
     setBusy(true);
     setError('');
     try {
       await emergencyRequest(token, `/staff/${selected.id}`, 'PATCH', {
-        status: selectedStatus,
-        referred_to: referredTo.trim(),
-        note: note.trim(),
+        status: draft.status,
+        referred_to: draft.referredTo.trim(),
+        note: draft.note.trim(),
       });
       setSelected(null);
-      setPage({ offset: 0 });
+      reload(0);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Hindi ma-update ang report.');
     } finally {
@@ -112,181 +177,154 @@ function EmergencyQueue({ token }: { token?: string }) {
   }
 
   return (
-    <SafeAreaView style={s.screen}>
-      <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-        <PhysicalIdButton
-          label={selected ? 'Bumalik sa listahan' : 'Bumalik'}
-          secondary
-          disabled={busy}
-          onPress={() => {
-            if (selected) {
-              setSelected(null);
-              setError('');
-            } else router.back();
-          }}
-        />
-        <Text style={s.title}>Mga emergency report</Text>
-        {!token && <Text style={s.body}>Para sa OSCA at Health Center staff ang report queue.</Text>}
-        {busy && <ActivityIndicator color="#B3432E" />}
-        {!!error && (
-          <Text style={s.error} accessibilityRole="alert">
-            {error}
-          </Text>
-        )}
-        {token && !selected && (
-          <>
-            <PhysicalIdButton
-              label="I-refresh ang pila"
-              secondary
-              disabled={busy}
-              onPress={() => setPage({ offset: 0 })}
-            />
-            {!!queue?.reports.some((report) => report.status === 'Submitted') && (
-              <View style={styles.alertBanner} accessibilityRole="alert">
-                <Text style={styles.alertBannerText}>🚨 MAY BAGONG EMERGENCY REPORT</Text>
-              </View>
-            )}
-            {queue?.reports.length === 0 && <Text style={s.body}>Walang open na report sa page na ito.</Text>}
-            {queue?.reports.map((report) => (
-              <View key={report.id} style={[s.card, report.status === 'Submitted' && styles.newAlertCard]}>
-                {report.status === 'Submitted' && <Text style={styles.newAlertLabel}>🚨 BAGONG ALERTA</Text>}
-                <Text style={s.heading}>{queue.categories[report.category] ?? 'Emergency report'}</Text>
-                {!!report.reporter && <Text style={s.body}>{report.reporter}</Text>}
-                <Text style={s.body}>{emergencyStatus[report.status]}</Text>
-                {!!report.referred_to && <Text style={s.body}>Referral · {report.referred_to}</Text>}
-                <Text style={s.body}>{emergencyReportTime(report.created_at)}</Text>
-                <PhysicalIdButton label="Basahin ang report" disabled={busy} onPress={() => void open(report.id)} />
-              </View>
-            ))}
-            {page.offset > 0 && (
-              <PhysicalIdButton
-                label="Nakaraang page"
-                secondary
-                disabled={busy}
-                onPress={() => setPage({ offset: page.offset - 25 })}
-              />
-            )}
-            {queue?.hasMore && (
-              <PhysicalIdButton
-                label="Susunod na page"
-                secondary
-                disabled={busy}
-                onPress={() => setPage({ offset: page.offset + 25 })}
-              />
-            )}
-          </>
-        )}
-        {token && selected && (
-          <View style={s.card}>
-            <Text style={s.heading}>{queue?.categories[selected.details.category] ?? 'Emergency report'}</Text>
-            <Text style={s.body}>{emergencyStatus[selected.status]}</Text>
-            <Text selectable style={s.body}>
-              Reference · {selected.id}
-            </Text>
-            <Text style={s.body}>{emergencyReportTime(selected.created_at)}</Text>
-            <Text style={s.body}>Nag-report · {selected.details.reporter}</Text>
-            <Text selectable style={s.body}>
-              Lokasyon · {selected.details.location}
-            </Text>
-            <Text selectable style={s.body}>
-              Contact · {selected.details.contact}
-            </Text>
-            {!!selected.details.registered_contact && (
-              <Text selectable style={s.body}>Registered contact · {selected.details.registered_contact}</Text>
-            )}
-            {!!selected.details.registered_address && (
-              <Text selectable style={s.body}>Registered address · {selected.details.registered_address}</Text>
-            )}
-            {typeof selected.details.latitude === 'number' && typeof selected.details.longitude === 'number' && (
-              <Text selectable style={s.body}>
-                GPS coordinates · {selected.details.latitude.toFixed(6)}, {selected.details.longitude.toFixed(6)}
-              </Text>
-            )}
-            {!!selected.details.description && <Text style={s.body}>{selected.details.description}</Text>}
-            {!!selected.details.attachments?.length && (
-              <>
-                <Text style={s.heading}>Attachments</Text>
-                {selected.details.attachments.map((attachment) => (
-                  <TouchableOpacity
-                    key={attachment.url}
-                    accessibilityRole="link"
-                    onPress={() => {
-                      void Linking.openURL(attachment.url).catch(() => setError('Hindi mabuksan ang attachment.'));
-                    }}
-                    style={styles.attachmentLink}
-                  >
-                    <Text style={styles.attachmentLinkText}>
-                      {attachment.mimeType.startsWith('audio/') ? '♫' : '▧'}  {attachment.name}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </>
-            )}
-            {!!selected.referred_to && <Text style={s.body}>Referral · {selected.referred_to}</Text>}
-            {!!selected.review_note && <Text style={s.body}>Huling note · {selected.review_note}</Text>}
-            <Text style={s.heading}>I-update ang kaso</Text>
-            {EMERGENCY_STATUSES.map((status) => (
-              <TouchableOpacity
-                key={status}
-                style={[styles.statusChoice, selectedStatus === status && styles.statusChoiceSelected]}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selectedStatus === status }}
-                disabled={busy}
-                onPress={() => setSelectedStatus(status)}
-              >
-                <Text style={[styles.statusChoiceText, selectedStatus === status && styles.statusChoiceTextSelected]}>
-                  {selectedStatus === status ? '●' : '○'}  {status}
-                </Text>
-              </TouchableOpacity>
-            ))}
-            <TextInput
-              style={s.input}
-              value={referredTo}
-              onChangeText={setReferredTo}
-              maxLength={100}
-              editable={!busy}
-              placeholder="Opisina o department na referral-an"
-              accessibilityLabel="Opisina o department na referral-an"
-            />
-            <TextInput
-              style={s.input}
-              value={note}
-              onChangeText={setNote}
-              maxLength={500}
-              multiline
-              editable={!busy}
-              placeholder="Follow-up note para sa resident"
-              accessibilityLabel="Follow-up note para sa resident"
-            />
-            <PhysicalIdButton
-              label="I-save ang update"
-              disabled={busy || (selectedStatus === 'Referred' && !referredTo.trim()) || (selectedStatus === 'Closed' && !note.trim())}
-              onPress={() => void update()}
-            />
+    <SafeAreaView style={styles.screen}>
+      <View style={styles.main}>
+        <View style={styles.topbar}>
+          <View style={styles.headingIcon}><Ionicons name="warning" size={21} color="#F6D17A" /></View>
+          <View style={styles.headingText}>
+            <Text style={styles.eyebrow}>OSCA SERVICES</Text>
+            <Text style={styles.title}>Emergency reports</Text>
+            <Text style={styles.subtitle}>Mga ulat na nangangailangan ng agarang aksyon</Text>
           </View>
-        )}
-      </ScrollView>
+          {token && <Pressable onPress={() => reload(0)} style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Refresh emergency reports" disabled={busy}>
+            <Ionicons name="refresh" size={20} color="#FFFFFF" />
+          </Pressable>}
+        </View>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          {selected && <PhysicalIdButton label="Bumalik sa listahan" secondary disabled={busy} onPress={() => { setSelected(null); setError(''); }} />}
+          {!token && <View style={styles.stateCard}><Ionicons name="lock-closed-outline" size={25} color="#71857A" /><Text style={styles.stateText}>Para sa OSCA at Health Center staff ang report queue.</Text></View>}
+          {busy && <View style={styles.loading}><ActivityIndicator color="#1F5C3E" /><Text style={styles.stateText}>Kinukuha ang mga report...</Text></View>}
+          {!!error && <View style={styles.errorCard} accessibilityRole="alert"><Ionicons name="alert-circle-outline" size={22} color="#B3432E" /><Text style={styles.errorText}>{error}</Text></View>}
+
+          {token && !selected && <>
+            {hasNew && <View style={styles.alertBanner} accessibilityRole="alert"><Ionicons name="alert-circle" size={22} color="#FFFFFF" /><Text style={styles.alertBannerText}>MAY BAGONG EMERGENCY REPORT</Text></View>}
+            {queue?.reports.length === 0 && <View style={styles.stateCard}><Ionicons name="checkmark-circle-outline" size={28} color="#1F5C3E" /><Text style={styles.emptyTitle}>Walang nakabinbing report</Text><Text style={styles.stateText}>Lalabas dito ang mga bagong emergency report.</Text></View>}
+            {queue?.reports.map((report) => {
+              const isNew = report.status === 'Submitted';
+              return <View key={report.id} style={[styles.reportCard, isNew && styles.newAlertCard]}>
+                <View style={styles.cardTop}>
+                  <View style={styles.categoryIcon}><Ionicons name="medical" size={19} color="#1F5C3E" /></View>
+                  <View style={styles.reportHeading}>
+                    {isNew && <Text style={styles.newAlertLabel}>BAGONG ALERTA</Text>}
+                    <Text style={styles.cardTitle}>{categoryOf(report.category)}</Text>
+                  </View>
+                  <View style={[styles.statusPill, isNew && styles.statusPillNew]}><Text style={[styles.statusText, isNew && styles.statusTextNew]}>{emergencyStatus[report.status]}</Text></View>
+                </View>
+                {!!report.reporter && <Text style={styles.reporter}>{report.reporter}</Text>}
+                {!!report.referred_to && <Text style={styles.cardBody}>Referral · {report.referred_to}</Text>}
+                <View style={styles.cardFooter}><Ionicons name="time-outline" size={14} color="#71857A" /><Text style={styles.date}>{emergencyReportTime(report.created_at)}</Text></View>
+                <PhysicalIdButton label="Basahin ang report" disabled={busy} onPress={() => void open(report.id)} />
+              </View>;
+            })}
+            {offset > 0 && <PhysicalIdButton label="Nakaraang page" secondary disabled={busy} onPress={() => setOffset(Math.max(0, offset - PAGE_SIZE))} />}
+            {queue?.hasMore && <PhysicalIdButton label="Susunod na page" secondary disabled={busy} onPress={() => setOffset(offset + PAGE_SIZE)} />}
+          </>}
+
+          {token && selected && <View style={styles.reportCard}>
+            <View style={styles.detailHeader}>
+              <View style={styles.detailTitleGroup}>
+                <View style={styles.categoryIcon}><Ionicons name="medical" size={19} color="#1F5C3E" /></View>
+                <View style={styles.reportHeading}>
+                  <Text style={styles.eyebrowDark}>EMERGENCY REPORT</Text>
+                  <Text style={styles.cardTitle}>{categoryOf(selected.details.category)}</Text>
+                </View>
+              </View>
+              <View style={[styles.statusPill, selected.status === 'Submitted' && styles.statusPillNew]}>
+                <Text style={[styles.statusText, selected.status === 'Submitted' && styles.statusTextNew]}>{emergencyStatus[selected.status]}</Text>
+              </View>
+            </View>
+
+            {rowGroups.map((group) => <View key={group.title} style={styles.detailSection}>
+              <Text style={styles.sectionTitle}>{group.title}</Text>
+              <View style={styles.detailGrid}>
+                {group.rows.map((row) => <View key={row.key} style={styles.detailField}>
+                  {!!row.label && <Text style={styles.detailLabel}>{row.label}</Text>}
+                  <Text selectable={row.selectable} style={styles.detailValue}>{row.value}</Text>
+                </View>)}
+              </View>
+            </View>)}
+            {!!selected.details.description && <View style={styles.detailSection}>
+              <Text style={styles.sectionTitle}>Incident description</Text>
+              <View style={styles.descriptionBox}><Text style={styles.detailValue}>{selected.details.description}</Text></View>
+            </View>}
+
+            {!!selected.details.attachments?.length && <>
+              <View style={styles.detailSection}>
+                <Text style={styles.sectionTitle}>Attachments</Text>
+                {selected.details.attachments.map((a) => <TouchableOpacity key={a.url} accessibilityRole="link" onPress={() => { void Linking.openURL(a.url).catch(() => setError('Hindi mabuksan ang attachment.')); }} style={styles.attachmentLink}>
+                <Text style={styles.attachmentLinkText}>{a.mimeType.startsWith('audio/') ? 'Audio' : 'File'} · {a.name}</Text>
+              </TouchableOpacity>)}
+              </View>
+            </>}
+
+            <View style={styles.detailSection}>
+              <Text style={styles.sectionTitle}>I-update ang kaso</Text>
+              {EMERGENCY_STATUSES.map((status) => {
+              const checked = draft.status === status;
+              return <TouchableOpacity key={status} style={[styles.statusChoice, checked && styles.statusChoiceSelected]} accessibilityRole="radio" accessibilityState={{ checked }} disabled={busy} onPress={() => patchDraft({ status })}>
+                <Ionicons name={checked ? 'radio-button-on' : 'radio-button-off'} size={19} color={checked ? '#1F5C3E' : '#71857A'} />
+                <Text style={[styles.statusChoiceText, checked && styles.statusChoiceTextSelected]}>{status}</Text>
+              </TouchableOpacity>;
+            })}
+            <TextInput style={s.input} value={draft.referredTo} onChangeText={(referredTo) => patchDraft({ referredTo })} maxLength={100} editable={!busy} placeholder="Opisina o department na referral-an" accessibilityLabel="Opisina o department na referral-an" />
+            <TextInput style={s.input} value={draft.note} onChangeText={(note) => patchDraft({ note })} maxLength={500} multiline editable={!busy} placeholder="Follow-up note para sa resident" accessibilityLabel="Follow-up note para sa resident" />
+            <PhysicalIdButton label="I-save ang update" disabled={busy || !canSave(draft)} onPress={() => void update()} />
+            </View>
+          </View>}
+        </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  alertBanner: { backgroundColor: '#B42318', borderRadius: 14, padding: 16 },
-  alertBannerText: { color: '#FFFFFF', fontFamily: 'InterBody', fontSize: 17, fontWeight: '700' },
-  newAlertCard: { borderWidth: 2, borderColor: '#B42318' },
-  newAlertLabel: { color: '#B42318', fontFamily: 'InterBody', fontSize: 16, fontWeight: '800' },
-  statusChoice: {
-    minHeight: 52,
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#B8C8BC',
-    backgroundColor: '#FFFFFF',
-  },
-  statusChoiceSelected: { borderColor: '#1F5C3E', backgroundColor: '#E6F0E5' },
-  statusChoiceText: { color: '#35473B', fontFamily: 'InterBody', fontSize: 17, fontWeight: '600' },
+  screen: { flex: 1, flexDirection: 'row', backgroundColor: '#F2F6F1' },
+  main: { flex: 1, minWidth: 0 },
+  topbar: { minHeight: 112, backgroundColor: '#123724', paddingHorizontal: 22, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  headingIcon: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
+  headingText: { flex: 1 },
+  eyebrow: { color: '#AFD0BB', fontSize: 10, fontWeight: '700', letterSpacing: 1.1 },
+  title: { color: '#FFFFFF', fontSize: 23, fontWeight: '700', marginTop: 2 },
+  subtitle: { color: '#D8E8DE', fontSize: 12, marginTop: 3 },
+  iconButton: { width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
+  content: { width: '100%', maxWidth: 1050, alignSelf: 'center', padding: 22, gap: 16 },
+  alertBanner: { backgroundColor: '#B42318', borderRadius: 14, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  alertBannerText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700', flex: 1 },
+  reportCard: { backgroundColor: '#FFFFFF', borderColor: '#D3DDD6', borderWidth: 1, borderRadius: 16, padding: 18, gap: 12 },
+  newAlertCard: { borderWidth: 1.5, borderColor: '#B42318' },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  categoryIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#DCEFE3', alignItems: 'center', justifyContent: 'center' },
+  reportHeading: { flex: 1, gap: 3 },
+  cardTitle: { color: '#17261E', fontSize: 16, lineHeight: 22, fontWeight: '700' },
+  detailHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: '#E4EAE0' },
+  detailTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  eyebrowDark: { color: '#71857A', fontSize: 10, fontWeight: '700', letterSpacing: 1 },
+  detailSection: { gap: 10, paddingTop: 4 },
+  detailGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  detailField: { flexGrow: 1, flexBasis: '46%', minWidth: 210, gap: 4, padding: 12, borderRadius: 11, backgroundColor: '#F5F8F4' },
+  detailLabel: { color: '#71857A', fontSize: 10, lineHeight: 14, fontWeight: '700', letterSpacing: 0.55, textTransform: 'uppercase' },
+  detailValue: { color: '#24382C', fontSize: 14, lineHeight: 21, flexShrink: 1 },
+  descriptionBox: { padding: 13, borderRadius: 11, backgroundColor: '#F5F8F4' },
+  reporter: { color: '#17261E', fontSize: 14, fontWeight: '600' },
+  cardBody: { color: '#41564A', fontSize: 14, lineHeight: 21 },
+  statusPill: { alignSelf: 'flex-start', backgroundColor: '#E7F1EB', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  statusPillNew: { backgroundColor: '#FCE9E6' },
+  statusText: { color: '#1F5C3E', fontSize: 11, fontWeight: '700' },
+  statusTextNew: { color: '#B42318' },
+  newAlertLabel: { color: '#B42318', fontSize: 11, fontWeight: '800', letterSpacing: 0.6 },
+  cardFooter: { borderTopWidth: 1, borderTopColor: '#E4EAE0', paddingTop: 9, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  date: { color: '#71857A', fontSize: 11, flex: 1 },
+  stateCard: { minHeight: 150, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D3DDD6', borderRadius: 16 },
+  emptyTitle: { color: '#17261E', fontSize: 16, fontWeight: '700' },
+  stateText: { color: '#566A5E', fontSize: 13, textAlign: 'center', lineHeight: 20 },
+  loading: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10, paddingVertical: 12 },
+  errorCard: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 12, backgroundColor: '#FCE9E6' },
+  errorText: { color: '#9C3729', fontSize: 14, flex: 1 },
+  sectionTitle: { color: '#17261E', fontSize: 15, fontWeight: '700' },
+  statusChoice: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: '#D3DDD6', backgroundColor: '#FFFFFF' },
+  statusChoiceSelected: { borderColor: '#1F5C3E', backgroundColor: '#E7F1EB' },
+  statusChoiceText: { color: '#41564A', fontSize: 14, fontWeight: '600' },
   statusChoiceTextSelected: { color: '#1F5C3E', fontWeight: '800' },
-  attachmentLink: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#E6F0E5' },
-  attachmentLinkText: { color: '#1F5C3E', fontFamily: 'InterBody', fontSize: 15, fontWeight: '700' },
+  attachmentLink: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#E7F1EB' },
+  attachmentLinkText: { color: '#1F5C3E', fontSize: 14, fontWeight: '700' },
 });

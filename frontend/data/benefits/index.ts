@@ -6,7 +6,6 @@ import { movieCenterBenefit } from './movie-center';
 import { checkUpBenefit } from './check-up';
 import { emergencyBenefit } from './emergency';
 import { philHealthBenefit } from './philhealth';
-import { socialPensionBenefit } from './social-pension';
 import { purchaseBookletBenefit } from './purchase-booklet';
 import { oscaTransferBenefit } from './osca-transfer';
 import { financialAssistanceBenefit } from './financial-assistance';
@@ -18,7 +17,6 @@ export const ALL_BENEFITS: BenefitDefinition[] = [
   physicalIdBenefit,
   movieCenterBenefit,
   philHealthBenefit,
-  socialPensionBenefit,
   purchaseBookletBenefit,
   oscaTransferBenefit,
   checkUpBenefit,
@@ -31,7 +29,6 @@ export const BENEFITS: BenefitDefinition[] = [
   physicalIdBenefit,
   movieCenterBenefit,
   philHealthBenefit,
-  socialPensionBenefit,
   purchaseBookletBenefit,
   oscaTransferBenefit,
   checkUpBenefit,

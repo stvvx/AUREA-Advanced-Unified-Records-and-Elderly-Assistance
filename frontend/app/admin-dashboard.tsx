@@ -109,7 +109,6 @@ const OSCA_ACTIONS: Action[] = [
   { icon: 'gift',          label: 'Birthday Benefits',   desc: 'Manage benefit distributions',   route: '/osca-birthday-benefits' },
   { icon: 'card',          label: 'ID Requests',         desc: 'Review physical senior citizen ID requests', route: '/osca-physical-id' },
   { icon: 'shield-checkmark', label: 'PhilHealth Coverage', desc: 'Review requests for enrollment assistance', route: '/osca-philhealth' },
-  { icon: 'wallet', label: 'Social Pension', desc: 'Review and track Social Pension applications', route: '/osca-social-pension' },
   { icon: 'cash', label: 'Financial Assistance', desc: 'Review and track AICS referrals', route: '/osca-financial-assistance' },
   { icon: 'book', label: 'Purchase Booklet', desc: 'Review requests for new and replacement booklets', route: '/osca-purchase-booklet' },
   { icon: 'swap-horizontal', label: 'OSCA Transfer', desc: 'Review transfer and membership cancellation requests', route: '/osca-transfer' },
@@ -124,7 +123,6 @@ const PENDING_SERVICE_ROUTES: Record<string, string> = {
   birthday: '/osca-birthday-benefits',
   physical_id: '/osca-physical-id',
   philhealth: '/osca-philhealth',
-  social_pension: '/osca-social-pension',
   purchase_booklet: '/osca-purchase-booklet',
   osca_transfer: '/osca-transfer',
   financial_assistance: '/osca-financial-assistance',
@@ -1454,7 +1452,7 @@ export default function AdminDashboard() {
               {[
                 ['all', 'All services'], ['birthday', 'Birthday benefits'],
                 ['physical_id', 'Physical ID'], ['philhealth', 'PhilHealth'],
-                ['social_pension', 'Social pension'], ['purchase_booklet', 'Booklets'],
+                ['purchase_booklet', 'Booklets'],
                 ['osca_transfer', 'Transfer'], ['financial_assistance', 'Financial assistance'],
                 ['checkup', 'Checkups'], ['emergency', 'Emergency'], ['cinema', 'Movie center'],
               ].map(([key, label]) => {

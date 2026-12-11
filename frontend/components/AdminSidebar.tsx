@@ -15,7 +15,7 @@ type QueueRecord = {
 
 const queueCategoryByService: Record<string, string> = {
   birthday: 'birthday', physical: 'physical_id', philhealth: 'philhealth',
-  social_pension: 'social_pension', financial_assistance: 'financial_assistance',
+  financial_assistance: 'financial_assistance',
   purchase_booklet: 'purchase_booklet', transfer: 'osca_transfer', checkups: 'checkup',
   emergency: 'emergency', cinema: 'cinema',
 };
@@ -44,7 +44,6 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
     { key: 'birthday', label: 'Birthday benefits', icon: 'gift', route: '/osca-birthday-benefits' },
     { key: 'physical', label: 'ID requests', icon: 'card', route: '/osca-physical-id' },
     { key: 'philhealth', label: 'PhilHealth', icon: 'shield-checkmark', route: '/osca-philhealth' },
-    { key: 'social_pension', label: 'Social pension', icon: 'wallet', route: '/osca-social-pension' },
     { key: 'financial_assistance', label: 'Financial assistance', icon: 'cash', route: '/osca-financial-assistance' },
     { key: 'purchase_booklet', label: 'Purchase booklet', icon: 'book', route: '/osca-purchase-booklet' },
     { key: 'transfer', label: 'OSCA transfer', icon: 'swap-horizontal', route: '/osca-transfer' },

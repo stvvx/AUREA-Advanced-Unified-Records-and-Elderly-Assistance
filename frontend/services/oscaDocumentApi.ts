@@ -5,14 +5,13 @@ export const physicalIdTypes = {
   lost: 'Palitan ang nawalang card',
   worn: 'Palitan ang lumang card',
   coverage: 'PhilHealth coverage assistance',
-  'social-pension': 'Social Pension',
   transfer: 'Certificate of Transfer at OSCA membership cancellation',
   medical: 'Medical assistance para sa sarili',
   burial: 'Burial assistance para sa yumaong senior',
 } as const;
 
 export type PhysicalIdType = 'new' | 'lost' | 'worn';
-export type OscaDocumentService = 'physical-id' | 'philhealth' | 'social-pension' | 'purchase-booklet' | 'osca-transfer' | 'financial-assistance';
+export type OscaDocumentService = 'physical-id' | 'philhealth' | 'purchase-booklet' | 'osca-transfer' | 'financial-assistance';
 
 const bookletTypes: Partial<Record<keyof typeof physicalIdTypes, string>> = {
   new: 'Unang Purchase Booklet',

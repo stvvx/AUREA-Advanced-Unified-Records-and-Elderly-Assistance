@@ -78,7 +78,7 @@ const VOICE_TOPICS: SpeechTopic[] = [
     desc: 'Iskedyul ng payout, libreng bakuna, at aktibidad',
     action: 'NAVIGATE_ANNOUNCEMENTS',
     speechText:
-      'Palagi pong mag-antabay sa ating mga anunsyo para sa petsa ng payout ng social pension, libreng bakuna laban sa flu at pulmonya, at mga aktibidad ng OSCA Pateros.',
+      'Palagi pong mag-antabay sa ating mga anunsyo para sa schedule ng payout, libreng bakuna laban sa flu at pulmonya, at mga aktibidad ng OSCA Pateros.',
     emotion: 'neutral',
   },
   {

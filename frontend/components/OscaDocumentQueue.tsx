@@ -18,7 +18,6 @@ const documentLabels: Record<string, string> = {
   birth_certificate: 'Birth certificate',
   pmrf: 'Signed PhilHealth Member Registration Form',
   senior_id: 'Senior Citizen ID',
-  pension_intake: 'Signed DSWD Social Pension intake form',
   indigency_certificate: 'Barangay Certificate of Indigency',
   transfer_residency: 'Barangay Certificate from the new barangay',
   indigency_clearance: 'Barangay Indigency Clearance',
@@ -103,7 +102,6 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
   const { user } = useAuth();
   const token = user?.token;
   const isPhilHealth = service === 'philhealth';
-  const isSocialPension = service === 'social-pension';
   const isTransfer = service === 'osca-transfer';
   const isFinancialAssistance = service === 'financial-assistance';
   const [applications, setApplications] = useState<OscaDocumentApplication[]>([]);
@@ -143,7 +141,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
       const { application } = await oscaDocumentRequest<{ application: ApplicationDetail }>(token, service, `/admin/${id}`);
       setSelected(application);
       setShowForm(false);
-      setNote(isSocialPension || isFinancialAssistance ? '' : application.review_note ?? '');
+      setNote(isFinancialAssistance ? '' : application.review_note ?? '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load this request.');
     } finally {
@@ -270,7 +268,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
               </View>
             </View>
 
-            {(isSocialPension || isFinancialAssistance) && selected.review_note && (
+            {isFinancialAssistance && selected.review_note && (
               <Callout icon="chatbox-ellipses-outline" tone="info">{selected.review_note}</Callout>
             )}
 
@@ -373,7 +371,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
               editable={!loading}
               placeholderTextColor="#71857A"
               accessibilityLabel="Note to applicant"
-              placeholder={isPhilHealth || isSocialPension ? 'Next steps or corrections needed' : 'Pickup details or corrections needed'}
+              placeholder={isPhilHealth ? 'Next steps or corrections needed' : 'Pickup details or corrections needed'}
             />
             <Text style={q.counter}>{note.length}/500</Text>
 
@@ -384,10 +382,6 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
                   : selected.status === 'Endorsed'
                     ? <PhysicalIdButton label="Record confirmed release schedule" onPress={() => void update('Ready for pickup')} disabled={loading || !note.trim()} />
                     : <PhysicalIdButton label="Record release by Mayor’s Office" onPress={() => void update('Released')} disabled={loading} />
-                : isSocialPension
-                ? selected.status === 'Pending'
-                  ? <PhysicalIdButton label="Record endorsement to DSWD-NCR" onPress={() => void update('Endorsed')} disabled={loading || !note.trim()} />
-                  : <PhysicalIdButton label="Record confirmed DSWD approval" onPress={() => void update('Approved')} disabled={loading || !note.trim()} />
                 : isPhilHealth
                 ? <PhysicalIdButton label="Mark endorsed to PhilHealth" onPress={() => void update('Endorsed')} disabled={loading || !note.trim()} />
                 : selected.status === 'Pending'

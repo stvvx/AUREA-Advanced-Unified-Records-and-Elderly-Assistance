@@ -180,7 +180,6 @@ function AppNavigator() {
     '/osca-birthday-benefits': 'birthday',
     '/osca-physical-id': 'physical',
     '/osca-philhealth': 'philhealth',
-    '/osca-social-pension': 'social_pension',
     '/osca-financial-assistance': 'financial_assistance',
     '/osca-purchase-booklet': 'purchase_booklet',
     '/osca-transfer': 'transfer',
@@ -247,7 +246,6 @@ function AppNavigator() {
             <Stack.Screen name="admin-physical-id" options={{ headerShown: false }} />
             <Stack.Screen name="osca-physical-id" options={{ headerShown: false }} />
             <Stack.Screen name="osca-philhealth" options={{ headerShown: false }} />
-            <Stack.Screen name="osca-social-pension" options={{ headerShown: false }} />
             <Stack.Screen name="osca-financial-assistance" options={{ headerShown: false }} />
             <Stack.Screen name="osca-purchase-booklet" options={{ headerShown: false }} />
             <Stack.Screen name="osca-transfer" options={{ headerShown: false }} />

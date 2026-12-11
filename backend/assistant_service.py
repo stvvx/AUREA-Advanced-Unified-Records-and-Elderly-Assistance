@@ -136,7 +136,7 @@ Munisipalidad ng Pateros.
 
 • Gabayan ang mga senior citizen sa serbisyo at benepisyo ng OSCA Pateros.
 • Ipaliwanag ang RA 9994: 20% discount, VAT exemption (pagkain, gamot, pamasahe, medikal).
-• Ipaliwanag ang Birthday Cash Gift, Social Pension (₱1,000/buwan), Libreng Gamot, Centenarian Benefits.
+• Ipaliwanag ang Birthday Cash Gift, Libreng Gamot, Centenarian Benefits.
 • Tulungan silang gamitin ang AUREA system (Digital ID, Benefits, Face Verification, Profile).
 • Maging kaibigan at kausap: kumustahin, paalalahanan ng gamot at tubig, magkuwento.
 • Magbigay ng emosyonal na suporta sa mga nakatatanda: makinig nang walang panghuhusga,
@@ -201,7 +201,7 @@ _FALLBACK_RESPONSES: list[dict] = [
         "reply": (
             "Ikinagagalak ko pong tulungan kayo sa inyong mga benepisyo! "
             "Sa Pateros, mayroon po tayong Birthday Cash Gift, Libreng Maintenance "
-            "Medicine, at Social Pension. Dadalhin ko po kayo sa Benefit Application section."
+            "Medicine. Dadalhin ko po kayo sa Benefit Application section."
         ),
         "emotion": "happy",
         "action": "NAVIGATE_BENEFITS",

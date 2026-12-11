@@ -5,7 +5,6 @@ import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../components/AppText';
 import { useAuth } from '../context/AuthContext';
-import AdminSidebar from '../components/AdminSidebar';
 import { API_BASE_URL } from '../services/loloApi';
 
 type Feedback = {
@@ -26,7 +25,6 @@ const serviceNames: Record<string, string> = {
   birthday_benefits: 'Birthday Benefits',
   'physical-id': 'Physical ID',
   philhealth: 'PhilHealth',
-  'social-pension': 'Social Pension',
   'financial-assistance': 'Financial Assistance',
   'purchase-booklet': 'Purchase Booklet',
   'osca-transfer': 'Certificate of Transfer',
@@ -123,7 +121,6 @@ export default function OscaFeedbackScreen() {
 
   return (
     <SafeAreaView style={s.screen}>
-      <AdminSidebar role="osca admin" userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()} active="feedback" />
       <View style={s.main}>
         <View style={s.topbar}>
           <View style={s.headingIcon}><Ionicons name="chatbox-ellipses-outline" size={21} color="#F6D17A" /></View>
