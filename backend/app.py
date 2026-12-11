@@ -636,6 +636,16 @@ def current_session():
     })
     if not rows:
         return jsonify({"message": "Your session has ended. Please log in again."}), 401
+    account_status = str(rows[0].get("status") or "Active").strip().lower()
+    if account_status != "active":
+        # Revoke the bearer token so an already signed-in inactive account loses access too.
+        supabase_rest("PATCH", SUPABASE_USERS_TABLE, params={"token": f"eq.{token}"}, payload={
+            "token": None, "token_expires_at": None,
+        })
+        message = "Your account is inactive. Please contact an administrator to reactivate it."
+        if account_status == "suspended":
+            message = "Your account is suspended. Please contact an administrator."
+        return jsonify({"message": message}), 401
     try:
         expires = datetime.fromisoformat(str(rows[0].get("token_expires_at") or "").replace("Z", "+00:00"))
         if expires <= datetime.now(timezone.utc):
@@ -717,6 +727,7 @@ def login():
                     "gender,"
                     "civil_status,"
                     "role,"
+                    "status,"
                     "password_hash"
                 ),
 
@@ -746,6 +757,13 @@ def login():
         return jsonify({
             "message": "Invalid email or password."
         }), 401
+
+    account_status = str(user.get("status") or "Active").strip().lower()
+    if account_status != "active":
+        message = "Your account is inactive. Please contact an administrator to reactivate it."
+        if account_status == "suspended":
+            message = "Your account is suspended. Please contact an administrator."
+        return jsonify({"message": message}), 403
 
     try:
         face_verification_required = requires_face_verification(user.get("role"))
@@ -3252,8 +3270,29 @@ def manage_admin_user(user_id):
         write_audit_log(actor, "updated user account", "user", user_id, {
             "email": target.get("email"), "changes": payload,
         })
-        if any(target.get(field) != value for field, value in payload.items()):
-            notify_profile(user_id)
+        changed = any(target.get(field) != value for field, value in payload.items())
+        if changed:
+            previous_status = str(target.get("status") or "Active").strip().lower()
+            next_status = str(payload.get("status") or previous_status).strip().lower()
+            if "status" in payload and previous_status != next_status:
+                status_messages = {
+                    "inactive": (
+                        "Your AUREA account is now inactive",
+                        "An administrator set your AUREA account to inactive. You cannot sign in while it is inactive. Contact AUREA support if you think this was a mistake.",
+                    ),
+                    "active": (
+                        "Your AUREA account is active again",
+                        "An administrator reactivated your AUREA account. You can now sign in to AUREA again.",
+                    ),
+                    "suspended": (
+                        "Your AUREA account has been suspended",
+                        "An administrator suspended your AUREA account. You cannot sign in while it is suspended. Contact AUREA support for help.",
+                    ),
+                }
+                subject, body = status_messages[next_status]
+                notify_user(user_id, subject, body, email=target.get("email"))
+            elif any(target.get(field) != value for field, value in payload.items()):
+                notify_profile(user_id)
         return jsonify({"user": _serialize_user(updated[0] if updated else {**target, **payload})}), 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500
@@ -3269,15 +3308,15 @@ def admin_transactions():
             return error
         category = str(request.args.get("category") or "all").strip().lower()
         service_tables = {
-            "birthday": ("octogenarian_benefit_applications", "id,benefit_type,benefit_status,validation_status,created_at"),
-            "physical_id": ("physical_id_applications", "id,request_type,status,created_at"),
-            "philhealth": ("philhealth_applications", "id,request_type,status,created_at"),
-            "purchase_booklet": ("purchase_booklet_applications", "id,request_type,status,created_at"),
-            "osca_transfer": ("osca_transfer_applications", "id,request_type,status,created_at"),
-            "financial_assistance": ("financial_assistance_applications", "id,request_type,status,created_at"),
-            "checkup": ("checkup_appointments", "id,status,created_at"),
-            "emergency": ("emergency_reports", "id,status,created_at"),
-            "cinema": ("movie_reservations", "id,status,created_at,screening_id"),
+            "birthday": ("octogenarian_benefit_applications", "id,user_id,benefit_type,benefit_status,validation_status,benefit_amount,date_released,created_at"),
+            "physical_id": ("physical_id_applications", "id,user_id,request_type,status,applicant,review_note,created_at"),
+            "philhealth": ("philhealth_applications", "id,user_id,request_type,status,applicant,review_note,created_at"),
+            "purchase_booklet": ("purchase_booklet_applications", "id,user_id,request_type,status,applicant,review_note,created_at"),
+            "osca_transfer": ("osca_transfer_applications", "id,user_id,request_type,status,applicant,review_note,created_at"),
+            "financial_assistance": ("financial_assistance_applications", "id,user_id,request_type,status,applicant,review_note,created_at"),
+            "checkup": ("checkup_appointments", "id,user_id,center_id,details,status,scheduled_at,review_note,created_at"),
+            "emergency": ("emergency_reports", "id,user_id,details,status,review_note,created_at"),
+            "cinema": ("movie_reservations", "id,user_id,status,screening_id,confirmation_code,attendee_count,created_at"),
         }
         records = []
         warnings = []
@@ -3292,6 +3331,109 @@ def admin_transactions():
                 warnings.append(service)
                 app.logger.error("Could not load %s transactions from Supabase: %s", service, exc)
                 continue
+
+        try:
+            user_rows = supabase_rest("GET", "users", params={
+                "select": "id,first_name,middle_name,last_name,contact",
+            }) or []
+            users_by_id = {str(row.get("id")): row for row in user_rows}
+        except RuntimeError as exc:
+            users_by_id = {}
+            warnings.append("users")
+            app.logger.error("Could not load transaction applicant names: %s", exc)
+
+        screening_by_id = {}
+        movie_by_id = {}
+        if any(row.get("category") == "cinema" for row in records):
+            try:
+                screenings = supabase_rest("GET", "movie_screenings", params={
+                    "select": "id,movie_id,screening_date,screening_time",
+                }) or []
+                screening_by_id = {str(row.get("id")): row for row in screenings}
+                movies = supabase_rest("GET", "movies", params={"select": "id,title"}) or []
+                movie_by_id = {str(row.get("id")): row for row in movies}
+            except RuntimeError as exc:
+                warnings.append("cinema_details")
+                app.logger.error("Could not load cinema transaction details: %s", exc)
+
+        request_type_labels = {
+            "physical_id": {"new": "New physical ID", "lost": "Lost ID replacement", "worn": "Worn ID replacement"},
+            "purchase_booklet": {"new": "New purchase booklet", "lost": "Lost booklet replacement", "worn": "Worn booklet replacement"},
+            "philhealth": {"coverage": "PhilHealth coverage assistance"},
+            "osca_transfer": {"transfer": "OSCA membership transfer"},
+            "financial_assistance": {"medical": "Medical assistance", "burial": "Burial assistance"},
+        }
+        center_names = {
+            "sanchez": "Mayor Juan R. Sanchez Health Center",
+            "masikap": "Masikap Health Center",
+            "de-borja": "Quintin de Borja Health Center",
+            "flores": "Mayor Moises R. Flores Health Center",
+            "salonga": "Mayor Delfin C. Salonga Health Center",
+        }
+        for row in records:
+            category_key = row.get("category")
+            applicant = row.get("applicant") if isinstance(row.get("applicant"), dict) else {}
+            user_row = users_by_id.get(str(row.get("user_id")), {})
+            name_parts = [
+                user_row.get("first_name") or applicant.get("firstName"),
+                user_row.get("middle_name") or applicant.get("middleName"),
+                user_row.get("last_name") or applicant.get("lastName"),
+            ]
+            row["resident_name"] = " ".join(str(part).strip() for part in name_parts if part and str(part).strip()) or "Senior citizen"
+            row["resident_contact"] = user_row.get("contact") or applicant.get("contact") or ""
+            request_type = str(row.get("request_type") or "").strip().lower()
+            row["transaction_title"] = {
+                "birthday": row.get("benefit_type") or "Birthday benefit",
+                "physical_id": request_type_labels["physical_id"].get(request_type, "Physical ID request"),
+                "philhealth": request_type_labels["philhealth"].get(request_type, "PhilHealth assistance"),
+                "purchase_booklet": request_type_labels["purchase_booklet"].get(request_type, "Purchase booklet request"),
+                "osca_transfer": request_type_labels["osca_transfer"].get(request_type, "OSCA membership transfer"),
+                "financial_assistance": request_type_labels["financial_assistance"].get(request_type, "Financial assistance"),
+                "checkup": "Check-up appointment",
+                "emergency": "Emergency report",
+                "cinema": "Cinema reservation",
+            }.get(category_key, "Service transaction")
+            row["transaction_details"] = {}
+            if category_key == "birthday":
+                row["transaction_details"] = {"amount": row.get("benefit_amount"), "released_on": row.get("date_released")}
+            elif category_key == "osca_transfer":
+                row["transaction_details"] = {"destination": applicant.get("destination")}
+            elif category_key == "financial_assistance":
+                row["transaction_details"] = {"beneficiary": applicant.get("beneficiary")}
+            elif category_key == "checkup":
+                details = row.get("details") if isinstance(row.get("details"), dict) else {}
+                row["transaction_details"] = {
+                    "center": center_names.get(row.get("center_id"), row.get("center_id")),
+                    "scheduled_at": row.get("scheduled_at"),
+                    "reason": details.get("reasonForConsultation"),
+                    "review_note": row.get("review_note"),
+                }
+            elif category_key == "emergency":
+                details = row.get("details") if isinstance(row.get("details"), dict) else {}
+                row["transaction_title"] = emergency_reports.CATEGORIES.get(details.get("category"), "Emergency report")
+                row["resident_contact"] = row["resident_contact"] or details.get("contact", "")
+                row["transaction_details"] = {
+                    "location": details.get("location"),
+                    "description": details.get("description"),
+                    "review_note": row.get("review_note"),
+                }
+            elif category_key == "cinema":
+                screening = screening_by_id.get(str(row.get("screening_id")), {})
+                movie = movie_by_id.get(str(screening.get("movie_id")), {})
+                row["transaction_title"] = movie.get("title") or "Cinema reservation"
+                row["transaction_details"] = {
+                    "screening_date": screening.get("screening_date"),
+                    "screening_time": screening.get("screening_time"),
+                    "attendee_count": row.get("attendee_count"),
+                    "confirmation_code": row.get("confirmation_code"),
+                }
+            if category_key in {"physical_id", "philhealth", "purchase_booklet", "osca_transfer", "financial_assistance"}:
+                row["transaction_details"]["review_note"] = row.get("review_note")
+            row.pop("applicant", None)
+            row.pop("details", None)
+            row.pop("user_id", None)
+            row.pop("screening_id", None)
+
         records.sort(key=lambda row: row.get("created_at") or "", reverse=True)
         stats = {
             "total": len(records),
@@ -3313,10 +3455,15 @@ def admin_feedback():
     if error:
         return error
     try:
-        return jsonify({"feedback": supabase_rest("GET", "service_feedback", params={
+        rows = supabase_rest("GET", "service_feedback", params={
             "select": "*,users(first_name,last_name,email)",
+            "service_key": "neq.system",
             "order": "created_at.desc",
-        })}), 200
+            "limit": "1000",
+        })
+        response = jsonify({"feedback": analyze_feedback_sentiment(rows)})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500
 

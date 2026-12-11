@@ -141,11 +141,10 @@ const HEALTH_CENTER_ACTIONS: Action[] = [
 ];
 
 const SUPER_ACTIONS: Action[] = [
-  { icon: 'people-circle',    label: 'All Users',       desc: 'Manage all system users' },
+  { icon: 'people-circle',    label: 'All Users',       desc: 'Manage all system users', route: '/admin-management?section=users' },
   { icon: 'swap-horizontal',  label: 'Transactions',    desc: 'View all transactions' },
   { icon: 'settings',         label: 'System Settings', desc: 'Configure system parameters' },
   { icon: 'bar-chart',        label: 'Reports',         desc: 'Full analytics and reports' },
-  { icon: 'shield-checkmark', label: 'Roles & Access',  desc: 'Manage roles and permissions' },
   { icon: 'server',           label: 'Audit Logs',      desc: 'View the system audit trail' },
 ];
 
@@ -391,7 +390,7 @@ async function deleteManagedUser(token: string, id: number) {
 // ---------------------------------------------------------------------------
 // Map
 // ---------------------------------------------------------------------------
-function buildBarangayMapHtml(counts: Record<string, number>, heatmap = false): string {
+function buildBarangayMapHtml(counts: Record<string, number>, heatmap = false, countLabel = 'registered seniors'): string {
   const markers = BARANGAYS.map((name) => ({
     name,
     coordinates: BARANGAY_CENTERS[name],
@@ -410,7 +409,7 @@ function buildBarangayMapHtml(counts: Record<string, number>, heatmap = false): 
   return `<!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<style>${css}</style></head><body><div id="map" aria-label="Registered seniors by barangay"></div>
+<style>${css}</style></head><body><div id="map" aria-label="${countLabel} by barangay"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 ${heatmap ? '<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>' : ''}
 <script>
@@ -476,7 +475,7 @@ ${heatmap ? '<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat
         .bindTooltip(barangay.name + ': ' + barangay.count, {direction:'top'}).addTo(map);
       return;
     }
-    const label = barangay.name + ': ' + barangay.count + ' registered seniors';
+    const label = barangay.name + ': ' + barangay.count + ' ${countLabel}';
     const icon = L.divIcon({
       className:'barangay-marker',
       html:'<span class="barangay-count' + (barangay.count === 0 ? ' empty' : '') + '">' + barangay.count + '</span><span class="barangay-name">' + barangay.name + '</span>',
@@ -952,7 +951,7 @@ export default function AdminDashboard() {
   const [psaPopulation, setPsaPopulation] = useState<PsaPopulation | null>(null);
   const [psaError, setPsaError] = useState('');
   const [lastSynced, setLastSynced]     = useState<Date | null>(null);
-  const [activeTab, setActiveTab] = useState<'users' | 'transactions' | 'seniors' | 'issues' | 'roles' | 'audit'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'transactions' | 'seniors' | 'issues' | 'audit'>('users');
   const [issues, setIssues] = useState<any[]>([]);
   const [feedback, setFeedback] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -1025,9 +1024,7 @@ export default function AdminDashboard() {
 
   const handleAction = (action: Action) => {
     if (action.route) router.push(action.route as any);
-    else if (action.label === 'All Users') setActiveTab('users');
     else if (action.label === 'Transactions' || action.label === 'Reports') setActiveTab('transactions');
-    else if (action.label === 'Roles & Access') setActiveTab('roles');
     else if (action.label === 'Audit Logs') setActiveTab('audit');
     else showToast('System settings are managed by the deployment configuration.');
   };
@@ -1092,6 +1089,19 @@ export default function AdminDashboard() {
   }, [canLoadUsers, sessionToken, showToast]);
 
   useEffect(() => {
+    if (!canLoadUsers || !sessionToken) return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      fetchUsers(sessionToken).then(records => {
+        if (cancelled) return;
+        setUsers(records);
+        setLastSynced(new Date());
+      }).catch(() => undefined);
+    }, 60_000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [canLoadUsers, sessionToken]);
+
+  useEffect(() => {
     if (!['osca admin', 'super admin'].includes(role) || (role === 'super admin' && activeTab !== 'transactions') || !user?.token) return;
     fetchAnalytics(user?.token)
       .then((summary) => {
@@ -1151,16 +1161,24 @@ export default function AdminDashboard() {
 
   // ── Derived data ──
   const seniors = useMemo(() => users.filter((candidate) => {
-    const candidateRole = String(candidate.role ?? 'user').toLowerCase();
+    const candidateRole = String(candidate.role ?? 'user').trim().toLowerCase();
     const age = getAge(candidate.dob);
-    return !['admin', 'osca admin', 'med admin', 'super admin'].includes(candidateRole)
+    return ['user', 'senior', 'senior citizen'].includes(candidateRole)
       && age !== null
       && age >= 60;
+  }), [users]);
+  const registeredMembers = useMemo(() => users.filter((candidate) => {
+    const candidateRole = String(candidate.role ?? 'user').trim().toLowerCase();
+    return ['user', 'senior', 'senior citizen'].includes(candidateRole);
   }), [users]);
   const seniorsMissingCategory = useMemo(() => seniors.filter((senior) => {
     const category = String(senior.category ?? '').trim().toLowerCase();
     return !category || ['not specified', 'none', 'null', 'n/a'].includes(category);
   }), [seniors]);
+  const pendingVerificationCount = useMemo(
+    () => seniors.filter((senior) => !senior.isVerified).length,
+    [seniors],
+  );
 
   const barangayCounts = useMemo(() => {
     const counts = BARANGAYS.reduce<Record<string, number>>((result, barangay) => {
@@ -1176,6 +1194,19 @@ export default function AdminDashboard() {
 
   const mappedSeniorCount = Object.values(barangayCounts).reduce((total, count) => total + count, 0);
   const barangayMapHtml = useMemo(() => buildBarangayMapHtml(barangayCounts), [barangayCounts]);
+  const memberBarangayCounts = useMemo(() => {
+    const counts = BARANGAYS.reduce<Record<string, number>>((result, barangay) => {
+      result[barangay] = 0;
+      return result;
+    }, {});
+    registeredMembers.forEach((member) => {
+      const barangay = normalizeBarangay(member.address);
+      if (barangay) counts[barangay] += 1;
+    });
+    return counts;
+  }, [registeredMembers]);
+  const mappedMemberCount = Object.values(memberBarangayCounts).reduce((total, count) => total + count, 0);
+  const memberMapHtml = useMemo(() => buildBarangayMapHtml(memberBarangayCounts, false, 'registered members'), [memberBarangayCounts]);
   const categoryCounts = useMemo(() => {
     const counts = Object.fromEntries(BARANGAYS.map(name => [name, 0]));
     seniors.forEach(senior => {
@@ -1198,12 +1229,16 @@ export default function AdminDashboard() {
     return totals;
   }, [seniors]);
 
+  const activeMapCounts = isSuperAdmin ? memberBarangayCounts : barangayCounts;
+  const activeMapTotal = isSuperAdmin ? mappedMemberCount : mappedSeniorCount;
+  const activeMapPopulation = isSuperAdmin ? registeredMembers.length : seniors.length;
+  const activeMapHtml = isSuperAdmin ? memberMapHtml : barangayMapHtml;
   const rankedBarangays = useMemo(
-    () => [...BARANGAYS].sort((a, b) => barangayCounts[b] - barangayCounts[a]),
-    [barangayCounts],
+    () => [...BARANGAYS].sort((a, b) => activeMapCounts[b] - activeMapCounts[a]),
+    [activeMapCounts],
   );
   const visibleBarangays = showAllBarangays ? rankedBarangays : rankedBarangays.slice(0, 4);
-  const maxBarangayCount = Math.max(...BARANGAYS.map((b) => barangayCounts[b]), 1);
+  const maxBarangayCount = Math.max(...BARANGAYS.map((b) => activeMapCounts[b]), 1);
 
   const filteredSeniors = useMemo(() => seniors.filter((senior) => {
     const age = getAge(senior.dob);
@@ -1535,12 +1570,14 @@ export default function AdminDashboard() {
         )}
 
         {/* ── SENIOR MAPS ── */}
-        {canViewSeniorMap && (
+        {(canViewSeniorMap || isSuperAdmin) && (
           <View style={[s.mapsLayout, width >= 1000 && s.mapsLayoutWide]}>
           <View style={s.mapSection}>
             <SectionHeader
-              title="Where seniors live"
-              subtitle="Numbers on the map show registered seniors aged 60+ in each barangay."
+              title={isSuperAdmin ? 'Live AUREA members' : 'Where seniors live'}
+              subtitle={isSuperAdmin
+                ? 'Live registered member counts by barangay. Addresses are grouped to protect privacy.'
+                : 'Numbers on the map show registered seniors aged 60+ in each barangay.'}
             />
             <View style={s.mapCard}>
               <View style={s.mapFrame}>
@@ -1550,12 +1587,12 @@ export default function AdminDashboard() {
                     <Text style={s.mapLoadingTxt}>Loading map…</Text>
                   </View>
                 ) : (
-                  <BarangayMap html={barangayMapHtml} />
+                  <BarangayMap html={activeMapHtml} title={isSuperAdmin ? 'Live registered AUREA members by barangay' : undefined} />
                 )}
                 {!isUsersLoading && (
                   <View style={s.mapBadge} pointerEvents="none">
                     <Ionicons name="location" size={12} color={C.primary} />
-                    <Text style={s.mapBadgeTxt}>{mappedSeniorCount} of {seniors.length} mapped</Text>
+                    <Text style={s.mapBadgeTxt}>{activeMapTotal} of {activeMapPopulation} mapped</Text>
                   </View>
                 )}
               </View>
@@ -1563,9 +1600,9 @@ export default function AdminDashboard() {
               {/* Ranked barangay bars */}
               <View style={s.rankList}>
                 {visibleBarangays.map((barangay) => {
-                  const count = barangayCounts[barangay];
+                  const count = activeMapCounts[barangay];
                   const pct = count === 0 ? 0 : Math.max(6, (count / maxBarangayCount) * 100);
-                  const share = mappedSeniorCount ? Math.round((count / mappedSeniorCount) * 100) : 0;
+                  const share = activeMapTotal ? Math.round((count / activeMapTotal) * 100) : 0;
                   return (
                     <View key={barangay} style={s.rankRow}>
                       <Text style={s.rankName} numberOfLines={1}>{barangay}</Text>
@@ -1599,7 +1636,7 @@ export default function AdminDashboard() {
               </Text>
             </View>
           </View>
-          <View style={s.mapSection}>
+          {canViewSeniorMap && <View style={s.mapSection}>
             <SectionHeader title="Senior categories" subtitle="Select a health or mobility category to see its distribution by barangay." />
             <View style={s.mapCard}>
               <View style={s.categoryNavigation}>
@@ -1647,7 +1684,7 @@ export default function AdminDashboard() {
                 <Text style={s.sectionSub}>Counts grouped at approximate barangay locations. Tap a point to view its count.</Text>
               </View>
             </View>
-          </View>
+          </View>}
           </View>
         )}
 
@@ -1655,6 +1692,69 @@ export default function AdminDashboard() {
         )}
 
         {/* ── POPULATION PROFILE ── */}
+        {isSuperAdmin && (
+          <View style={s.mapSection}>
+            <SectionHeader
+              title="Live AUREA members"
+              subtitle="Registered member counts by barangay, refreshed every minute. Addresses are grouped to protect privacy."
+            />
+            <Pressable
+              style={({ pressed }) => [s.pendingVerificationCard, pressed && s.pressed]}
+              onPress={() => router.push('/admin-senior-citizens')}
+              accessibilityRole="button"
+              accessibilityLabel={`${pendingVerificationCount} senior profiles awaiting verification. Open the senior registry.`}
+            >
+              <View style={s.pendingVerificationIcon}><Ionicons name="time-outline" size={20} color={C.goldDark} /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.pendingVerificationTitle}>Pending verification</Text>
+                <Text style={s.pendingVerificationSub}>Senior profiles awaiting OSCA verification</Text>
+              </View>
+              <Text style={s.pendingVerificationCount}>{pendingVerificationCount}</Text>
+              <Ionicons name="chevron-forward" size={18} color={C.inkFaint} />
+            </Pressable>
+            <View style={s.mapCard}>
+              <View style={s.mapFrame}>
+                {isUsersLoading ? (
+                  <View style={s.mapLoading}>
+                    <ActivityIndicator color={C.primaryDark} />
+                    <Text style={s.mapLoadingTxt}>Loading member map…</Text>
+                  </View>
+                ) : (
+                  <BarangayMap html={memberMapHtml} title="Live registered AUREA members by barangay" />
+                )}
+                {!isUsersLoading && (
+                  <View style={s.mapBadge} pointerEvents="none">
+                    <Ionicons name="location" size={12} color={C.primary} />
+                    <Text style={s.mapBadgeTxt}>{mappedMemberCount} of {registeredMembers.length} mapped</Text>
+                  </View>
+                )}
+              </View>
+              <View style={s.rankList}>
+                {visibleBarangays.map((barangay) => {
+                  const count = memberBarangayCounts[barangay];
+                  const pct = count === 0 ? 0 : Math.max(6, (count / maxBarangayCount) * 100);
+                  const share = mappedMemberCount ? Math.round((count / mappedMemberCount) * 100) : 0;
+                  return (
+                    <View key={barangay} style={s.rankRow}>
+                      <Text style={s.rankName} numberOfLines={1}>{barangay}</Text>
+                      <View style={s.rankTrack}>
+                        <LinearGradient colors={[C.primaryMid, C.primaryBright]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={[s.rankFill, { width: `${pct}%` }]} />
+                      </View>
+                      <Text style={s.rankCount}>{count}</Text>
+                      <Text style={s.rankShare}>{share}%</Text>
+                    </View>
+                  );
+                })}
+                <Pressable onPress={() => setShowAllBarangays((value) => !value)} style={({ pressed }) => [s.rankToggle, pressed && s.pressed]} accessibilityRole="button">
+                  <Text style={s.rankToggleTxt}>{showAllBarangays ? 'Show top 4' : `Show all ${BARANGAYS.length} barangays`}</Text>
+                  <Ionicons name={showAllBarangays ? 'chevron-up' : 'chevron-down'} size={14} color={C.primary} />
+                </Pressable>
+              </View>
+              <Text style={s.mapAttribution}>Approximate barangay centers · © OpenStreetMap contributors</Text>
+            </View>
+          </View>
+        )}
+
         <View style={s.populationSection}>
           <SectionHeader
             title="Pateros at a glance"
@@ -1862,31 +1962,6 @@ export default function AdminDashboard() {
                       <Text style={s.listName}>{issue.kind}: {issue.subject}</Text>
                       <Text style={s.listSub} numberOfLines={2}>{issue.description}</Text>
                       <Text style={s.listSub}>{issue.status} · {issue.created_at ?? ''}</Text>
-                    </View>
-                  </View>
-                ))}
-              </View>
-            )}
-
-            {activeTab === 'roles' && (
-              <View style={s.listCard}>
-                <View style={s.listHeader}>
-                  <Text style={s.listHeaderTxt}>Roles and access</Text>
-                  <Text style={s.listSub}>Account distribution by permission level</Text>
-                </View>
-                {Object.entries({
-                  'super admin': 'Full system management, user roles, reports, analytics, and audit logs.',
-                  'osca admin': 'Senior citizen records, benefits, IDs, records, and movie center.',
-                  'med admin': 'Medical records and health workflows.',
-                  'health center': 'Health-center services and appointments.',
-                  user: 'Resident services and personal account access.',
-                }).map(([name, description]) => (
-                  <View key={name} style={[s.roleRow, name !== 'user' && s.listRowBorder]}>
-                    <Ionicons name={(ROLE_META[name]?.icon ?? 'person') as any} size={20} color={ROLE_META[name]?.color ?? C.primary} />
-                    <View style={{ flex: 1 }}>
-                      <View style={s.roleTitleLine}><Text style={s.listName}>{name}</Text><Text style={s.roleCount}>{users.filter((candidate) => String(candidate.role ?? 'user').toLowerCase() === name).length}</Text></View>
-                      <Text style={s.listSub}>{description}</Text>
-                      <View style={s.roleBar}><View style={[s.roleBarFill, { width: `${users.length ? Math.max(2, users.filter((candidate) => String(candidate.role ?? 'user').toLowerCase() === name).length / users.length * 100) : 0}%`, backgroundColor: ROLE_META[name]?.color ?? C.primary }]} /></View>
                     </View>
                   </View>
                 ))}
@@ -2284,6 +2359,11 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   mapsLayout: { gap: 20, marginBottom: sp(2) },
   mapsLayoutWide: { flexDirection: 'row', alignItems: 'flex-start' },
   mapSection: { flex: 1, minWidth: 0 },
+  pendingVerificationCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginBottom: 12, borderRadius: 16, backgroundColor: C.goldSoft, borderWidth: 1, borderColor: '#EAD7B0' },
+  pendingVerificationIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.white },
+  pendingVerificationTitle: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 14, color: C.ink },
+  pendingVerificationSub: { fontFamily: 'InterBody', fontSize: 11.5, color: C.inkSoft, marginTop: 2 },
+  pendingVerificationCount: { fontFamily: 'FraunTitle', fontSize: 26, color: C.goldDark },
   mapCard: {
     backgroundColor: C.card, borderRadius: 28,
     overflow: 'hidden', marginBottom: sp(8),

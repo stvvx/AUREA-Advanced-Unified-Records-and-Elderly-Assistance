@@ -314,6 +314,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
           </Pressable>
         ))}
       </View>
+      {!record.isVerified && <View style={t.pendingBadge}><Text style={t.pendingBadgeText}>Pending</Text></View>}
       {record.isVerified
         ? <Ionicons name="checkmark-circle" size={18} color={C.brand} accessibilityLabel="OSCA verified profile" />
         : onVerify
@@ -352,7 +353,8 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
             const id = String(record.id);
             const selected = selectedRow === id;
             const hovered = hoveredRow === id;
-            const background = selected ? C.selected : hovered ? C.hover : index % 2 ? C.zebra : C.surface;
+            const pendingVerification = !Boolean(record.isVerified);
+            const background = selected ? C.selected : pendingVerification ? C.amberSoft : hovered ? C.hover : index % 2 ? C.zebra : C.surface;
             const focusBorder = selected ? `inset 0 2px 0 ${C.brandMid}, inset 0 -2px 0 ${C.brandMid}` : '';
             const [avatarBg, avatarFg] = toneOf(record);
             return <tr key={id} ref={(node) => { rowElements.current[id] = node; }} onMouseEnter={() => setHoveredRow(id)} onMouseLeave={() => setHoveredRow(current => current === id ? null : current)}>
@@ -393,7 +395,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
           <View style={[t.nativeHeader, { width: frozenWidth }]}>
             {compact ? <View style={{ width: frozenWidth, paddingHorizontal: 14 }}>{header('lastName', 'Senior citizen')}</View> : nameColumns.map(([key, label]) => <View key={key} style={{ width: nameWidth, paddingHorizontal: 14 }}>{header(key, label)}</View>)}
           </View>
-          {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
+          {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: !record.isVerified ? C.amberSoft : index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
             {compact ? <View style={t.nativeCell}>{identity(record)}</View> : nameColumns.map(([key, label]) => <Pressable key={key}
               onPress={() => setSelectedRow(String(record.id))} accessibilityRole="button" accessibilityLabel={`${label}: ${tableText(record, key)}`}
               accessibilityState={{ selected: selectedRow === String(record.id) }}
@@ -403,7 +405,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
         <ScrollView ref={nativeDetailScroll} horizontal nestedScrollEnabled style={{ flex: 1 }} contentContainerStyle={{ width: detailWidth }} keyboardShouldPersistTaps="handled">
           <View style={{ width: detailWidth }}>
             <View style={t.nativeHeader}>{detailColumns.map(([key, label, columnWidth]) => <View key={key} style={{ width: columnWidth, paddingHorizontal: 16 }}>{header(key, label)}</View>)}</View>
-            {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
+            {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: !record.isVerified ? C.amberSoft : index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
               {detailColumns.map(([key, , columnWidth]) => <View key={key} style={[t.nativeCell, { width: columnWidth }]}>{cell(record, key)}</View>)}
             </View>)}
           </View>
@@ -492,7 +494,8 @@ export default function AdminSeniorCitizens() {
   useFocusEffect(useCallback(() => { if (!authLoading && allowed) void load(); }, [authLoading, allowed, load]));
   const seniors = useMemo(() => records.filter((record) => {
     const age = ageOf(record.dob);
-    return !['admin', 'osca admin', 'med admin', 'super admin'].includes(String(record.role ?? 'user').toLowerCase())
+    const role = String(record.role ?? 'user').trim().toLowerCase();
+    return ['user', 'senior', 'senior citizen'].includes(role)
       && age !== null && age >= 60;
   }).sort((a, b) => {
     for (const key of ['lastName', 'firstName', 'middleName']) {
@@ -1081,6 +1084,8 @@ const t = StyleSheet.create({
   small: { color: C.muted, fontFamily: 'InterBody', fontSize: 12, lineHeight: 18 },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   identity: { flex: 1, gap: 2 },
+  pendingBadge: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 7, backgroundColor: C.amberSoft },
+  pendingBadgeText: { color: C.amber, fontFamily: 'InterBody', fontSize: 10, fontWeight: '800' },
   verifyButton: { paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8, backgroundColor: C.brandSoft },
   verifyButtonText: { color: C.brand, fontFamily: 'InterBody', fontSize: 11, fontWeight: '700' },
   unverifyButton: { alignSelf: 'flex-start', minHeight: 22, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: C.dangerSoft },

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LogBox, Modal, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { Stack, usePathname, useRouter } from 'expo-router';
+import { Stack, useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
@@ -112,6 +112,7 @@ function AppNavigator() {
   const { colorScheme } = useSettings();
   const { user } = useAuth();
   const pathname = usePathname();
+  const { section: managementSection } = useGlobalSearchParams<{ section?: string }>();
   const role = user?.role?.trim().toLowerCase();
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const { width } = useWindowDimensions();
@@ -194,11 +195,15 @@ function AppNavigator() {
     '/admin-management': 'users',
     '/osca-feedback': 'feedback',
   };
+  const activeRoute = pathname === '/admin-management'
+    && ['users', 'transactions', 'issues', 'audit'].includes(managementSection || '')
+    ? managementSection
+    : adminRoutes[pathname];
   const hasAdminNavigation = Boolean(sidebarRole && Object.prototype.hasOwnProperty.call(adminRoutes, pathname));
   const showMobileAdminNavigation = hasAdminNavigation && width < 900;
-  const activeLabel = adminRoutes[pathname] === 'Home' ? 'Dashboard'
-    : adminRoutes[pathname] === 'checkups' ? 'Appointments'
-      : adminRoutes[pathname]?.replace(/[-_]/g, ' ');
+  const activeLabel = activeRoute === 'Home' ? 'Dashboard'
+    : activeRoute === 'checkups' ? 'Appointments'
+      : activeRoute?.replace(/[-_]/g, ' ');
   return (
     <ThemeProvider value={colorScheme === 'dark' ? appDarkTheme : DefaultTheme}>
       <View style={{ flex: 1, flexDirection: 'row' }}>
@@ -206,7 +211,7 @@ function AppNavigator() {
           <AdminSidebar
             role={sidebarRole}
             userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()}
-            active={adminRoutes[pathname]}
+            active={activeRoute}
           />
         )}
         <View style={{ flex: 1 }}>
@@ -286,7 +291,7 @@ function AppNavigator() {
               <AdminSidebar
                 role={sidebarRole}
                 userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()}
-                active={adminRoutes[pathname]}
+                active={activeRoute}
                 mobileDrawer
                 onClose={() => setAdminMenuOpen(false)}
               />

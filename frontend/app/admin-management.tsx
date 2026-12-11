@@ -1,375 +1,753 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { useAuth } from '../context/AuthContext';
-import AdminSidebar from '../components/AdminSidebar';
 
-const C = {
-  bg: '#F2F6F1',
-  card: '#FFFFFF',
-  ink: '#0F1F16',
-  soft: '#41564A',
-  faint: '#7A8E83',
-  primary: '#1F5C3E',
-  dark: '#174C35',
-  line: '#E1EADF',
-  softBg: '#DDF1E4',
-  danger: '#B3432E',
-  dangerBg: '#FDECEA',
-  goldBg: '#FCF1DB',
-  gold: '#7E5417',
+/* ======================================================================
+   Types
+   ====================================================================== */
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+type Tone = 'positive' | 'warning' | 'danger' | 'neutral';
+
+type AdminUser = {
+  id: string | number;
+  firstName?: string; middleName?: string; lastName?: string;
+  avatarUrl?: string | null; profilePhoto?: string | null;
+  email?: string; address?: string; contact?: string;
+  role?: string; status?: string;
+};
+type Transaction = {
+  id?: string | number;
+  category: string;
+  transaction_title?: string;
+  resident_name?: string; resident_contact?: string;
+  benefit_status?: string; status?: string; validation_status?: string;
+  confirmation_code?: string;
+  created_at?: string;
+  transaction_details?: Record<string, any>;
+};
+type Stats = { total?: number; completed?: number; pending?: number; byCategory?: Record<string, number> };
+type Issue = { id?: string | number; subject?: string; description?: string; status?: string; created_at?: string };
+type Feedback = {
+  id?: string | number; subject?: string; title?: string; service_key?: string; service_record_id?: string;
+  comments?: string; message?: string; description?: string; rating?: number | string; status?: string; created_at?: string;
+  sentiment?: 'Excellent' | 'Good' | 'Needs Improvement'; sentiment_confidence?: number | null; sentiment_method?: 'nlp' | 'fallback';
+};
+type AuditLog = { id?: string | number; action?: string; entity_type?: string; entity_id?: string | number; details?: unknown; created_at?: string };
+
+/** Issues and feedback normalised into one shape so the UI never branches on the source. */
+type Report = {
+  key: string;
+  kind: 'Issue' | 'Feedback';
+  id?: string | number;
+  title: string;
+  body: string;
+  status: string;
+  rating?: number;
+  serviceKey?: string;
+  serviceRecordId?: string;
+  createdAt?: string;
+  sentiment?: Feedback['sentiment'];
+  sentimentConfidence?: number | null;
+  sentimentMethod?: Feedback['sentiment_method'];
 };
 
-const ROLES = ['user', 'senior citizen', 'osca admin', 'med admin', 'health center', 'super admin'];
+type Data = { users: AdminUser[]; transactions: Transaction[]; stats: Stats; issues: Issue[]; feedback: Feedback[]; logs: AuditLog[] };
+type Filters = { query: string; status: string; role: string };
+type Field = { label: string; value: string };
 
-function apiBase() {
+/** Modals store only an id; the target is looked up from live data so it never goes stale. */
+type ModalState = { kind: 'user' | 'role'; id: AdminUser['id'] } | { kind: 'report'; key: string } | null;
+
+/* ======================================================================
+   Constants
+   ====================================================================== */
+const C = {
+  bg: '#F2F6F1', card: '#FFFFFF', ink: '#0F1F16', soft: '#41564A', faint: '#7A8E83',
+  primary: '#1F5C3E', dark: '#174C35', deeper: '#123724', line: '#E1EADF', softBg: '#DDF1E4', tint: '#F5F8F4',
+  danger: '#B3432E', dangerBg: '#FDECEA', gold: '#7E5417', goldBg: '#FCF1DB', accent: '#F6D17A',
+};
+
+const TONES: Record<Tone, { fg: string; bg: string }> = {
+  positive: { fg: C.primary, bg: C.softBg },
+  warning: { fg: C.gold, bg: C.goldBg },
+  danger: { fg: C.danger, bg: C.dangerBg },
+  neutral: { fg: C.soft, bg: C.line },
+};
+
+const ROLES = ['user', 'senior citizen', 'osca admin', 'med admin', 'health center', 'super admin'] as const;
+const ROLE_FILTERS = ROLES.filter((role) => role !== 'health center');
+const roleLabel = (role: string) => role === 'osca admin' ? 'OSCA admin' : role.charAt(0).toUpperCase() + role.slice(1);
+const USER_STATUSES = ['Active', 'Inactive', 'Suspended'] as const;
+const ISSUE_STATUSES = ['open', 'in_progress', 'resolved', 'closed'] as const;
+const DEFAULT_FILTERS: Filters = { query: '', status: 'All', role: 'all' };
+const EMPTY_DATA: Data = { users: [], transactions: [], stats: {}, issues: [], feedback: [], logs: [] };
+
+const SECTIONS = {
+  users: { title: 'All users', tab: 'Users', subtitle: 'Manage registered AUREA accounts', icon: 'people' },
+  transactions: { title: 'Transactions', tab: 'Transactions', subtitle: 'Review benefits and cinema activity', icon: 'swap-horizontal' },
+  issues: { title: 'Reports & feedback', tab: 'Reports', subtitle: 'Review resident-submitted concerns', icon: 'flag' },
+  audit: { title: 'Audit logs', tab: 'Audit', subtitle: 'Review administrative activity', icon: 'server' },
+} as const satisfies Record<string, { title: string; tab: string; subtitle: string; icon: IconName }>;
+type Section = keyof typeof SECTIONS;
+const SECTION_KEYS = Object.keys(SECTIONS) as Section[];
+const toSection = (value?: string): Section => (SECTION_KEYS as string[]).includes(value ?? '') ? (value as Section) : 'users';
+
+/** One source of truth for label, short label and icon (replaces two maps and a nested ternary). */
+const CATEGORIES = {
+  birthday: { label: 'Birthday Benefits', short: 'Birthday', icon: 'gift-outline' },
+  physical_id: { label: 'Physical ID', short: 'Physical ID', icon: 'card-outline' },
+  philhealth: { label: 'PhilHealth', short: 'PhilHealth', icon: 'shield-checkmark-outline' },
+  purchase_booklet: { label: 'Purchase Booklet', short: 'Booklet', icon: 'book-outline' },
+  osca_transfer: { label: 'OSCA Transfer', short: 'Transfer', icon: 'swap-horizontal-outline' },
+  financial_assistance: { label: 'Financial Assistance', short: 'Financial assistance', icon: 'cash-outline' },
+  checkup: { label: 'Check-up', short: 'Check-up', icon: 'medkit-outline' },
+  emergency: { label: 'Emergency Report', short: 'Emergency', icon: 'warning-outline' },
+  cinema: { label: 'Cinema', short: 'Cinema', icon: 'film-outline' },
+} as const satisfies Record<string, { label: string; short: string; icon: IconName }>;
+const CATEGORY_FILTERS: [string, string][] = [['all', 'All'], ...Object.entries(CATEGORIES).map(([k, v]) => [k, v.short] as [string, string])];
+const categoryOf = (key: string) => (CATEGORIES as Record<string, (typeof CATEGORIES)[keyof typeof CATEGORIES]>)[key];
+
+const POSITIVE_STATUSES = new Set(['confirmed', 'released', 'approved', 'completed', 'resolved']);
+const NEGATIVE_STATUSES = new Set(['rejected', 'denied', 'cancelled', 'failed']);
+
+/* ======================================================================
+   Helpers
+   ====================================================================== */
+const API_BASE = (() => {
   const env = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (env) return env;
-  const hostUri = Constants.expoConfig?.hostUri || '';
-  const host = hostUri.split(':')[0];
+  const host = (Constants.expoConfig?.hostUri || '').split(':')[0];
   return host ? `http://${host}:5000` : 'http://localhost:5000';
-}
+})();
 
-async function request(path: string, token: string, options: RequestInit = {}) {
-  const response = await fetch(`${apiBase()}${path}`, {
+async function request<T = any>(path: string, token: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
     ...options,
-    headers: { ...(options.headers || {}), Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    headers: { ...(options.headers || {}), Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.message || body.error || 'The request could not be completed.');
-  return body;
+  return body as T;
 }
 
-function nameOf(person: any) {
-  return [person.firstName, person.middleName, person.lastName].filter(Boolean).join(' ') || person.email || 'Unnamed user';
-}
+const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+const nameOf = (p: AdminUser) => [p.firstName, p.middleName, p.lastName].filter(Boolean).join(' ') || p.email || 'Unnamed user';
+const photoOf = (p: AdminUser) => p.avatarUrl || p.profilePhoto || undefined;
+const roleOf = (u: AdminUser) => String(u.role || 'user').toLowerCase();
+const statusOf = (u: AdminUser) => u.status || 'Active';
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || '?';
+const stars = (n: number) => { const r = Math.max(0, Math.min(5, Math.round(n))); return '★'.repeat(r) + '☆'.repeat(5 - r); };
 
-function formatDate(value: any) {
+function formatDate(value: unknown) {
   if (!value) return '—';
-  const date = new Date(value);
+  const date = new Date(value as string);
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
 }
 
+function userTone(status: string): Tone {
+  return status === 'Active' ? 'positive' : status === 'Suspended' ? 'danger' : 'neutral';
+}
+
+function transactionTone(status: string): Tone {
+  const s = status.toLowerCase();
+  return POSITIVE_STATUSES.has(s) ? 'positive' : NEGATIVE_STATUSES.has(s) ? 'danger' : 'warning';
+}
+
+function sentimentTone(sentiment?: Feedback['sentiment']): Tone {
+  if (sentiment === 'Excellent') return 'positive';
+  if (sentiment === 'Needs Improvement') return 'warning';
+  return 'neutral';
+}
+
+const field = (label: string, value: unknown): Field | null =>
+  value === null || value === undefined || value === '' ? null : { label, value: String(value) };
+
+/** Per-category field builders replace the long if / else-if chain. */
+const FIELD_BUILDERS: Record<string, (item: Transaction, d: Record<string, any>) => (Field | null)[]> = {
+  birthday: (i, d) => [field('Benefit amount', d.amount != null ? `PHP ${Number(d.amount).toLocaleString()}` : null), field('Validation', i.validation_status), field('Released', d.released_on)],
+  osca_transfer: (_, d) => [field('Destination', d.destination)],
+  financial_assistance: (_, d) => [field('Beneficiary', d.beneficiary)],
+  checkup: (_, d) => [field('Health center', d.center), field('Appointment', d.scheduled_at ? formatDate(d.scheduled_at) : null), field('Reason', d.reason)],
+  emergency: (_, d) => [field('Location', d.location), field('Report', d.description), field('Review note', d.review_note)],
+  cinema: (_, d) => [field('Screening', [d.screening_date, d.screening_time].filter(Boolean).join(' at ')), field('Attendees', d.attendee_count), field('Confirmation code', d.confirmation_code)],
+};
+
+function transactionFields(item: Transaction): Field[] {
+  const d = item.transaction_details || {};
+  const base = FIELD_BUILDERS[item.category]?.(item, d) ?? [];
+  const extra = item.category !== 'emergency' ? [field('Review note', d.review_note)] : [];
+  return [...base, ...extra].filter((f): f is Field => !!f);
+}
+
+function toReports(issues: Issue[], feedback: Feedback[]): Report[] {
+  const fromIssues = issues.map<Report>((i, n) => ({
+    key: `issue-${i.id ?? n}`, kind: 'Issue', id: i.id, title: i.subject || 'Untitled issue',
+    body: i.description || '', status: i.status || 'Submitted', createdAt: i.created_at,
+  }));
+  const fromFeedback = feedback.map<Report>((f, n) => ({
+    key: `feedback-${f.id ?? n}`, kind: 'Feedback', id: f.id,
+    title: f.subject || f.title || (f.service_key === 'system' ? 'Overall system review' : `${f.service_key || 'Service'} feedback`),
+    body: f.comments || f.message || f.description || '', status: f.status || 'Submitted',
+    rating: f.rating ? Number(f.rating) : undefined, serviceKey: f.service_key, serviceRecordId: f.service_record_id, createdAt: f.created_at,
+    sentiment: f.sentiment, sentimentConfidence: f.sentiment_confidence, sentimentMethod: f.sentiment_method,
+  }));
+  return [...fromIssues, ...fromFeedback].sort((a, b) => new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime());
+}
+
+function summarize(details: unknown): string[] {
+  if (!details) return [];
+  if (typeof details === 'string') return [details];
+  if (typeof details !== 'object') return [String(details)];
+  return Object.entries(details as Record<string, unknown>)
+    .filter(([, v]) => v !== null && v !== undefined && v !== '')
+    .slice(0, 6)
+    .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`);
+}
+
+/* ======================================================================
+   Screen
+   ====================================================================== */
 export default function AdminManagement() {
   const router = useRouter();
   const { user } = useAuth();
   const params = useLocalSearchParams<{ section?: string }>();
-  const [section, setSection] = useState(params.section || 'users');
-  const [users, setUsers] = useState<any[]>([]);
-  const [transactions, setTransactions] = useState<any[]>([]);
-  const [stats, setStats] = useState<any>({});
-  const [issues, setIssues] = useState<any[]>([]);
-  const [feedback, setFeedback] = useState<any[]>([]);
-  const [logs, setLogs] = useState<any[]>([]);
-  const [selected, setSelected] = useState<any | null>(null);
-  const [category, setCategory] = useState('all');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [roleFilter, setRoleFilter] = useState('all');
-  const [roleTarget, setRoleTarget] = useState<any | null>(null);
-  const [reportTarget, setReportTarget] = useState<any | null>(null);
   const token = user?.token;
 
-  useEffect(() => {
-    if (!params.section || params.section === section) return;
-    const timer = setTimeout(() => setSection(params.section as string), 0);
-    return () => clearTimeout(timer);
-  }, [params.section, section]);
+  const [section, setSection] = useState<Section>(toSection(params.section));
+  const [data, setData] = useState<Data>(EMPTY_DATA);
+  const [loaded, setLoaded] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
+  const [category, setCategory] = useState('all');
+  const [modal, setModal] = useState<ModalState>(null);
+  const [statusConfirmation, setStatusConfirmation] = useState<{ target: AdminUser; nextStatus: 'Active' | 'Inactive' } | null>(null);
+
+  const patchFilters = (patch: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...patch }));
+
+  useEffect(() => { setSection(toSection(params.section)); }, [params.section]);
 
   const load = useCallback(async () => {
     if (!token) return;
-    setLoading(true);
+    setRefreshing(true);
     setError('');
-    try {
-      const results = await Promise.allSettled([
-        request('/api/admin/users', token),
-        request('/api/admin/transactions?category=all', token),
-        request('/api/issues', token),
-        request('/api/admin/feedback', token),
-        request('/api/admin/audit-logs', token),
-      ]);
-      const [userResult, transactionResult, issueResult, feedbackResult, auditResult] = results;
-      if (userResult.status === 'fulfilled') setUsers(userResult.value.users || []);
-      if (transactionResult.status === 'fulfilled') {
-        setTransactions(transactionResult.value.transactions || []);
-        setStats(transactionResult.value.stats || {});
-      }
-      if (issueResult.status === 'fulfilled') setIssues(issueResult.value.issues || []);
-      if (feedbackResult.status === 'fulfilled') setFeedback(feedbackResult.value.feedback || []);
-      if (auditResult.status === 'fulfilled') setLogs(auditResult.value.logs || []);
-      const firstFailure = results.find((result) => result.status === 'rejected');
-      if (firstFailure?.status === 'rejected') {
-        setError(firstFailure.reason instanceof Error ? firstFailure.reason.message : 'Some management data could not be loaded.');
-      }
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Could not load management data.');
-    } finally {
-      setLoading(false);
-    }
+    const results = await Promise.allSettled([
+      request<{ users?: AdminUser[] }>('/api/admin/users', token),
+      request<{ transactions?: Transaction[]; stats?: Stats }>('/api/admin/transactions?category=all', token),
+      request<{ issues?: Issue[] }>('/api/issues', token),
+      request<{ feedback?: Feedback[] }>('/api/admin/feedback', token),
+      request<{ logs?: AuditLog[] }>('/api/admin/audit-logs', token),
+    ]);
+    const [u, t, i, f, a] = results;
+    // A failed endpoint keeps its previous data instead of blanking the screen.
+    setData((prev) => ({
+      users: u.status === 'fulfilled' ? u.value.users ?? [] : prev.users,
+      transactions: t.status === 'fulfilled' ? t.value.transactions ?? [] : prev.transactions,
+      stats: t.status === 'fulfilled' ? t.value.stats ?? {} : prev.stats,
+      issues: i.status === 'fulfilled' ? i.value.issues ?? [] : prev.issues,
+      feedback: f.status === 'fulfilled' ? f.value.feedback ?? [] : prev.feedback,
+      logs: a.status === 'fulfilled' ? a.value.logs ?? [] : prev.logs,
+    }));
+    const failure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failure) setError(errorText(failure.reason, 'Some management data could not be loaded.'));
+    setLoaded(true);
+    setRefreshing(false);
   }, [token]);
 
-  useEffect(() => {
-    const timer = setTimeout(() => { void load(); }, 0);
-    return () => clearTimeout(timer);
-  }, [load]);
+  useEffect(() => { void load(); }, [load]);
 
-  const updateUser = async (target: any, changes: { status?: string; role?: string }) => {
-    if (!user?.token) return;
+  /* ---------- Derived data ---------- */
+  const reports = useMemo(() => toReports(data.issues, data.feedback), [data.issues, data.feedback]);
+  const averageFeedbackRating = data.feedback.length
+    ? Number((data.feedback.reduce((sum, item) => sum + Number(item.rating || 0), 0) / data.feedback.length).toFixed(1))
+    : 0;
+  const needsImprovementCount = data.feedback.filter((item) => item.sentiment === 'Needs Improvement').length;
+
+  const userStats = useMemo(() => {
+    const roleCounts: Record<string, number> = {};
+    let active = 0;
+    for (const u of data.users) {
+      roleCounts[roleOf(u)] = (roleCounts[roleOf(u)] ?? 0) + 1;
+      if (statusOf(u) === 'Active') active += 1;
+    }
+    return { roleCounts, active, disabled: data.users.length - active };
+  }, [data.users]);
+
+  const filteredUsers = useMemo(() => {
+    const q = filters.query.trim().toLowerCase();
+    return data.users.filter((u) =>
+      (!q || `${nameOf(u)} ${u.email || ''} ${u.address || ''}`.toLowerCase().includes(q))
+      && (filters.status === 'All' || statusOf(u) === filters.status)
+      && (filters.role === 'all' || roleOf(u) === filters.role));
+  }, [data.users, filters]);
+
+  const filteredTransactions = useMemo(
+    () => data.transactions.filter((t) => category === 'all' || t.category === category),
+    [data.transactions, category],
+  );
+
+  const modalUser = modal && modal.kind !== 'report' ? data.users.find((u) => u.id === modal.id) : undefined;
+  const modalReport = modal?.kind === 'report' ? reports.find((r) => r.key === modal.key) : undefined;
+  const isSelf = (u: AdminUser) => String(u.id) === String(user?.id);
+
+  /* ---------- Actions ---------- */
+  const updateUser = async (target: AdminUser, changes: { status?: string; role?: string }) => {
+    if (!token) return;
     try {
-      const result = await request(`/api/admin/users/${target.id}`, user.token, { method: 'PATCH', body: JSON.stringify(changes) });
-      setUsers((current) => current.map((item) => item.id === target.id ? { ...item, ...result.user } : item));
-      setSelected((current: any | null) => current?.id === target.id ? { ...current, ...result.user } : current);
-      setRoleTarget(null);
-    } catch (updateError) {
-      Alert.alert('Could not update user', updateError instanceof Error ? updateError.message : 'Try again.');
+      const result = await request<{ user: Partial<AdminUser> }>(`/api/admin/users/${target.id}`, token, { method: 'PATCH', body: JSON.stringify(changes) });
+      setData((d) => ({ ...d, users: d.users.map((u) => (u.id === target.id ? { ...u, ...result.user } : u)) }));
+      if (modal?.kind === 'role') setModal(null);
+    } catch (e) {
+      Alert.alert('Could not update user', errorText(e, 'Try again.'));
     }
   };
 
-  const deleteUser = (target: any) => {
+  const deleteUser = (target: AdminUser) => {
     Alert.alert('Delete account', `Delete ${nameOf(target)} permanently?`, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete',
-        style: 'destructive',
+        text: 'Delete', style: 'destructive',
         onPress: async () => {
-          if (!user?.token) return;
+          if (!token) return;
           try {
-            await request(`/api/admin/users/${target.id}`, user.token, { method: 'DELETE' });
-            setUsers((current) => current.filter((item) => item.id !== target.id));
-            setSelected(null);
-          } catch (deleteError) {
-            Alert.alert('Could not delete user', deleteError instanceof Error ? deleteError.message : 'Try again.');
+            await request(`/api/admin/users/${target.id}`, token, { method: 'DELETE' });
+            setData((d) => ({ ...d, users: d.users.filter((u) => u.id !== target.id) }));
+            setModal(null);
+          } catch (e) {
+            Alert.alert('Could not delete user', errorText(e, 'Try again.'));
           }
         },
       },
     ]);
   };
 
-  const updateIssue = async (target: any, status: string) => {
-    if (!user?.token || !target.id) return;
+  const updateIssue = async (report: Report, status: string) => {
+    if (!token || report.id == null) return;
     try {
-      await request(`/api/admin/issues/${target.id}`, user.token, { method: 'PATCH', body: JSON.stringify({ status }) });
-      setIssues((current) => current.map((item) => item.id === target.id ? { ...item, status } : item));
-    } catch (issueError) {
-      Alert.alert('Could not update report', issueError instanceof Error ? issueError.message : 'Try again.');
+      await request(`/api/admin/issues/${report.id}`, token, { method: 'PATCH', body: JSON.stringify({ status }) });
+      setData((d) => ({ ...d, issues: d.issues.map((i) => (i.id === report.id ? { ...i, status } : i)) }));
+    } catch (e) {
+      Alert.alert('Could not update report', errorText(e, 'Try again.'));
     }
   };
 
-  const filteredTransactions = useMemo(
-    () => transactions.filter((item) => category === 'all' || item.category === category),
-    [transactions, category],
-  );
-  const combinedReports = useMemo(
-    () => [
-      ...issues.map((item) => ({ ...item, kind: 'Issue', title: item.subject, body: item.description })),
-      ...feedback.map((item) => ({ ...item, kind: 'Feedback', title: item.subject || item.title || (item.service_key === 'system' ? 'Overall system review' : `${item.service_key || 'Service'} feedback`), body: item.comments || item.message || item.description })),
-    ],
-    [issues, feedback],
-  );
-  const filteredUsers = useMemo(() => users.filter((item) => {
-    const text = `${nameOf(item)} ${item.email || ''} ${item.address || ''}`.toLowerCase();
-    return text.includes(query.toLowerCase())
-      && (statusFilter === 'All' || (item.status || 'Active') === statusFilter);
-  }), [users, query, statusFilter]);
-  const roleUsers = useMemo(
-    () => users.filter((item) => roleFilter === 'all' || String(item.role || 'user').toLowerCase() === roleFilter),
-    [users, roleFilter],
-  );
-  const roleCount = (role: string) => users.filter((item) => String(item.role || 'user').toLowerCase() === role).length;
-  const sectionMeta: Record<string, { eyebrow: string; title: string; subtitle: string; icon: string }> = {
-    users: { eyebrow: 'SUPER ADMIN', title: 'All users', subtitle: 'Manage registered AUREA accounts', icon: 'people' },
-    transactions: { eyebrow: 'SUPER ADMIN', title: 'Transactions', subtitle: 'Review benefits and cinema activity', icon: 'swap-horizontal' },
-    issues: { eyebrow: 'SUPER ADMIN', title: 'Reports & feedback', subtitle: 'Review resident-submitted concerns', icon: 'flag' },
-    roles: { eyebrow: 'SUPER ADMIN', title: 'Roles & access', subtitle: 'Manage permissions by account role', icon: 'shield-checkmark' },
-    audit: { eyebrow: 'SUPER ADMIN', title: 'Audit logs', subtitle: 'Review administrative activity', icon: 'server' },
-  };
-  const meta = sectionMeta[section] || sectionMeta.users;
-
-  if (loading) {
+  /* ---------- Render ---------- */
+  if (!loaded) {
     return <View style={s.center}><ActivityIndicator color={C.primary} size="large" /></View>;
   }
 
+  const meta = SECTIONS[section];
+
   return (
     <View style={s.page}>
-      <AdminSidebar role="super admin" userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()} active={section} />
-      <View style={{ flex: 1 }}>
       <View style={s.topbar}>
-        <Pressable onPress={() => router.back()} style={s.back}><Ionicons name="arrow-back" size={20} color="#FFF" /></Pressable>
-        <View style={s.headerIcon}><Ionicons name={meta.icon as any} size={21} color="#F6D17A" /></View>
-        <View style={{ flex: 1 }}><Text style={s.eyebrow}>{meta.eyebrow}</Text><Text style={s.title}>{meta.title}</Text><Text style={s.subtitle}>{meta.subtitle}</Text></View>
-        <Pressable onPress={load} style={s.back}><Ionicons name="refresh" size={20} color="#FFF" /></Pressable>
+        <Pressable onPress={() => router.back()} style={s.iconBtn} accessibilityRole="button" accessibilityLabel="Go back"><Ionicons name="arrow-back" size={20} color="#FFF" /></Pressable>
+        <View style={s.headerIcon}><Ionicons name={meta.icon} size={21} color={C.accent} /></View>
+        <View style={{ flex: 1 }}>
+          <Text style={s.eyebrow}>SUPER ADMIN</Text>
+          <Text style={s.title}>{meta.title}</Text>
+          <Text style={s.subtitle}>{meta.subtitle}</Text>
+        </View>
+        <Pressable onPress={() => void load()} disabled={refreshing} style={s.iconBtn} accessibilityRole="button" accessibilityLabel="Refresh">
+          {refreshing ? <ActivityIndicator size="small" color="#FFF" /> : <Ionicons name="refresh" size={20} color="#FFF" />}
+        </Pressable>
       </View>
-      {error ? <Text style={s.error}>{error}</Text> : null}
+
+      {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color={C.danger} /><Text style={s.errorText}>{error}</Text></View>}
+
       {section === 'users' && (
         <ScrollView contentContainerStyle={s.content}>
-          <View style={s.metrics}><Metric value={users.length} label="Registered users" /><Metric value={users.filter((item) => (item.status || 'Active') === 'Active').length} label="Active accounts" /><Metric value={users.filter((item) => (item.status || 'Active') !== 'Active').length} label="Disabled accounts" /></View>
-          <View style={s.toolbar}><Ionicons name="search" size={18} color={C.faint} /><TextInput value={query} onChangeText={setQuery} placeholder="Search name, email, address..." placeholderTextColor={C.faint} style={s.search} /><Pressable onPress={() => { setQuery(''); setStatusFilter('All'); }}><Text style={s.clear}>Clear</Text></Pressable></View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>{['All', 'Active', 'Inactive', 'Suspended'].map((item) => <Pressable key={item} onPress={() => setStatusFilter(item)} style={[s.chip, statusFilter === item && s.chipActive]}><Text style={[s.chipText, statusFilter === item && s.chipTextActive]}>{item}</Text></Pressable>)}</ScrollView>
-          <Text style={s.count}>Showing {filteredUsers.length} of {users.length} users</Text>
-          <View style={s.table}>
-            <View style={s.tableHead}><Text style={[s.cell, s.headCell]}>Name</Text><Text style={[s.cell, s.headCell]}>Email</Text><Text style={[s.cell, s.headCell]}>Status</Text><Text style={s.actionCell}>Action</Text></View>
-            {filteredUsers.map((item) => (
-              <Pressable key={item.id} onPress={() => setSelected(item)} style={s.tableRow}>
-                <Text style={s.cell} numberOfLines={1}>{nameOf(item)}</Text>
-                <Text style={s.cell} numberOfLines={1}>{item.email || '—'}</Text>
-                <Text style={[s.cell, { color: item.status === 'Active' ? C.primary : C.danger }]}>{item.status || 'Active'}</Text>
-                <Text style={s.actionCell}>View</Text>
-              </Pressable>
-            ))}
+          <View style={s.metrics}>
+            <Metric icon="people-outline" value={data.users.length} label="Registered users" />
+            <Metric icon="checkmark-circle-outline" value={userStats.active} label="Active accounts" tone="positive" />
+            <Metric icon="ban-outline" value={userStats.disabled} label="Disabled accounts" tone="danger" />
           </View>
+
+          <View style={s.toolbar}>
+            <Ionicons name="search" size={18} color={C.faint} />
+            <TextInput value={filters.query} onChangeText={(query) => patchFilters({ query })} placeholder="Search name, email, address..." placeholderTextColor={C.faint} style={s.search} />
+            <Pressable onPress={() => setFilters(DEFAULT_FILTERS)} accessibilityRole="button"><Text style={s.clear}>Clear</Text></Pressable>
+          </View>
+
+          <Text style={s.groupLabel}>STATUS</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
+            {['All', ...USER_STATUSES].map((item) => <Chip key={item} label={item} active={filters.status === item} onPress={() => patchFilters({ status: item })} />)}
+          </ScrollView>
+
+          <Text style={s.groupLabel}>Role</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
+            <Chip label={`All users ${data.users.length}`} active={filters.role === 'all'} onPress={() => patchFilters({ role: 'all' })} />
+            {ROLE_FILTERS.map((role) => <Chip key={role} label={`${roleLabel(role)} ${userStats.roleCounts[role] ?? 0}`} active={filters.role === role} onPress={() => patchFilters({ role })} />)}
+          </ScrollView>
+
+          <Text style={s.count}>Showing {filteredUsers.length} of {data.users.length} users</Text>
+          {filteredUsers.length === 0 && <Empty icon="people-outline" text="No users match your filters." />}
+          {filteredUsers.map((item) => <UserRow key={item.id} item={item} self={isSelf(item)} onView={() => setModal({ kind: 'user', id: item.id })} onRole={() => setModal({ kind: 'role', id: item.id })} />)}
         </ScrollView>
       )}
+
       {section === 'transactions' && (
         <ScrollView contentContainerStyle={s.content}>
-          <View style={s.metrics}><Metric value={stats.total ?? 0} label="Total" /><Metric value={stats.completed ?? 0} label="Completed" /><Metric value={stats.pending ?? 0} label="Pending" /></View>
-          <View style={s.chips}>{['all', 'birthday', 'cinema'].map((item) => <Pressable key={item} onPress={() => setCategory(item)} style={[s.chip, category === item && s.chipActive]}><Text style={[s.chipText, category === item && s.chipTextActive]}>{item} ({item === 'all' ? stats.total ?? 0 : stats.byCategory?.[item] ?? 0})</Text></Pressable>)}</View>
-          {filteredTransactions.map((item, index) => {
-            const status = item.benefit_status || item.status || 'Unknown';
-            const isPositive = ['confirmed', 'released', 'approved', 'completed'].includes(String(status).toLowerCase());
-            return <View key={item.id || index} style={s.transactionCard}>
-              <View style={s.transactionHeader}>
-                <View style={s.transactionIcon}><Ionicons name={item.category === 'cinema' ? 'film-outline' : 'gift-outline'} size={18} color={C.primary} /></View>
-                <View style={{ flex: 1 }}><Text style={s.cardTitle}>{item.category || 'Service'} transaction</Text><Text style={s.transactionType}>{item.benefit_type || 'Cinema reservation'}</Text></View>
-                <Text style={[s.statusBadge, isPositive ? s.statusPositive : s.statusNeutral]}>{status}</Text>
-              </View>
-              <View style={s.transactionFooter}><Text style={s.cardText}>{formatDate(item.created_at)}</Text><Text style={s.reference}>Ref. {item.id || '—'}</Text></View>
-            </View>;
-          })}
-        </ScrollView>
-      )}
-      {section === 'issues' && <ScrollView contentContainerStyle={s.content}>{combinedReports.length === 0 ? <Text style={s.empty}>No reports or feedback yet.</Text> : combinedReports.map((item, index) => <View key={item.id || index} style={s.detailCard}><Text style={s.cardTitle}>{item.kind}: {item.title}</Text>{item.rating ? <Text style={s.ratingText}>{'★'.repeat(Number(item.rating))}{'☆'.repeat(5 - Number(item.rating))} · {item.rating}/5</Text> : null}<Text style={s.cardText}>{item.body || 'No description provided.'}</Text><Text style={s.cardText}>{item.status || 'Submitted'} · {formatDate(item.created_at)}</Text><View style={s.reportActions}><Pressable onPress={() => setReportTarget(item)} style={s.outlineButton}><Text style={s.outlineButtonText}>View full details</Text></Pressable>{item.kind === 'Issue' && <View style={s.chips}>{['open', 'in_progress', 'resolved', 'closed'].map((status) => <Pressable key={status} onPress={() => updateIssue(item, status)} style={[s.chip, item.status === status && s.chipActive]}><Text style={[s.chipText, item.status === status && s.chipTextActive]}>{status}</Text></Pressable>)}</View>}</View></View>)}</ScrollView>}
-      {section === 'roles' && (
-        <ScrollView contentContainerStyle={s.content}>
-          <Text style={s.count}>Users by role</Text>
-          <View style={s.roleFilters}>
-            <Pressable onPress={() => setRoleFilter('all')} style={[s.roleFilter, roleFilter === 'all' && s.roleFilterActive]}><Text style={[s.roleFilterText, roleFilter === 'all' && s.roleFilterTextActive]}>All users {users.length}</Text></Pressable>
-            {ROLES.map((role) => <Pressable key={role} onPress={() => setRoleFilter(role)} style={[s.roleFilter, roleFilter === role && s.roleFilterActive]}><Text style={[s.roleFilterText, roleFilter === role && s.roleFilterTextActive]}>{role} {roleCount(role)}</Text></Pressable>)}
+          <View style={s.metrics}>
+            <Metric icon="receipt-outline" value={data.stats.total ?? 0} label="Total" />
+            <Metric icon="checkmark-done-outline" value={data.stats.completed ?? 0} label="Completed" tone="positive" />
+            <Metric icon="time-outline" value={data.stats.pending ?? 0} label="Pending" tone="warning" />
           </View>
-          <Text style={[s.count, { marginTop: 12 }]}>Change a user role</Text>
-          {roleUsers.map((item) => {
-            const isCurrentAccount = String(item.id) === String(user?.id);
-            return <View key={item.id} style={s.roleEditor}><View style={s.roleUserInfo}><Text style={s.editorName}>{nameOf(item)}</Text><Text style={s.currentRole}>{item.role || 'user'}</Text></View><Pressable onPress={() => setRoleTarget(item)} disabled={isCurrentAccount} style={[s.button, isCurrentAccount && s.disabledButton]}><Text style={[s.buttonText, isCurrentAccount && s.disabledButtonText]}>{isCurrentAccount ? 'Current account' : 'Change role'}</Text></Pressable></View>;
-          })}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
+            {CATEGORY_FILTERS.map(([key, label]) => <Chip key={key} label={`${label} (${key === 'all' ? data.stats.total ?? 0 : data.stats.byCategory?.[key] ?? 0})`} active={category === key} onPress={() => setCategory(key)} />)}
+          </ScrollView>
+          {filteredTransactions.length === 0 && <Empty icon="receipt-outline" text="No transactions in this category." />}
+          {filteredTransactions.map((item, index) => <TransactionCard key={item.id ?? index} item={item} />)}
         </ScrollView>
       )}
-      {section === 'audit' && <ScrollView contentContainerStyle={s.content}>{logs.length === 0 ? <Text style={s.empty}>No administrative actions recorded yet.</Text> : <><Text style={s.count}>{logs.length} administrative actions</Text>{logs.map((item, index) => <View key={item.id || index} style={s.detailCard}><Text style={s.cardTitle}>{item.action || 'Administrative action'}</Text><Text style={s.cardText}>{item.entity_type || 'System'} {item.entity_id || ''}</Text><Text style={s.cardText}>{item.details ? JSON.stringify(item.details) : 'No additional details.'}</Text><Text style={s.cardText}>{formatDate(item.created_at)}</Text></View>)}</>}</ScrollView>}
-      </View>
-      <Modal visible={!!selected} transparent animationType="fade" onRequestClose={() => setSelected(null)}>
-        <View style={s.modalBackdrop}><View style={s.modal}>
-          <View style={s.modalHead}><Text style={s.title}>User details</Text><Pressable onPress={() => setSelected(null)}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
-          {selected && <><Text style={s.cardTitle}>{nameOf(selected)}</Text><Text style={s.cardText}>{selected.email || 'No email'}</Text><Text style={s.cardText}>{selected.contact || 'No contact'} · {selected.address || 'No address'}</Text><Text style={s.cardText}>Status: {selected.status || 'Active'}</Text><View style={s.modalActions}><Pressable onPress={() => updateUser(selected, { status: selected.status === 'Active' ? 'Inactive' : 'Active' })} style={s.button}><Text style={s.buttonText}>{selected.status === 'Active' ? 'Disable' : 'Enable'}</Text></Pressable><Pressable onPress={() => deleteUser(selected)} style={[s.button, s.deleteButton]}><Text style={s.deleteText}>Delete</Text></Pressable></View></>}
+
+      {section === 'issues' && (
+        <ScrollView contentContainerStyle={s.content}>
+          {!!data.feedback.length && <>
+            <Text style={s.count}>Feedback insights</Text>
+            <View style={s.metrics}>
+              <Metric icon="chatbox-ellipses-outline" value={data.feedback.length} label="Feedback entries" />
+              <Metric icon="star-outline" value={averageFeedbackRating} label="Average rating / 5" />
+              <Metric icon="alert-circle-outline" value={needsImprovementCount} label="Needs improvement" tone="warning" />
+            </View>
+          </>}
+          {reports.length === 0 && <Empty icon="flag-outline" text="No reports or feedback yet." />}
+          {reports.map((item) => <View key={item.key} style={s.card}>
+            <View style={s.rowBetween}>
+              <Pill label={item.kind} tone={item.kind === 'Issue' ? 'warning' : 'positive'} />
+              <Text style={s.cardMuted}>{formatDate(item.createdAt)}</Text>
+            </View>
+            {item.kind === 'Feedback' && <View style={s.sentimentRow}>
+              <Text style={s.cardMuted}>Sentiment analysis · {item.sentimentMethod === 'nlp' ? 'NLP' : item.sentimentMethod === 'fallback' ? 'Fallback' : 'Pending'}</Text>
+              <Pill
+                label={`${item.sentiment || 'Analysis unavailable'}${typeof item.sentimentConfidence === 'number' ? ` · ${Math.round(item.sentimentConfidence * 100)}%` : ''}`}
+                tone={sentimentTone(item.sentiment)}
+              />
+            </View>}
+            <Text style={s.cardTitle}>{item.title}</Text>
+            {item.rating != null && <Text style={s.ratingText}>{stars(item.rating)} · {item.rating}/5</Text>}
+            <Text style={s.cardText} numberOfLines={3}>{item.body || 'No description provided.'}</Text>
+            <View style={s.cardFooter}>
+              <Pill label={item.status} tone={transactionTone(item.status)} />
+              <Pressable onPress={() => setModal({ kind: 'report', key: item.key })} style={s.outlineBtn} accessibilityRole="button"><Text style={s.outlineBtnText}>View full details</Text></Pressable>
+            </View>
+            {item.kind === 'Issue' && <View style={s.chipsWrap}>
+              {ISSUE_STATUSES.map((st) => <Chip key={st} label={st.replace('_', ' ')} active={item.status === st} onPress={() => void updateIssue(item, st)} />)}
+            </View>}
+          </View>)}
+        </ScrollView>
+      )}
+
+      {section === 'audit' && (
+        <ScrollView contentContainerStyle={s.content}>
+          {data.logs.length === 0 ? <Empty icon="server-outline" text="No administrative actions recorded yet." /> : <>
+            <Text style={s.count}>{data.logs.length} administrative actions</Text>
+            {data.logs.map((item, index) => {
+              const lines = summarize(item.details);
+              return <View key={item.id ?? index} style={s.logRow}>
+                <View style={s.logDot}><Ionicons name="shield-checkmark-outline" size={16} color={C.primary} /></View>
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={s.cardTitle}>{item.action || 'Administrative action'}</Text>
+                  <Text style={s.cardText}>{item.entity_type || 'System'}{item.entity_id ? ` · ${item.entity_id}` : ''}</Text>
+                  {lines.length ? lines.map((line) => <Text key={line} style={s.logDetail} numberOfLines={2}>{line}</Text>) : <Text style={s.cardMuted}>No additional details.</Text>}
+                  <Text style={s.cardMuted}>{formatDate(item.created_at)}</Text>
+                </View>
+              </View>;
+            })}
+          </>}
+        </ScrollView>
+      )}
+
+      <Modal visible={!!modal} transparent animationType="fade" onRequestClose={() => setModal(null)}>
+        <View style={s.backdrop}><View style={s.modal}>
+          {modalUser && modal?.kind === 'user' && <>
+            <ModalHeader title="User details" onClose={() => setModal(null)} />
+            <View style={s.profileRow}>
+              <Avatar name={nameOf(modalUser)} photo={photoOf(modalUser)} large />
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={s.cardTitle}>{nameOf(modalUser)}</Text>
+                <View style={s.pillRow}><Pill label={roleLabel(roleOf(modalUser))} tone="neutral" /><Pill label={statusOf(modalUser)} tone={userTone(statusOf(modalUser))} /></View>
+              </View>
+            </View>
+            <DetailRow icon="mail-outline" value={modalUser.email || 'No email'} />
+            <DetailRow icon="call-outline" value={modalUser.contact || 'No contact'} />
+            <DetailRow icon="location-outline" value={modalUser.address || 'No address'} />
+            <View style={s.modalActions}>
+              <Pressable onPress={() => setStatusConfirmation({ target: modalUser, nextStatus: statusOf(modalUser) === 'Active' ? 'Inactive' : 'Active' })} disabled={isSelf(modalUser)} style={[s.button, isSelf(modalUser) && s.buttonDisabled]} accessibilityRole="button">
+                <Text style={s.buttonText}>{statusOf(modalUser) === 'Active' ? 'Disable account' : 'Enable account'}</Text>
+              </Pressable>
+              <Pressable onPress={() => deleteUser(modalUser)} disabled={isSelf(modalUser)} style={[s.button, s.deleteButton, isSelf(modalUser) && s.buttonDisabled]} accessibilityRole="button">
+                <Text style={s.deleteText}>Delete</Text>
+              </Pressable>
+            </View>
+            {isSelf(modalUser) && <Text style={s.cardMuted}>You can't disable or delete your own account.</Text>}
+          </>}
+
+          {modalUser && modal?.kind === 'role' && <>
+            <ModalHeader title="Change role" onClose={() => setModal(null)} />
+            <View style={s.profileRow}><Avatar name={nameOf(modalUser)} photo={photoOf(modalUser)} /><Text style={s.cardTitle}>{nameOf(modalUser)}</Text></View>
+            <View style={s.roleOptions}>
+              {ROLES.map((role) => {
+                const current = roleOf(modalUser) === role;
+                return <Pressable key={role} onPress={() => void updateUser(modalUser, { role })} style={[s.roleOption, current && s.roleOptionActive]} accessibilityRole="radio" accessibilityState={{ checked: current }}>
+                  {current && <Ionicons name="checkmark" size={14} color="#FFF" />}
+                  <Text style={[s.roleOptionText, current && s.roleOptionTextActive]}>{roleLabel(role)}</Text>
+                </Pressable>;
+              })}
+            </View>
+          </>}
+
+          {modalReport && <>
+            <ModalHeader title="Report details" onClose={() => setModal(null)} />
+            <View style={s.pillRow}><Pill label={modalReport.kind} tone={modalReport.kind === 'Issue' ? 'warning' : 'positive'} /><Pill label={modalReport.status} tone={transactionTone(modalReport.status)} /></View>
+            <Text style={s.cardTitle}>{modalReport.title}</Text>
+            {modalReport.kind === 'Feedback' && <View style={s.sentimentDetail}>
+              <Text style={s.cardMuted}>Sentiment analysis · {modalReport.sentimentMethod === 'nlp' ? 'NLP' : modalReport.sentimentMethod === 'fallback' ? 'Fallback' : 'Pending'}</Text>
+              <Pill
+                label={`${modalReport.sentiment || 'Analysis unavailable'}${typeof modalReport.sentimentConfidence === 'number' ? ` · ${Math.round(modalReport.sentimentConfidence * 100)}%` : ''}`}
+                tone={sentimentTone(modalReport.sentiment)}
+              />
+            </View>}
+            {modalReport.rating != null && <Text style={s.ratingText}>{stars(modalReport.rating)} · {modalReport.rating}/5</Text>}
+            <Text style={s.cardText}>{modalReport.body || 'No description provided.'}</Text>
+            {!!modalReport.serviceKey && <DetailRow icon="apps-outline" value={`Service: ${modalReport.serviceKey}`} />}
+            {!!modalReport.serviceRecordId && <DetailRow icon="document-text-outline" value={`Record: ${modalReport.serviceRecordId}`} />}
+            <DetailRow icon="time-outline" value={`Submitted ${formatDate(modalReport.createdAt)}`} />
+          </>}
         </View></View>
       </Modal>
-      <Modal visible={!!roleTarget} transparent animationType="fade" onRequestClose={() => setRoleTarget(null)}>
-        <View style={s.modalBackdrop}><View style={s.modal}>
-          <View style={s.modalHead}><Text style={s.modalTitle}>Change role</Text><Pressable onPress={() => setRoleTarget(null)}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
-          <Text style={s.cardText}>{roleTarget ? nameOf(roleTarget) : ''}</Text>
-          <View style={s.roleModalOptions}>{ROLES.map((role) => <Pressable key={role} onPress={() => roleTarget && updateUser(roleTarget, { role })} style={[s.roleOption, roleTarget && String(roleTarget.role || 'user').toLowerCase() === role && s.roleOptionActive]}><Text style={[s.roleOptionText, roleTarget && String(roleTarget.role || 'user').toLowerCase() === role && s.roleOptionTextActive]}>{role}</Text></Pressable>)}</View>
-        </View></View>
-      </Modal>
-      <Modal visible={!!reportTarget} transparent animationType="fade" onRequestClose={() => setReportTarget(null)}>
-        <View style={s.modalBackdrop}><View style={s.modal}>
-          <View style={s.modalHead}><Text style={s.modalTitle}>Report details</Text><Pressable onPress={() => setReportTarget(null)}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
-          {reportTarget && <><Text style={s.cardTitle}>{reportTarget.kind}: {reportTarget.title || 'Untitled report'}</Text>{reportTarget.service_key ? <Text style={s.cardText}>Service: {reportTarget.service_key}</Text> : null}{reportTarget.service_record_id ? <Text style={s.cardText}>Service record: {reportTarget.service_record_id}</Text> : null}{reportTarget.rating ? <Text style={s.ratingText}>{'★'.repeat(Number(reportTarget.rating))}{'☆'.repeat(5 - Number(reportTarget.rating))} · {reportTarget.rating}/5</Text> : null}<Text style={s.cardText}>{reportTarget.body || 'No description provided.'}</Text><Text style={s.cardText}>Status: {reportTarget.status || 'Submitted'}</Text><Text style={s.cardText}>Submitted: {formatDate(reportTarget.created_at)}</Text></>}
-        </View></View>
+      <Modal visible={!!statusConfirmation} transparent animationType="fade" onRequestClose={() => setStatusConfirmation(null)}>
+        {statusConfirmation && <View style={s.backdrop}>
+          <View style={s.confirmDialog}>
+            <Text style={s.modalTitle}>{statusConfirmation.nextStatus === 'Inactive' ? 'Disable account?' : 'Enable account?'}</Text>
+            <Text style={s.cardText}>
+              {statusConfirmation.nextStatus === 'Inactive'
+                ? `${nameOf(statusConfirmation.target)} will not be able to sign in until an admin reactivates the account.`
+                : `${nameOf(statusConfirmation.target)} will be able to sign in to AUREA again.`}
+            </Text>
+            <View style={s.modalActions}>
+              <Pressable onPress={() => setStatusConfirmation(null)} style={s.cancelButton} accessibilityRole="button">
+                <Text style={s.cancelButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  void updateUser(statusConfirmation.target, { status: statusConfirmation.nextStatus });
+                  setStatusConfirmation(null);
+                }}
+                style={[s.button, statusConfirmation.nextStatus === 'Inactive' && s.confirmDisableButton]}
+                accessibilityRole="button"
+              >
+                <Text style={s.buttonText}>{statusConfirmation.nextStatus === 'Inactive' ? 'Disable account' : 'Enable account'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>}
       </Modal>
     </View>
   );
 }
 
-function Metric({ value, label }: { value: number; label: string }) {
-  return <View style={s.metric}><Text style={s.metricValue}>{value}</Text><Text style={s.metricLabel}>{label}</Text></View>;
+/* ======================================================================
+   Small components
+   ====================================================================== */
+function Pill({ label, tone = 'neutral' }: { label: string; tone?: Tone }) {
+  return <View style={[s.pill, { backgroundColor: TONES[tone].bg }]}><Text style={[s.pillText, { color: TONES[tone].fg }]}>{label}</Text></View>;
 }
 
+function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: active }} style={[s.chip, active && s.chipActive]}><Text style={[s.chipText, active && s.chipTextActive]}>{label}</Text></Pressable>;
+}
+
+function Metric({ value, label, icon, tone = 'neutral' }: { value: number; label: string; icon: IconName; tone?: Tone }) {
+  const t = tone === 'neutral' ? { fg: C.dark, bg: C.softBg } : TONES[tone];
+  return <View style={s.metric}>
+    <View style={[s.metricIcon, { backgroundColor: t.bg }]}><Ionicons name={icon} size={18} color={t.fg} /></View>
+    <Text style={s.metricValue}>{value}</Text>
+    <Text style={s.metricLabel}>{label}</Text>
+  </View>;
+}
+
+function Avatar({ name, photo, large }: { name: string; photo?: string; large?: boolean }) {
+  const [imageFailed, setImageFailed] = useState(false);
+  return <View style={[s.avatar, large && s.avatarLarge]}>
+    {!!photo && !imageFailed
+      ? <Image source={{ uri: photo }} style={[s.avatarImage, large && s.avatarImageLarge]} resizeMode="cover" onError={() => setImageFailed(true)} accessibilityLabel={`${name}'s profile picture`} />
+      : <Text style={[s.avatarText, large && { fontSize: 18 }]}>{initials(name)}</Text>}
+  </View>;
+}
+
+function Empty({ icon, text }: { icon: IconName; text: string }) {
+  return <View style={s.empty}><Ionicons name={icon} size={28} color={C.faint} /><Text style={s.emptyText}>{text}</Text></View>;
+}
+
+function DetailRow({ icon, value }: { icon: IconName; value: string }) {
+  return <View style={s.detailRow}><Ionicons name={icon} size={16} color={C.faint} /><Text style={[s.cardText, { flex: 1 }]}>{value}</Text></View>;
+}
+
+function ModalHeader({ title, onClose }: { title: string; onClose: () => void }) {
+  return <View style={s.modalHead}>
+    <Text style={s.modalTitle}>{title}</Text>
+    <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close"><Ionicons name="close" size={22} color={C.ink} /></Pressable>
+  </View>;
+}
+
+function UserRow({ item, self, onView, onRole }: { item: AdminUser; self: boolean; onView: () => void; onRole: () => void }) {
+  const name = nameOf(item);
+  const status = statusOf(item);
+  return <View style={s.userRow}>
+    <Avatar name={name} photo={photoOf(item)} />
+    <View style={s.userInfo}>
+      <Text style={s.cardTitle} numberOfLines={1}>{name}{self ? '  (you)' : ''}</Text>
+      <Text style={s.cardText} numberOfLines={1}>{item.email || '-'}</Text>
+      <View style={s.pillRow}><Pill label={roleLabel(roleOf(item))} tone="neutral" /><Pill label={status} tone={userTone(status)} /></View>
+    </View>
+    <View style={s.userActions}>
+      <Pressable onPress={onView} style={s.userAction} accessibilityRole="button"><Text style={s.actionText}>View</Text></Pressable>
+      <Pressable onPress={onRole} disabled={self} style={[s.userAction, self && s.userActionDisabled]} accessibilityRole="button"><Text style={[s.actionText, self && { color: C.faint }]}>Role</Text></Pressable>
+    </View>
+  </View>;
+}
+
+function TransactionCard({ item }: { item: Transaction }) {
+  const status = item.benefit_status || item.status || 'Unknown';
+  const tone = transactionTone(status);
+  const meta = categoryOf(item.category);
+  const fields = transactionFields(item);
+  return <View style={[s.transactionCard, { borderLeftColor: TONES[tone].fg }]}>
+    <View style={s.transactionHeader}>
+      <View style={s.transactionIcon}><Ionicons name={meta?.icon ?? 'receipt-outline'} size={18} color={C.primary} /></View>
+      <View style={{ flex: 1 }}>
+        <Text style={s.cardTitle}>{item.transaction_title || meta?.label || 'Service transaction'}</Text>
+        <Text style={s.cardMuted}>{meta?.label || 'Service'}</Text>
+      </View>
+      <Pill label={status} tone={tone} />
+    </View>
+    <View style={s.transactionResident}>
+      <Ionicons name="person-outline" size={15} color={C.faint} />
+      <Text style={s.residentName}>{item.resident_name || 'Senior citizen'}</Text>
+      {!!item.resident_contact && <Text style={s.cardMuted}>{item.resident_contact}</Text>}
+    </View>
+    {!!fields.length && <View style={s.transactionDetails}>
+      {fields.map((f) => <View key={f.label} style={s.transactionDetail}>
+        <Text style={s.detailLabel}>{f.label}</Text>
+        <Text style={s.detailValue}>{f.value}</Text>
+      </View>)}
+    </View>}
+    <View style={s.transactionFooter}>
+      <Text style={s.cardMuted}>{formatDate(item.created_at)}</Text>
+      <Text style={s.reference}>Ref. {item.confirmation_code || item.id || 'Unavailable'}</Text>
+    </View>
+  </View>;
+}
+
+/* ======================================================================
+   Styles
+   ====================================================================== */
 const s = StyleSheet.create({
-  page: { flex: 1, flexDirection: 'row', backgroundColor: C.bg },
+  page: { flex: 1, backgroundColor: C.bg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg },
-  topbar: { flexDirection: 'row', alignItems: 'center', gap: 12, margin: 18, padding: 14, borderRadius: 20, backgroundColor: C.dark },
-  back: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
+
+  topbar: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 18, marginTop: 18, padding: 14, borderRadius: 20, backgroundColor: C.deeper },
+  iconBtn: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
   headerIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(215,154,53,0.18)' },
-  eyebrow: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6, color: '#F6D17A' },
+  eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: C.accent },
   title: { fontSize: 20, fontWeight: '700', color: '#FFF' },
   subtitle: { fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
-  content: { padding: 18, gap: 10 },
-  count: { fontSize: 15, fontWeight: '700', color: C.ink, marginBottom: 4 },
-  table: { backgroundColor: C.card, borderRadius: 16, overflow: 'hidden' },
-  tableHead: { flexDirection: 'row', backgroundColor: C.dark, padding: 12 },
-  tableRow: { flexDirection: 'row', alignItems: 'center', padding: 12, borderBottomWidth: 1, borderBottomColor: C.line },
-  cell: { flex: 1, minWidth: 100, fontSize: 12, color: C.soft, marginRight: 8 },
-  headCell: { color: '#FFF', fontWeight: '700' },
-  actionCell: { width: 48, fontSize: 12, fontWeight: '700', color: C.primary },
+
+  content: { width: '100%', maxWidth: 1100, alignSelf: 'center', paddingHorizontal: 18, paddingBottom: 28, gap: 12 },
+  error: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 18, marginBottom: 8, padding: 12, borderRadius: 12, backgroundColor: C.dangerBg },
+  errorText: { color: C.danger, fontSize: 13, flex: 1 },
+
   metrics: { flexDirection: 'row', gap: 10 },
-  metric: { flex: 1, padding: 14, borderRadius: 14, backgroundColor: C.card },
+  metric: { flex: 1, padding: 14, borderRadius: 16, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, gap: 2 },
+  metricIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
   metricValue: { fontSize: 24, fontWeight: '700', color: C.dark },
-  metricLabel: { fontSize: 11, color: C.soft, marginTop: 3 },
+  metricLabel: { fontSize: 11, color: C.soft },
+
   toolbar: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 14, borderRadius: 14, backgroundColor: C.card, borderWidth: 1, borderColor: C.line },
   search: { flex: 1, minWidth: 0, color: C.ink, fontSize: 13 },
   clear: { color: C.primary, fontWeight: '700', fontSize: 12 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { borderRadius: 18, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: C.card },
-  chipActive: { backgroundColor: C.dark },
+  groupLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: C.faint, marginBottom: -4 },
+  count: { fontSize: 14, fontWeight: '700', color: C.ink },
+
+  chips: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
+  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  chip: { borderRadius: 18, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: C.card, borderWidth: 1, borderColor: C.line },
+  chipActive: { backgroundColor: C.dark, borderColor: C.dark },
   chipText: { fontSize: 12, fontWeight: '600', color: C.soft },
   chipTextActive: { color: '#FFF' },
-  detailCard: { padding: 15, borderRadius: 14, backgroundColor: C.card, gap: 4 },
-  transactionCard: { padding: 16, borderRadius: 16, backgroundColor: C.card, gap: 14, borderWidth: 1, borderColor: C.line },
-  transactionHeader: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  transactionIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.softBg },
-  transactionType: { fontSize: 12, color: C.faint, marginTop: 3 },
-  statusBadge: { borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6, fontSize: 11, fontWeight: '700', overflow: 'hidden' },
-  statusPositive: { color: C.primary, backgroundColor: C.softBg },
-  statusNeutral: { color: C.gold, backgroundColor: C.goldBg },
-  transactionFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 11, borderTopWidth: 1, borderTopColor: C.line },
-  reference: { fontSize: 11, color: C.faint, maxWidth: '60%' },
-  reportActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 6 },
-  outlineButton: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: C.primary },
-  outlineButtonText: { color: C.primary, fontSize: 12, fontWeight: '700' },
+
+  pill: { alignSelf: 'flex-start', borderRadius: 12, paddingHorizontal: 9, paddingVertical: 4 },
+  pillText: { fontSize: 11, fontWeight: '700' },
+  pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+
+  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: C.softBg, overflow: 'hidden' },
+  avatarLarge: { width: 52, height: 52, borderRadius: 26 },
+  avatarImage: { width: '100%', height: '100%' },
+  avatarImageLarge: { width: '100%', height: '100%' },
+  avatarText: { fontSize: 14, fontWeight: '700', color: C.dark },
+
+  userRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 16, backgroundColor: C.card, borderWidth: 1, borderColor: C.line },
+  userInfo: { flex: 1, minWidth: 0, gap: 4 },
+  userActions: { gap: 6 },
+  userAction: { minWidth: 58, alignItems: 'center', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, backgroundColor: C.softBg },
+  userActionDisabled: { backgroundColor: C.line },
+  actionText: { fontSize: 12, fontWeight: '700', color: C.primary },
+
+  card: { padding: 16, borderRadius: 16, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, gap: 8 },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  sentimentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+  sentimentDetail: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  cardFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 },
   cardTitle: { fontSize: 14, fontWeight: '700', color: C.ink },
   cardText: { fontSize: 12, lineHeight: 18, color: C.soft },
+  cardMuted: { fontSize: 11, color: C.faint },
   ratingText: { fontSize: 13, fontWeight: '700', color: C.gold, letterSpacing: 1 },
-  empty: { padding: 30, textAlign: 'center', color: C.soft },
-  roleFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  roleFilter: { paddingHorizontal: 11, paddingVertical: 8, borderRadius: 12, backgroundColor: C.card, borderWidth: 1, borderColor: C.line },
-  roleFilterActive: { backgroundColor: C.dark, borderColor: C.dark },
-  roleFilterText: { fontSize: 11, color: C.soft, fontWeight: '600' },
-  roleFilterTextActive: { color: '#FFF' },
-  roleName: { fontSize: 13, color: C.soft },
-  roleTotal: { fontSize: 16, fontWeight: '700', color: C.dark },
-  roleEditor: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 13, backgroundColor: C.card, borderRadius: 12, gap: 9 },
-  roleUserInfo: { flex: 1, gap: 3 },
-  editorName: { fontSize: 13, fontWeight: '700', color: C.ink },
-  currentRole: { fontSize: 11, color: C.faint },
-  roleChip: { borderRadius: 14, paddingHorizontal: 10, paddingVertical: 7, marginRight: 6, backgroundColor: C.line },
-  roleChipActive: { backgroundColor: C.dark },
-  roleChipText: { fontSize: 11, color: C.soft },
-  roleChipTextActive: { color: '#FFF' },
-  error: { margin: 14, padding: 12, borderRadius: 10, backgroundColor: C.dangerBg, color: C.danger },
-  modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,.4)' },
-  modal: { width: '100%', maxWidth: 560, padding: 20, borderRadius: 20, backgroundColor: C.card, gap: 7 },
-  modalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  outlineBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: C.primary },
+  outlineBtnText: { color: C.primary, fontSize: 12, fontWeight: '700' },
+
+  transactionCard: { padding: 16, borderRadius: 16, backgroundColor: C.card, gap: 12, borderWidth: 1, borderColor: C.line, borderLeftWidth: 4 },
+  transactionHeader: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  transactionIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.softBg },
+  transactionResident: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 7 },
+  residentName: { color: C.ink, fontSize: 13, fontWeight: '600' },
+  transactionDetails: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  transactionDetail: { flexGrow: 1, flexBasis: '46%', minWidth: 160, padding: 10, borderRadius: 10, backgroundColor: C.tint, gap: 3 },
+  detailLabel: { color: C.faint, fontSize: 10, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4 },
+  detailValue: { color: C.soft, fontSize: 12, lineHeight: 18 },
+  transactionFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, borderTopWidth: 1, borderTopColor: C.line },
+  reference: { fontSize: 11, color: C.faint, maxWidth: '60%' },
+
+  logRow: { flexDirection: 'row', gap: 12, padding: 14, borderRadius: 14, backgroundColor: C.card, borderWidth: 1, borderColor: C.line },
+  logDot: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: C.softBg },
+  logDetail: { fontSize: 11, color: C.soft, backgroundColor: C.tint, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden' },
+
+  empty: { alignItems: 'center', gap: 8, padding: 30, borderRadius: 16, backgroundColor: C.card, borderWidth: 1, borderColor: C.line },
+  emptyText: { color: C.soft, fontSize: 13, textAlign: 'center' },
+
+  backdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,.45)' },
+  modal: { width: '100%', maxWidth: 560, padding: 20, borderRadius: 22, backgroundColor: C.card, gap: 12 },
+  confirmDialog: { width: '100%', maxWidth: 420, padding: 22, borderRadius: 20, backgroundColor: C.card, gap: 14 },
+  modalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   modalTitle: { fontSize: 18, fontWeight: '700', color: C.ink },
-  roleModalOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
-  roleOption: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 11, backgroundColor: C.line },
+  profileRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  detailRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 10, backgroundColor: C.tint },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  button: { paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: C.dark },
+  buttonText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
+  cancelButton: { paddingHorizontal: 16, paddingVertical: 11, borderRadius: 12, backgroundColor: C.line },
+  cancelButtonText: { color: C.soft, fontSize: 12, fontWeight: '700' },
+  confirmDisableButton: { backgroundColor: C.danger },
+  buttonDisabled: { opacity: 0.4 },
+  deleteButton: { backgroundColor: C.dangerBg },
+  deleteText: { color: C.danger, fontSize: 12, fontWeight: '700' },
+  roleOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  roleOption: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 13, paddingVertical: 10, borderRadius: 12, backgroundColor: C.line },
   roleOptionActive: { backgroundColor: C.dark },
   roleOptionText: { fontSize: 12, fontWeight: '600', color: C.soft },
   roleOptionTextActive: { color: '#FFF' },
-  modalActions: { flexDirection: 'row', gap: 10, marginTop: 16 },
-  button: { paddingHorizontal: 15, paddingVertical: 10, borderRadius: 11, backgroundColor: C.dark },
-  buttonText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
-  disabledButton: { backgroundColor: C.line },
-  disabledButtonText: { color: C.faint },
-  deleteButton: { backgroundColor: C.dangerBg },
-  deleteText: { color: C.danger, fontSize: 12, fontWeight: '700' },
 });
