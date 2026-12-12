@@ -217,10 +217,79 @@ def notify_user(user_id, subject, body, *, email=None, requirements=()):
 
 
 def notify_profile(user_id, *, email=None):
-    notify_user(user_id, "Na-update ang AUREA profile mo",
-                "Na-save na ang changes sa profile mo. Buksan ang AUREA para i-check ang details.", email=email)
+    subject = "Na-update ang AUREA profile mo"
+    body = "Na-save na ang changes sa profile mo. Buksan ang AUREA para i-check ang details."
+    notify_in_app(user_id, "profile_update", subject, body, link="/profile")
+    notify_user(user_id, subject, body, email=email)
     notify_push_and_sms(user_id, "Na-update ang AUREA profile mo",
                         "Na-save na ang changes sa profile mo.")
+
+
+def notify_in_app(user_id, kind, title, body, *, link=None):
+    """Persist an in-app notification using the backend's Supabase service key."""
+    if not user_id or not Config.SUPABASE_URL:
+        return
+    try:
+        response = requests.post(
+            f"{Config.SUPABASE_URL}/rest/v1/app_notifications",
+            headers=Config.supabase_headers(),
+            json={"user_id": user_id, "kind": kind, "title": title, "body": body, "link": link},
+            timeout=(3, 5),
+        )
+        response.raise_for_status()
+    except requests.RequestException as error:
+        logger.warning("Could not save in-app notification (error=%s)", type(error).__name__)
+
+
+def notify_announcement_in_app(announcement):
+    """Create an in-app announcement notice for every account."""
+    announcement_id = str(announcement.get("id") or "").strip()
+    title = " ".join(str(announcement.get("title") or "").split())
+    body = " ".join(str(announcement.get("body") or "").split())
+    if not announcement_id or not title or not body:
+        return
+    offset = 0
+    page_size = 500
+    while True:
+        try:
+            response = requests.get(
+                f"{Config.SUPABASE_URL}/rest/v1/{Config.SUPABASE_USERS_TABLE}",
+                headers=Config.supabase_headers(),
+                params={"select": "id", "order": "id.asc", "limit": str(page_size), "offset": str(offset)},
+                timeout=(3, 5),
+            )
+            response.raise_for_status()
+            users = response.json()
+            if not isinstance(users, list):
+                raise ValueError("Supabase returned an invalid user list.")
+            if not users:
+                break
+            created_at = announcement.get("created_at") or datetime.now(timezone.utc).isoformat()
+            notices = [
+                {
+                    "user_id": account["id"],
+                    "kind": "announcement",
+                    "title": title,
+                    "body": body,
+                    "link": f"/announcement/{announcement_id}",
+                    "created_at": created_at,
+                }
+                for account in users if isinstance(account, dict) and account.get("id") is not None
+            ]
+            if notices:
+                saved = requests.post(
+                    f"{Config.SUPABASE_URL}/rest/v1/app_notifications",
+                    headers=Config.supabase_headers(),
+                    json=notices,
+                    timeout=(3, 8),
+                )
+                saved.raise_for_status()
+            if len(users) < page_size:
+                break
+            offset += len(users)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            logger.warning("Could not save in-app announcement notifications (%s)", type(error).__name__)
+            break
 
 
 def notify_push_and_sms(user_id, subject, body):
@@ -394,13 +463,15 @@ def _deactivate_expo_push_token(preference):
 
 
 def notify_announcement_push(announcement):
-    """Send a published announcement to users with registered Expo push tokens."""
+    """Save a published announcement in-app and send Expo pushes where enabled."""
     announcement_id = str(announcement.get("id") or "").strip()
     title = " ".join(str(announcement.get("title") or "").split())
     body = " ".join(str(announcement.get("body") or "").split())
     if not announcement_id or not title or not body:
         logger.warning("Skipped announcement push because required announcement fields were missing.")
         return {"sent": 0, "failed": 0, "invalid": 0}
+
+    notify_announcement_in_app({**announcement, "id": announcement_id, "title": title, "body": body})
 
     try:
         response = requests.get(
@@ -565,6 +636,8 @@ def notify_activity(method, table, rows, *, owner_id=None, changes=None, previou
         if row.get("id") and method != "DELETE":
             lines.append(f"Reference: {row['id']}")
         lines.append("Buksan ang AUREA para makita ang buong details.")
+        notify_in_app(row.get("user_id") or owner_id, table, subject, "\n".join(lines),
+                      link="/forum" if table.startswith("community_") else "/service-history")
         if not table.startswith("community_"):
             notify_user(row.get("user_id") or owner_id, subject, "\n".join(lines),
                         requirements=service_requirements(table, row.get("request_type")) if method != "DELETE" else ())

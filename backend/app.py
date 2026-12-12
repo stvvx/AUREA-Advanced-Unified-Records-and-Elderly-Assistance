@@ -3901,11 +3901,17 @@ def app_notifications():
                               params={"user_id": f"eq.{user['id']}", "read_at": "is.null"},
                               payload={"read_at": datetime.now(timezone.utc).isoformat()})
             return jsonify({"success": True}), 200
+        try:
+            limit = min(max(int(request.args.get("limit", "100")), 1), 100)
+            offset = max(int(request.args.get("offset", "0")), 0)
+        except (TypeError, ValueError):
+            return jsonify({"message": "Notification page values must be whole numbers."}), 400
         rows = supabase_rest("GET", "app_notifications", params={
             "select": "*",
             "user_id": f"eq.{user['id']}",
-            "order": "created_at.desc",
-            "limit": "100",
+            "order": "created_at.desc,id.desc",
+            "limit": str(limit),
+            "offset": str(offset),
         })
         unread = sum(1 for row in rows or [] if not row.get("read_at"))
         return jsonify({"notifications": rows or [], "unread": unread}), 200

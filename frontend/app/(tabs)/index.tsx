@@ -250,7 +250,6 @@ export default function DashboardScreen() {
   const [unreadChatCount, setUnreadChatCount] = React.useState(0);
   const [announcementsData, setAnnouncementsData] = React.useState<Announcement[]>([]);
   const [refreshingAnnouncements, setRefreshingAnnouncements] = React.useState(false);
-  const [appNotifications, setAppNotifications] = React.useState<any[]>([]);
   const [reviewOpen, setReviewOpen] = React.useState(false);
   const [reviewRating, setReviewRating] = React.useState(0);
   const [reviewComments, setReviewComments] = React.useState('');
@@ -452,19 +451,12 @@ export default function DashboardScreen() {
   };
 
   const handleNotifications = () => {
-    setMenuOpen(false);
     if (!user?.token) {
       showToast('Mag-log in muna para makita ang notifications.');
       return;
     }
-    void fetch(`${apiBase()}/api/notifications`, { headers: { Authorization: `Bearer ${user.token}` } })
-      .then(response => response.json())
-      .then(data => {
-        setAppNotifications(data.notifications || []);
-        if (!(data.notifications || []).length) showToast('No new notifications right now.');
-        else showToast(`${data.notifications.length} notification${data.notifications.length === 1 ? '' : 's'} available.`);
-      })
-      .catch(() => showToast('Notifications are temporarily unavailable.', 'error'));
+    setMenuOpen(false);
+    router.push('/notifications');
   };
 
   const handleBannerScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -637,15 +629,6 @@ export default function DashboardScreen() {
                     <Ionicons name="notifications-outline" size={18} color={C.ink} />
                     <Text style={s.headerMenuText}>Notifications</Text>
                   </TouchableOpacity>
-                    {appNotifications.slice(0, 3).map(notification => (
-                      <View key={notification.id} style={[s.headerMenuItem, { alignItems: 'flex-start' }]}>
-                        <Ionicons name={notification.read_at ? 'notifications-outline' : 'notifications'} size={16} color={C.accent} />
-                        <View style={{ flex: 1 }}>
-                          <Text style={[s.headerMenuText, { fontWeight: '700' }]} numberOfLines={2}>{notification.title}</Text>
-                          <Text style={[s.headerMenuText, { fontSize: 12, marginTop: 2 }]} numberOfLines={3}>{notification.body}</Text>
-                        </View>
-                      </View>
-                    ))}
                   <View style={s.headerMenuDivider} />
                   <TouchableOpacity
                     style={[s.headerMenuItem, webPointer]}

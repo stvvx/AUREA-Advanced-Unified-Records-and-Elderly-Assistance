@@ -295,7 +295,7 @@ export default function DigitalIdScreen() {
   const issueDateDisplay = formatIssueDate(profile?.createdAt);
 
   const serviceSnapshot = services?.userId === user.id ? services : null;
-  const pendingLines = serviceSnapshot?.lines || ['Service statuses: loading / unavailable'];
+  const serviceLines = serviceSnapshot?.lines || ['Service history: loading / unavailable'];
   // Plain text displays cleanly in standard phone QR scanners.
   const qrPayload = [
     'PATEROS SENIOR CITIZEN ID',
@@ -309,11 +309,12 @@ export default function DigitalIdScreen() {
     `Date issued: ${issueDateDisplay}`,
     'Issuer: OSCA, Municipality of Pateros',
     '',
-    'PENDING / UPCOMING SERVICES',
-    ...pendingLines,
+    'AUREA SERVICE HISTORY SUMMARY',
+    ...serviceLines,
     '',
     serviceSnapshot ? `Services checked: ${serviceSnapshot.checkedAt} (PHT)` : 'Services have not been checked yet.',
-    'Service statuses are a snapshot; confirm current records with OSCA.',
+    'Summary only; see AUREA Service History for full records.',
+    'Statuses reflect the last check and should be confirmed with OSCA.',
   ].join('\n');
 
   const handleShare = async () => {
@@ -797,10 +798,10 @@ export default function DigitalIdScreen() {
                   <Text style={s.qrDetailsIdVal}>{idNumberDisplay}</Text>
 
                   <Text style={s.qrScanNote}>
-                    Scan to view cardholder details, ID status, and pending services. Service statuses reflect the last update shown below.
+                    Scan to view cardholder details, ID status, and a summary of all AUREA services. See Service History in AUREA for full records.
                   </Text>
-                  <Text style={[s.qrDetailsIdLabel, { marginTop: 12 }]}>PENDING / UPCOMING SERVICES</Text>
-                  {pendingLines.map((line, index) => <Text key={index} style={s.qrScanNote}>{line}</Text>)}
+                  <Text style={[s.qrDetailsIdLabel, { marginTop: 12 }]}>ALL AUREA SERVICES</Text>
+                  {serviceLines.map((line, index) => <Text key={index} style={s.qrScanNote}>{line}</Text>)}
                   {serviceSnapshot && <Text style={s.qrScanNote}>Updated {serviceSnapshot.checkedAt} (PHT)</Text>}
                 </View>
               </View>

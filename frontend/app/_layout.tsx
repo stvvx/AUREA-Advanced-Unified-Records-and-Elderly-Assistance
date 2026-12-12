@@ -270,6 +270,7 @@ function AppNavigator() {
             <Stack.Screen name="admin-movie-center" options={{ headerShown: false }} />
             <Stack.Screen name="admin-announcements" options={{ headerShown: false }} />
             <Stack.Screen name="announcement/[id]" options={{ headerShown: false }} />
+            <Stack.Screen name="notifications" options={{ headerShown: false }} />
             <Stack.Screen name="settings" options={{ headerShown: false }} />
             <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
           </Stack>

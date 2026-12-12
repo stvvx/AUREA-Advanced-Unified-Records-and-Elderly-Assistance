@@ -1,8 +1,29 @@
 import { API_BASE_URL } from './loloApi';
 
+type ServiceHistoryRecord = { service?: string; status?: string; submitted_at?: string | null };
 type Benefit = { user_id: number; benefit_type?: string; benefit_status?: string; validation_status?: string };
 type Reservation = { user_id: number; status?: string; movie_title?: string; screening_date?: string };
 export type ServiceSnapshot = { userId: number; lines: string[]; checkedAt: string };
+
+export function serviceHistoryLines(history: ServiceHistoryRecord[] | null): string[] {
+  if (history === null) return ['Service history: status unavailable'];
+  if (!history.length) return ['No service records yet'];
+
+  const sorted = [...history].sort((left, right) =>
+    (right.submitted_at || '').localeCompare(left.submitted_at || ''),
+  );
+  const byService = new Map<string, { count: number; latestStatus: string }>();
+  for (const record of sorted) {
+    const service = (record.service || 'Other AUREA service').trim();
+    const existing = byService.get(service);
+    if (existing) existing.count += 1;
+    else byService.set(service, { count: 1, latestStatus: (record.status || 'Recorded').trim() });
+  }
+
+  return [...byService.entries()].map(([service, summary]) =>
+    `${service}: ${summary.count} record${summary.count === 1 ? '' : 's'}; latest status ${summary.latestStatus}`,
+  );
+}
 
 export function pendingServiceLines(benefits: Benefit[] | null, movies: Reservation[] | null, userId: number, today: string): string[] {
   const lines: string[] = [];
@@ -27,23 +48,23 @@ export function pendingServiceLines(benefits: Benefit[] | null, movies: Reservat
 }
 
 export async function loadServiceSnapshot(userId: number, token: string, signal: AbortSignal): Promise<ServiceSnapshot> {
-  const load = async (path: string, key: string) => {
-    const response = await fetch(`${API_BASE_URL}${path}`, { signal, headers: { Authorization: `Bearer ${token}` } });
-    if (!response.ok) throw new Error('Service status unavailable');
+  let lines: string[];
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/user/service-history`, {
+      signal,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error('Service history unavailable');
     const data = await response.json();
-    if (data.success === false || !Array.isArray(data[key])) throw new Error('Invalid service response');
-    return data[key];
-  };
-  const [benefits, movies] = await Promise.allSettled([
-    load(`/api/benefit-applications/user/${userId}`, 'applications'),
-    load(`/api/movie-center/reservations?user_id=${userId}`, 'reservations'),
-  ]);
+    if (!Array.isArray(data.history)) throw new Error('Invalid service history response');
+    lines = serviceHistoryLines(data.history);
+  } catch {
+    lines = ['Service history: status unavailable'];
+  }
   const now = new Date();
   return {
     userId,
-    lines: pendingServiceLines(benefits.status === 'fulfilled' ? benefits.value : null,
-      movies.status === 'fulfilled' ? movies.value : null, userId,
-      now.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' })),
+    lines,
     checkedAt: now.toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }),
   };
 }
