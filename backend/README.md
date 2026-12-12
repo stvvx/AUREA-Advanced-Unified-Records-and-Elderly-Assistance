@@ -177,3 +177,5 @@ Use only test accounts and isolated data: successful allowlisted password logins
 receive a normal authenticated session without camera verification. Do not set
 these variables in production. Stop the server and use a fresh terminal to return
 to the default, face-verification-required behavior.
+#   A U R E A - b a c k e n d  
+ 

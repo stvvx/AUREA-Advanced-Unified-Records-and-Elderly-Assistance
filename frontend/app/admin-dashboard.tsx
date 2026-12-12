@@ -43,11 +43,11 @@ function shadow(color: string, opacity: number, radius = 14, height = 6) {
 }
 
 const C = {
-  bg:          '#F2F6F1',
+  bg:          '#F4F7F2',
   card:        '#FFFFFF',
   ink:         '#0F1F16',
   inkSoft:     '#41564A',
-  inkFaint:    '#7A8E83',
+  inkFaint:    '#66796E',
   primary:     '#1F5C3E',
   primaryDark: '#0C2E20',
   primaryMid:  '#2E7A50',
@@ -65,8 +65,21 @@ const C = {
 };
 const darkColors = { ...C, ...DARK_SURFACES, danger: '#FFAB9C', dangerSoft: '#3E2925' };
 
-
 const sp = (n: number) => n * 4;
+
+// Radius scale: one step per level of importance.
+const R = { hero: 28, card: 18, control: 12, pill: 999 } as const;
+
+// One recipe for every raised surface: hairline border + very soft green-tinted lift.
+const surface = (colors: typeof darkColors, dark: boolean) => ({
+  backgroundColor: colors.card,
+  borderWidth: 1,
+  borderColor: colors.line,
+  ...shadow(dark ? '#000000' : colors.primaryDark, dark ? 0.35 : 0.06, 14, 5),
+});
+
+// Tabular numerals so changing counts don't jitter.
+const NUM = { fontVariant: ['tabular-nums' as const] };
 
 const ROLE_META: Record<string, { label: string; color: string; icon: string }> = {
   'osca admin':  { label: 'OSCA Admin',  color: '#14503A', icon: 'people'  },
@@ -893,7 +906,7 @@ function Chip({ icon, label, tone }: { icon?: string; label: string; tone: 'gree
   }[tone];
   return (
     <View style={[s.chip, { backgroundColor: palette.bg }]}>
-      {icon ? <Ionicons name={icon as any} size={11} color={palette.fg} /> : null}
+      {icon ? <Ionicons name={icon as any} size={12} color={palette.fg} /> : null}
       <Text style={[s.chipTxt, { color: palette.fg }]}>{label}</Text>
     </View>
   );
@@ -939,6 +952,8 @@ export default function AdminDashboard() {
   const canLoadUsers = canViewSeniorMap || isSuperAdmin;
   const sessionToken = user?.token;
   const appVersion = Constants.expoConfig?.version;
+  // One column on narrow phones so action text isn't squeezed.
+  const actionCardWidth = width < 380 ? '100%' : '48%';
 
   const [users, setUsers]               = useState<any[]>([]);
   const [transactions, setTransactions] = useState<any[]>([]);
@@ -1239,6 +1254,39 @@ export default function AdminDashboard() {
   );
   const visibleBarangays = showAllBarangays ? rankedBarangays : rankedBarangays.slice(0, 4);
   const maxBarangayCount = Math.max(...BARANGAYS.map((b) => activeMapCounts[b]), 1);
+  const monthlyMemberActivity = useMemo(() => {
+    const now = new Date();
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Manila', year: 'numeric', month: 'numeric',
+    }).formatToParts(now);
+    const currentYear = Number(parts.find((part) => part.type === 'year')?.value);
+    const currentMonth = Number(parts.find((part) => part.type === 'month')?.value) - 1;
+    const months = Array.from({ length: 12 }, (_, index) => {
+      const date = new Date(Date.UTC(currentYear, currentMonth - 11 + index, 1));
+      return {
+        year: date.getUTCFullYear(),
+        month: date.getUTCMonth(),
+        label: new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' }).format(date),
+        count: 0,
+      };
+    });
+    registeredMembers.forEach((member) => {
+      const createdAt = member.createdAt ?? member.created_at;
+      if (!createdAt) return;
+      const date = new Date(createdAt);
+      if (Number.isNaN(date.getTime())) return;
+      const localParts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Manila', year: 'numeric', month: 'numeric',
+      }).formatToParts(date);
+      const year = Number(localParts.find((part) => part.type === 'year')?.value);
+      const month = Number(localParts.find((part) => part.type === 'month')?.value) - 1;
+      const target = months.find((item) => item.year === year && item.month === month);
+      if (target) target.count += 1;
+    });
+    return months;
+  }, [registeredMembers]);
+  const monthlyMemberPeak = Math.max(...monthlyMemberActivity.map((item) => item.count), 1);
+  const busiestMonth = monthlyMemberActivity.reduce((best, item) => item.count > best.count ? item : best, monthlyMemberActivity[0]);
 
   const filteredSeniors = useMemo(() => seniors.filter((senior) => {
     const age = getAge(senior.dob);
@@ -1286,13 +1334,13 @@ export default function AdminDashboard() {
       >
         {/* ── ADMIN HERO ── */}
         <View style={isSuperAdmin ? s.adminHero : undefined}>
-        <View style={[s.header, width < 600 && s.headerMobile]}>
+        <View style={[s.header, width < 600 && s.headerMobile, isSuperAdmin && s.headerFlat]}>
           <View style={[s.brand, width < 600 && s.brandMobile]}>
             <LinearGradient colors={[C.primaryBright, C.primaryMid]} style={s.logoGrad}>
               <Ionicons name="shield-checkmark" size={22} color={C.white} />
             </LinearGradient>
             <View>
-              <Text style={s.headerEyebrow}>AUREA ADMINISTRATION</Text>
+              <Text style={s.headerEyebrow}>AUREA administration</Text>
               <Text style={s.h1}>Admin dashboard</Text>
               <Text style={s.brandSub}>Municipality of Pateros</Text>
             </View>
@@ -1334,7 +1382,7 @@ export default function AdminDashboard() {
             <View style={s.superWelcome}>
               <View style={s.superWelcomeTop}>
                 <View style={{ flex: 1 }}>
-                  <Text style={s.superWelcomeEyebrow}>SUPER ADMIN CONSOLE</Text>
+                  <Text style={s.superWelcomeEyebrow}>Super admin console</Text>
                   <Text style={s.superWelcomeTitle}>Welcome back, {user?.firstName || 'Administrator'}</Text>
                   <Text style={s.superWelcomeSub}>Manage accounts, services, and access from one place.</Text>
                 </View>
@@ -1361,13 +1409,10 @@ export default function AdminDashboard() {
             start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
             style={s.banner}
           >
-            <View style={s.blobA} />
-            <View style={s.blobB} />
-
             <View style={s.bannerTop}>
               <View style={s.bannerLeft}>
                 <View style={s.rolePill}>
-                  <Ionicons name={meta.icon as any} size={12} color={C.white} />
+                  <Ionicons name={meta.icon as any} size={13} color={C.white} />
                   <Text style={s.rolePillTxt}>{meta.label}</Text>
                 </View>
                 <Text style={s.bannerGreeting}>{getGreeting()},</Text>
@@ -1396,7 +1441,9 @@ export default function AdminDashboard() {
                 />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={s.urgentEmergencyEyebrow}>URGENT · EMERGENCY REPORTS</Text>
+                <Text style={[s.urgentEmergencyEyebrow, emergencyAlerts.length > 0 && s.urgentEmergencyEyebrowActive]}>
+                  Emergency reports
+                </Text>
                 <Text style={s.urgentEmergencyTitle}>
                   {emergencyAlerts.length > 0
                     ? `${emergencyAlerts.length} new ${emergencyAlerts.length === 1 ? 'alert' : 'alerts'}`
@@ -1414,7 +1461,13 @@ export default function AdminDashboard() {
             ) : emergencyAlerts.length > 0 ? (
               <View style={s.urgentEmergencyList}>
                 {emergencyAlerts.slice(0, 3).map((report) => (
-                  <View key={report.id} style={s.urgentEmergencyReport}>
+                  <Pressable
+                    key={report.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open emergency report from ${report.reporter || report.category.replace(/_/g, ' ')}`}
+                    onPress={() => router.push('/osca-emergency' as any)}
+                    style={({ pressed }) => [s.urgentEmergencyReport, pressed && s.pressed]}
+                  >
                     <View style={{ flex: 1 }}>
                       <Text style={s.urgentEmergencyReportName}>
                         {report.reporter || report.category.replace(/_/g, ' ')}
@@ -1424,7 +1477,7 @@ export default function AdminDashboard() {
                       </Text>
                     </View>
                     <Ionicons name="chevron-forward" size={17} color={C.danger} />
-                  </View>
+                  </Pressable>
                 ))}
               </View>
             ) : emergencyAlertsLoaded ? (
@@ -1438,7 +1491,11 @@ export default function AdminDashboard() {
                 ? `Review ${emergencyAlerts.length} new emergency reports`
                 : 'Open the emergency reports queue'}
               onPress={() => router.push('/osca-emergency')}
-              style={({ pressed }) => [s.urgentEmergencyOpen, pressed && s.pressed]}
+              style={({ pressed }) => [
+                s.urgentEmergencyOpen,
+                emergencyAlerts.length === 0 && { backgroundColor: C.primaryDark },
+                pressed && s.pressed,
+              ]}
             >
               <Text style={s.urgentEmergencyOpenText}>
                 {emergencyAlerts.length > 0 ? 'Review emergency alerts' : 'Open emergency reports'}
@@ -1467,7 +1524,7 @@ export default function AdminDashboard() {
                 accessibilityLabel="Open all service records"
                 onPress={() => router.push(PENDING_SERVICE_ROUTES.all as any)}
               >
-                <Text style={s.pendingEyebrow}>PENDING TRANSACTIONS</Text>
+                <Text style={s.pendingEyebrow}>Pending transactions</Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text style={s.pendingTitle}>
                     {transactions.filter((tx) => {
@@ -1552,17 +1609,16 @@ export default function AdminDashboard() {
                 <Pressable
                   key={action.label}
                   onPress={() => handleAction(action)}
-                  style={({ pressed }) => [s.operationCard, pressed && s.pressed]}
+                  style={({ pressed }) => [s.operationCard, { width: actionCardWidth }, pressed && s.pressed]}
                   accessibilityRole="button"
                 >
                   <View style={[s.actionIcon, { backgroundColor: TINTS[index % TINTS.length].bg }]}>
-                    <Ionicons name={action.icon as any} size={19} color={TINTS[index % TINTS.length].fg} />
+                    <Ionicons name={action.icon as any} size={20} color={TINTS[index % TINTS.length].fg} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.actionTitle}>{action.label}</Text>
                     <Text style={s.actionDesc} numberOfLines={2}>{action.desc}</Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={16} color={C.inkFaint} />
                 </Pressable>
               ))}
             </View>
@@ -1712,7 +1768,8 @@ export default function AdminDashboard() {
               <Text style={s.pendingVerificationCount}>{pendingVerificationCount}</Text>
               <Ionicons name="chevron-forward" size={18} color={C.inkFaint} />
             </Pressable>
-            <View style={s.mapCard}>
+            <View style={[s.liveActivityLayout, width >= 1000 && s.liveActivityLayoutWide]}>
+            <View style={[s.mapCard, s.liveMembersCard]}>
               <View style={s.mapFrame}>
                 {isUsersLoading ? (
                   <View style={s.mapLoading}>
@@ -1752,6 +1809,40 @@ export default function AdminDashboard() {
               </View>
               <Text style={s.mapAttribution}>Approximate barangay centers · © OpenStreetMap contributors</Text>
             </View>
+            <View style={s.liveActivitySection}>
+              <SectionHeader title="Monthly app activity" subtitle="New member registrations · last 12 months" />
+              <View style={[s.mapCard, s.activityCard]}>
+                <View style={s.activitySummary}>
+                  <View style={s.activityIcon}><Ionicons name="trending-up" size={18} color={C.primary} /></View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.activitySummaryLabel}>Busiest month</Text>
+                    <Text style={s.activitySummaryValue}>{busiestMonth.count > 0 ? busiestMonth.label : 'No registrations yet'}</Text>
+                  </View>
+                  <Text style={s.activitySummaryCount}>{busiestMonth.count}</Text>
+                </View>
+                <View style={s.activityChart} accessibilityLabel="Monthly new member registrations over the last 12 months">
+                  {monthlyMemberActivity.map((item) => {
+                    const height = item.count === 0 ? 3 : Math.max(10, (item.count / monthlyMemberPeak) * 250);
+                    const active = item.count > 0 && item.count === busiestMonth.count;
+                    return (
+                      <View key={`${item.year}-${item.month}`} style={s.activityColumn}>
+                        <Text style={s.activityValue}>{item.count > 0 ? item.count : ''}</Text>
+                        <View style={s.activityBarTrack}>
+                          <LinearGradient
+                            colors={active ? [C.goldDark, C.gold] : [C.primaryMid, C.primaryBright]}
+                            start={{ x: 0, y: 1 }} end={{ x: 0, y: 0 }}
+                            style={[s.activityBar, { height }]}
+                          />
+                        </View>
+                        <Text style={s.activityMonth}>{item.label}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
+                <Text style={s.activityFootnote}>Counts update with the live member list. Months with no registrations are shown as zero.</Text>
+              </View>
+            </View>
+            </View>
           </View>
         )}
 
@@ -1766,7 +1857,7 @@ export default function AdminDashboard() {
                 <Ionicons name="stats-chart" size={20} color={C.white} />
               </View>
               <View style={s.populationSummaryCopy}>
-                <Text style={s.populationEyebrow}>MUNICIPAL POPULATION</Text>
+                <Text style={s.populationEyebrow}>Municipal population</Text>
                 <Text style={s.populationTotal}>{psaPopulation.population.toLocaleString()}</Text>
                 <Text style={s.populationMeta}>{psaPopulation.barangays.length} barangays · {psaPopulation.income_class} class municipality · {psaPopulation.census}{psaPopulation.reference_date ? ` · as of ${psaPopulation.reference_date}` : ''}</Text>
               </View>
@@ -2093,7 +2184,7 @@ export default function AdminDashboard() {
                 : 'Waiting for first sync'}</Text>}
             </View>
           </View>
-          <Text style={s.footerCopy}>? {new Date().getFullYear()} AUREA ? Municipality of Pateros{appVersion ? ` ? v${appVersion}` : ''}</Text>
+          <Text style={s.footerCopy}>© {new Date().getFullYear()} AUREA · Municipality of Pateros{appVersion ? ` · v${appVersion}` : ''}</Text>
           <View style={s.footerActions}>
             {!isSuperAdmin && <Pressable onPress={() => router.push('/chat' as any)} accessibilityRole="button" style={({ pressed }) => [s.footerAction, pressed && s.pressed]}>
               <Ionicons name="chatbubbles-outline" size={16} color="#FFFFFF" /><Text style={s.footerActionTxt}>Live chat</Text>
@@ -2110,7 +2201,7 @@ export default function AdminDashboard() {
     <Modal visible={!!selectedUser} transparent animationType="fade" onRequestClose={() => setSelectedUser(null)}>
       <View style={s.modalBackdrop}>
         <View style={s.modalCard}>
-          <View style={s.modalHeader}><Text style={s.modalTitle}>User details</Text><Pressable onPress={() => setSelectedUser(null)}><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
+          <View style={s.modalHeader}><Text style={s.modalTitle}>User details</Text><Pressable onPress={() => setSelectedUser(null)} accessibilityRole="button" accessibilityLabel="Close"><Ionicons name="close" size={22} color={C.ink} /></Pressable></View>
           {selectedUser && <>
             <Text style={s.detailName}>{fullName(selectedUser)}</Text>
             <Text style={s.detailLine}>{selectedUser.email || 'No email'} · {selectedUser.contact || 'No contact'}</Text>
@@ -2129,7 +2220,7 @@ export default function AdminDashboard() {
         <View style={s.modalCard}>
           <View style={s.modalHeader}>
             <View><Text style={s.modalTitle}>Review AUREA</Text><Text style={s.detailLine}>How is your overall experience?</Text></View>
-            <Pressable onPress={() => setFeedbackOpen(false)}><Ionicons name="close" size={22} color={C.ink} /></Pressable>
+            <Pressable onPress={() => setFeedbackOpen(false)} accessibilityRole="button" accessibilityLabel="Close"><Ionicons name="close" size={22} color={C.ink} /></Pressable>
           </View>
           <View style={s.starRow}>
             {[1, 2, 3, 4, 5].map((star) => <Pressable key={star} onPress={() => setFeedbackRating(star)} accessibilityRole="button" accessibilityLabel={`${star} star rating`}><Ionicons name={star <= feedbackRating ? 'star' : 'star-outline'} size={32} color={star <= feedbackRating ? C.gold : C.inkFaint} /></Pressable>)}
@@ -2160,36 +2251,41 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   safe:   { flex: 1, backgroundColor: C.bg },
   scroll: { flex: 1 },
   container: { paddingHorizontal: sp(5), paddingTop: sp(2), paddingBottom: sp(10) },
-  pressed: { opacity: 0.75, transform: [{ scale: 0.98 }] },
+  pressed: { opacity: 0.82, transform: [{ scale: 0.985 }] },
 
   // Header
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: C.primaryDark, borderRadius: 22,
-    padding: 14, marginTop: sp(1), marginBottom: sp(5),
+    backgroundColor: C.primaryDark, borderRadius: R.hero,
+    paddingVertical: 16, paddingHorizontal: 18, marginTop: sp(1), marginBottom: sp(4),
+  },
+  // Inside the super-admin hero the header shares the hero's surface.
+  headerFlat: {
+    borderRadius: 0, marginTop: 0, marginBottom: 0,
+    borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.12)',
   },
   headerMobile: { flexDirection: 'column', alignItems: 'stretch', gap: 12 },
   brandMobile: { width: '100%', minWidth: 0 },
   headerActionsMobile: { alignSelf: 'flex-end' },
   adminHero: {
-    backgroundColor: C.primaryDark, borderRadius: 24,
-    marginTop: sp(1), marginBottom: sp(5), overflow: 'hidden',
+    backgroundColor: C.primaryDark, borderRadius: R.hero,
+    marginTop: sp(1), marginBottom: sp(4), overflow: 'hidden',
   },
   brand:    { flexDirection: 'row', alignItems: 'center', flex: 1 },
   logoGrad: {
-    width: 46, height: 46, borderRadius: 16,
+    width: 46, height: 46, borderRadius: R.control + 2,
     alignItems: 'center', justifyContent: 'center', marginRight: 12,
     ...shadow(C.primaryMid, 0.3, 10, 4),
   },
-  headerEyebrow: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 10, color: C.gold, letterSpacing: 0.6 },
-  h1:       { fontFamily: 'FraunTitle', fontSize: 23, color: C.white, lineHeight: 27 },
-  brandSub: { fontFamily: 'InterBody', fontSize: 12, color: '#B8CEC0', marginTop: 1 },
+  headerEyebrow: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.gold },
+  h1:       { fontFamily: 'FraunTitle', fontSize: 26, color: C.white, lineHeight: 30, letterSpacing: -0.3 },
+  brandSub: { fontFamily: 'InterBody', fontSize: 12.5, color: '#B8CEC0', marginTop: 2 },
   headerActions: { flexDirection: 'row', gap: 10 },
   iconBtn: {
-    width: 44, height: 44, borderRadius: 22,
+    width: 44, height: 44, borderRadius: R.pill,
     backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center', justifyContent: 'center',
-    ...shadow(C.ink, 0.08, 10, 3),
   },
   superWelcome: {
     borderRadius: 0, padding: 18, marginBottom: 0,
@@ -2199,130 +2295,145 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     flexDirection: 'row', alignItems: 'center', gap: 13,
   },
   superWelcomeEyebrow: {
-    fontFamily: 'InterBody', fontWeight: '700', fontSize: 10,
-    letterSpacing: 0.8, color: C.gold,
+    fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.gold,
   },
   superWelcomeTitle: {
-    fontFamily: 'FraunTitle', fontSize: 23, color: C.white, marginTop: 3,
+    fontFamily: 'FraunTitle', fontSize: 24, color: C.white, marginTop: 3, letterSpacing: -0.3,
   },
   superWelcomeSub: {
-    fontFamily: 'InterBody', fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 3,
+    fontFamily: 'InterBody', fontSize: 13, color: 'rgba(255,255,255,0.74)', marginTop: 3,
   },
   consoleStatus: {
     flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 10, paddingVertical: 8, borderRadius: 12,
+    paddingHorizontal: 12, paddingVertical: 8, borderRadius: R.pill,
     backgroundColor: 'rgba(255,255,255,0.1)',
   },
   statusDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#76D69A' },
-  consoleStatusText: { fontFamily: 'InterBody', fontSize: 11, fontWeight: '700', color: '#D5F1DE' },
+  consoleStatusText: { fontFamily: 'InterBody', fontSize: 12, fontWeight: '700', color: '#D5F1DE' },
   superWelcomeFooter: {
     flexDirection: 'row', justifyContent: 'space-between',
     marginTop: 17, paddingTop: 12,
     borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.14)',
   },
-  superWelcomeFooterText: { fontFamily: 'InterBody', fontSize: 11, color: 'rgba(255,255,255,0.62)' },
+  superWelcomeFooterText: { fontFamily: 'InterBody', fontSize: 12, color: 'rgba(255,255,255,0.68)' },
   operationsSection: { marginBottom: sp(6) },
-  sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-  operationsTitle: { fontFamily: 'FraunTitle', fontSize: 20, color: C.ink },
-  operationsSub: { fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint, marginTop: 2 },
-  urgentEmergencyCard: { backgroundColor: C.card, borderRadius: 20, borderWidth: 1.5, borderColor: C.danger, marginBottom: sp(5), padding: sp(4), ...shadow(C.danger, 0.1, 12, 4) },
-  urgentEmergencyCardActive: { backgroundColor: C.dangerSoft },
+  sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  operationsTitle: { fontFamily: 'FraunTitle', fontSize: 22, color: C.ink, letterSpacing: -0.2 },
+  operationsSub: { fontFamily: 'InterBody', fontSize: 13, color: C.inkSoft, marginTop: 2 },
+
+  // Emergency card: red means "act now"
+  urgentEmergencyCard: {
+    ...surface(C, dark),
+    borderRadius: R.card, marginBottom: sp(5), padding: sp(4),
+  },
+  urgentEmergencyCardActive: {
+    backgroundColor: C.dangerSoft, borderColor: C.danger, borderWidth: 1.5,
+    ...shadow(C.danger, 0.16, 14, 5),
+  },
   urgentEmergencyHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  urgentEmergencyIcon: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C.dangerSoft },
+  urgentEmergencyIcon: { width: 44, height: 44, borderRadius: R.control + 2, alignItems: 'center', justifyContent: 'center', backgroundColor: C.dangerSoft },
   urgentEmergencyIconQuiet: { backgroundColor: C.primarySoft },
-  urgentEmergencyEyebrow: { fontFamily: 'InterBody', fontSize: 10, lineHeight: 15, fontWeight: '800', letterSpacing: 0.8, color: C.danger },
-  urgentEmergencyTitle: { fontFamily: 'FraunTitle', fontSize: 20, lineHeight: 26, color: C.ink },
+  urgentEmergencyEyebrow: { fontFamily: 'InterBody', fontSize: 12, lineHeight: 16, fontWeight: '700', color: C.inkSoft },
+  urgentEmergencyEyebrowActive: { color: C.danger },
+  urgentEmergencyTitle: { fontFamily: 'FraunTitle', fontSize: 21, lineHeight: 27, color: C.ink, letterSpacing: -0.2 },
   urgentEmergencyCount: { minWidth: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: C.danger },
-  urgentEmergencyCountText: { fontFamily: 'InterBody', fontSize: 15, fontWeight: '800', color: C.white },
+  urgentEmergencyCountText: { ...NUM, fontFamily: 'InterBody', fontSize: 15, fontWeight: '800', color: C.white },
   urgentEmergencyList: { marginTop: 12, borderTopWidth: 1, borderTopColor: C.line },
   urgentEmergencyReport: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: C.line },
   urgentEmergencyReportName: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '800', color: C.ink },
-  urgentEmergencyMeta: { fontFamily: 'InterBody', fontSize: 12, lineHeight: 18, color: C.inkSoft, marginTop: 5 },
-  urgentEmergencyOpen: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, borderRadius: 13, backgroundColor: C.danger, marginTop: 12, paddingHorizontal: 14 },
+  urgentEmergencyMeta: { fontFamily: 'InterBody', fontSize: 12.5, lineHeight: 19, color: C.inkSoft, marginTop: 5 },
+  urgentEmergencyOpen: {
+    minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9,
+    borderRadius: R.control, backgroundColor: C.danger, marginTop: 14, paddingHorizontal: 16,
+  },
   urgentEmergencyOpenText: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '800', color: C.white },
   urgentEmergencyRetry: { fontFamily: 'InterBody', fontSize: 13, fontWeight: '700', color: C.danger, paddingTop: 12, textAlign: 'center' },
-  pendingServiceSection: { backgroundColor: C.card, borderRadius: 24, borderWidth: 1, borderColor: C.line, marginBottom: sp(5), padding: sp(4), ...shadow(C.ink, 0.06, 10, 3) },
-  categoryAlert: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.goldSoft, borderWidth: 1, borderColor: '#EAD7B0', borderRadius: 18, padding: 16, marginTop: -sp(2), marginBottom: sp(5) },
-  categoryAlertIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F5E4BF' },
+
+  // Pending transactions
+  pendingServiceSection: { ...surface(C, dark), borderRadius: R.card, marginBottom: sp(5), padding: sp(4) },
+  categoryAlert: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.goldSoft, borderWidth: 1, borderColor: '#EAD7B0', borderRadius: R.card, padding: 16, marginTop: -sp(2), marginBottom: sp(5) },
+  categoryAlertIcon: { width: 42, height: 42, borderRadius: R.control + 2, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F5E4BF' },
   categoryAlertTitle: { fontFamily: 'InterBody', fontSize: 15, fontWeight: '800', color: C.ink },
-  categoryAlertBody: { fontFamily: 'InterBody', fontSize: 12, color: C.inkSoft, marginTop: 3 },
-  categoryAlertNames: { fontFamily: 'InterBody', fontSize: 11, fontWeight: '700', color: C.goldDark, marginTop: 6 },
+  categoryAlertBody: { fontFamily: 'InterBody', fontSize: 12.5, color: C.inkSoft, marginTop: 3 },
+  categoryAlertNames: { fontFamily: 'InterBody', fontSize: 12, fontWeight: '700', color: C.goldDark, marginTop: 6 },
   pendingHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: sp(3) },
-  pendingEyebrow: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 10, letterSpacing: 0.8, color: C.inkFaint },
-  pendingTitle: { fontFamily: 'FraunTitle', fontSize: 34, lineHeight: 40, color: C.primaryDark, marginTop: 2 },
-  pendingBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 14, backgroundColor: C.primaryDark, paddingHorizontal: 10, paddingVertical: 8 },
-  pendingBadgeText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 11, color: C.white },
+  pendingEyebrow: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.inkFaint },
+  pendingTitle: { ...NUM, fontFamily: 'FraunTitle', fontSize: 40, lineHeight: 46, color: dark ? C.accent : C.primaryDark, marginTop: 2 },
+  pendingBadge: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: R.pill,
+    backgroundColor: C.primaryDark, paddingHorizontal: 12, paddingVertical: 9,
+  },
+  pendingBadgeText: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.white },
   pendingFilters: { gap: 8, paddingRight: 4 },
-  pendingFilter: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, paddingHorizontal: 12 },
+  pendingFilter: {
+    minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8,
+    borderRadius: R.pill, borderWidth: 1, borderColor: C.line,
+    backgroundColor: C.bg, paddingLeft: 14, paddingRight: 10,
+  },
   pendingFilterActive: { backgroundColor: C.primaryDark, borderColor: C.primaryDark },
-  pendingFilterText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 11.5, color: C.inkSoft },
+  pendingFilterText: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12.5, color: C.inkSoft },
   pendingFilterTextActive: { color: C.white },
   pendingFilterCount: { minWidth: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.lineSoft },
   pendingFilterCountActive: { backgroundColor: 'rgba(255,255,255,0.18)' },
-  pendingFilterCountText: { fontFamily: 'InterBody', fontWeight: '800', fontSize: 11, color: C.primaryDark },
+  pendingFilterCountText: { ...NUM, fontFamily: 'InterBody', fontWeight: '700', fontSize: 12, color: dark ? C.accent : C.primaryDark },
   pendingFilterCountTextActive: { color: C.white },
+
+  // Quick actions
   actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   operationCard: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    width: '48%', minHeight: 72, padding: 12, borderRadius: 16,
-    backgroundColor: C.card, borderWidth: 1, borderColor: C.line,
-    ...shadow(C.ink, 0.06, 8, 3),
+    ...surface(C, dark),
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    width: '48%', minHeight: 84, padding: 14, borderRadius: R.card,
   },
-  actionIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  actionTitle: { fontFamily: 'InterBody', fontSize: 13, fontWeight: '700', color: C.ink },
-  actionDesc: { fontFamily: 'InterBody', fontSize: 11, color: C.inkFaint, marginTop: 3 },
+  actionIcon: { width: 44, height: 44, borderRadius: R.control, alignItems: 'center', justifyContent: 'center' },
+  actionTitle: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '700', color: C.ink, lineHeight: 19 },
+  actionDesc: { fontFamily: 'InterBody', fontSize: 12, lineHeight: 17, color: C.inkSoft, marginTop: 2 },
+
   // Banner
   bannerWrap: {
-    marginBottom: sp(7), borderRadius: 30,
-    ...shadow(C.primaryDark, 0.32, 18, 8),
+    marginBottom: sp(5), borderRadius: R.hero,
+    ...shadow(C.primaryDark, 0.22, 16, 8),
   },
-  banner: { borderRadius: 30, padding: sp(5), overflow: 'hidden' },
-  blobA: {
-    position: 'absolute', width: 220, height: 220, borderRadius: 110,
-    backgroundColor: 'rgba(95,194,138,0.16)', top: -90, right: -70,
-  },
-  blobB: {
-    position: 'absolute', width: 150, height: 150, borderRadius: 75,
-    backgroundColor: 'rgba(215,154,53,0.14)', bottom: -60, left: -40,
-  },
+  banner: { borderRadius: R.hero, padding: sp(5), overflow: 'hidden' },
   bannerTop: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   bannerLeft: { flex: 1, paddingRight: sp(2), paddingBottom: sp(1) },
   bannerArt: { paddingTop: sp(3) },
   rolePill: {
-    alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5,
-    backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 20,
-    paddingVertical: 5, paddingHorizontal: 11, marginBottom: sp(4),
+    alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: R.pill,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)',
+    paddingVertical: 6, paddingHorizontal: 12, marginBottom: sp(4),
   },
-  rolePillTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 11.5, color: C.white },
-  bannerGreeting: { fontFamily: 'InterBody', fontSize: 13.5, color: 'rgba(255,255,255,0.72)' },
-  bannerName:  { fontFamily: 'FraunTitle', fontSize: 25, color: C.white, lineHeight: 30, marginTop: 2 },
-  bannerEmail: { fontFamily: 'InterBody', fontSize: 12, color: 'rgba(255,255,255,0.6)', marginTop: 4 },
-  bannerDate:  { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.primaryBright, marginTop: 6 },
+  rolePillTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.white },
+  bannerGreeting: { fontFamily: 'InterBody', fontSize: 14, color: 'rgba(255,255,255,0.78)' },
+  bannerName:  { fontFamily: 'FraunTitle', fontSize: 28, color: C.white, lineHeight: 33, marginTop: 2, letterSpacing: -0.3 },
+  bannerEmail: { fontFamily: 'InterBody', fontSize: 12.5, color: 'rgba(255,255,255,0.68)', marginTop: 4 },
+  bannerDate:  { fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, color: C.primaryBright, marginTop: 6 },
   bannerStats: { flexDirection: 'row', gap: sp(2), marginTop: sp(5) },
   bannerStat: {
-    flex: 1, borderRadius: 18, padding: sp(3),
+    flex: 1, borderRadius: R.card, padding: sp(3),
     backgroundColor: 'rgba(255,255,255,0.1)',
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)',
   },
-  bannerStatValue: { fontFamily: 'FraunTitle', fontSize: 26, color: C.white, lineHeight: 31, marginTop: 4 },
-  bannerStatLabel: { fontFamily: 'InterBody', fontSize: 10.5, lineHeight: 14, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
+  bannerStatValue: { ...NUM, fontFamily: 'FraunTitle', fontSize: 26, color: C.white, lineHeight: 31, marginTop: 4 },
+  bannerStatLabel: { fontFamily: 'InterBody', fontSize: 12, lineHeight: 16, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
   progressWrap: { marginTop: sp(4) },
   progressHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
-  progressLabel: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 11.5, color: 'rgba(255,255,255,0.75)' },
-  progressPct: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 11.5, color: C.white },
+  progressLabel: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: 'rgba(255,255,255,0.75)' },
+  progressPct: { ...NUM, fontFamily: 'InterBody', fontWeight: '700', fontSize: 12, color: C.white },
   progressTrack: { height: 8, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.14)', overflow: 'hidden' },
   progressFill: { height: 8, borderRadius: 4 },
 
   // Section header
   sectionHead:  { flexDirection: 'row', alignItems: 'flex-end', marginBottom: sp(4) },
-  sectionTitle: { fontFamily: 'FraunTitle', fontSize: 22, color: C.ink },
-  sectionSub:   { fontFamily: 'InterBody', fontSize: 12.5, lineHeight: 18, color: C.inkSoft, marginTop: 4 },
+  sectionTitle: { fontFamily: 'FraunTitle', fontSize: 22, color: C.ink, letterSpacing: -0.2 },
+  sectionSub:   { fontFamily: 'InterBody', fontSize: 13, lineHeight: 19, color: C.inkSoft, marginTop: 4 },
 
-  // Actions
-  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingVertical: sp(5), paddingHorizontal: sp(2), rowGap: sp(5), backgroundColor: C.card, borderRadius: 24, marginBottom: sp(8), ...shadow(C.ink, 0.07, 12, 4) },
+  // Actions (legacy grid)
+  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingVertical: sp(5), paddingHorizontal: sp(2), rowGap: sp(5), ...surface(C, dark), borderRadius: R.card, marginBottom: sp(8) },
   actionCard: {
     alignItems: 'center', justifyContent: 'flex-start',
-    paddingHorizontal: sp(2), paddingVertical: sp(2), borderRadius: 16, gap: 12,
+    paddingHorizontal: sp(2), paddingVertical: sp(2), borderRadius: R.card, gap: 12,
   },
   actionCardMuted: { opacity: 0.65 },
   actionIconWrap: {
@@ -2330,100 +2441,115 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     alignItems: 'center', justifyContent: 'center',
   },
   actionSoon: { position: 'absolute', bottom: -5, backgroundColor: C.lineSoft, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2 },
-  actionSoonText: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 10, color: C.inkSoft },
+  actionSoonText: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.inkSoft },
   actionLabel: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, lineHeight: 18, color: C.ink, textAlign: 'center', maxWidth: 140 },
 
   // Map
   categoryNavigation: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 },
   categoryScroll: { flex: 1, minWidth: 0 },
-  categoryArrow: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.lineSoft, alignItems: 'center', justifyContent: 'center' },
+  categoryArrow: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.lineSoft, alignItems: 'center', justifyContent: 'center' },
   categoryFilters: { padding: 16, gap: 8 },
   categoryFilter: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    paddingLeft: 14, paddingRight: 8, paddingVertical: 8, borderRadius: 20, backgroundColor: C.lineSoft,
+    minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 8,
+    paddingLeft: 14, paddingRight: 8, paddingVertical: 8, borderRadius: R.pill, backgroundColor: C.lineSoft,
   },
   categoryFilterActive: { backgroundColor: C.primaryDark },
-  categoryFilterText: { fontFamily: 'InterBody', fontSize: 12, color: C.ink },
+  categoryFilterText: { fontFamily: 'InterBody', fontSize: 13, color: C.ink },
   categoryFilterTextActive: { color: '#FFFFFF' },
   categoryCount: {
     minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6,
     backgroundColor: C.white, alignItems: 'center', justifyContent: 'center',
   },
   categoryCountActive: { backgroundColor: 'rgba(255,255,255,0.2)' },
-  categoryCountText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 11, color: dark ? C.accent : C.primaryDark },
+  categoryCountText: { ...NUM, fontFamily: 'InterBody', fontWeight: '700', fontSize: 12, color: dark ? C.accent : C.primaryDark },
   categoryCountTextActive: { color: C.white },
   categoryLegend: { padding: 16 },
-  categorySummary: { fontFamily: 'InterBody', fontSize: 13, fontWeight: '600', color: C.ink },
+  categorySummary: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '600', color: C.ink },
   categoryGradient: { height: 8, borderRadius: 4, marginTop: 12 },
   categoryLegendLabels: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
   mapsLayout: { gap: 20, marginBottom: sp(2) },
   mapsLayoutWide: { flexDirection: 'row', alignItems: 'flex-start' },
   mapSection: { flex: 1, minWidth: 0 },
-  pendingVerificationCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginBottom: 12, borderRadius: 16, backgroundColor: C.goldSoft, borderWidth: 1, borderColor: '#EAD7B0' },
-  pendingVerificationIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.white },
+  liveActivityLayout: { gap: 20 },
+  liveActivityLayoutWide: { flexDirection: 'row', alignItems: 'stretch' },
+  liveMembersCard: { flex: 2, minWidth: 0 },
+  liveActivitySection: { flex: 1, minWidth: 0, flexDirection: 'column' },
+  activityCard: { flexGrow: 1, minHeight: 0, paddingHorizontal: sp(4), paddingVertical: sp(4) },
+  activitySummary: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: sp(3), borderBottomWidth: 1, borderBottomColor: C.lineSoft },
+  activityIcon: { width: 38, height: 38, borderRadius: R.control, alignItems: 'center', justifyContent: 'center', backgroundColor: C.primarySoft },
+  activitySummaryLabel: { fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint },
+  activitySummaryValue: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 15, color: C.ink, marginTop: 2 },
+  activitySummaryCount: { ...NUM, fontFamily: 'FraunTitle', fontSize: 26, color: C.primary },
+  activityChart: { flex: 1, minHeight: 300, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 3, paddingTop: 8 },
+  activityColumn: { flex: 1, minWidth: 0, height: '100%', alignItems: 'center', justifyContent: 'flex-end' },
+  activityValue: { ...NUM, height: 20, fontFamily: 'InterBody', fontWeight: '600', fontSize: 11, color: C.inkSoft },
+  activityBarTrack: { flex: 1, width: '100%', justifyContent: 'flex-end', alignItems: 'center', backgroundColor: C.lineSoft, borderRadius: 6, overflow: 'hidden' },
+  activityBar: { width: '76%', maxWidth: 32, borderRadius: 6 },
+  activityMonth: { height: 22, paddingTop: 5, fontFamily: 'InterBody', fontSize: 11, color: C.inkFaint },
+  activityFootnote: { fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint, lineHeight: 17, paddingTop: sp(3) },
+  pendingVerificationCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginBottom: 12, borderRadius: R.card, backgroundColor: C.goldSoft, borderWidth: 1, borderColor: '#EAD7B0' },
+  pendingVerificationIcon: { width: 40, height: 40, borderRadius: R.control, alignItems: 'center', justifyContent: 'center', backgroundColor: C.white },
   pendingVerificationTitle: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 14, color: C.ink },
-  pendingVerificationSub: { fontFamily: 'InterBody', fontSize: 11.5, color: C.inkSoft, marginTop: 2 },
-  pendingVerificationCount: { fontFamily: 'FraunTitle', fontSize: 26, color: C.goldDark },
+  pendingVerificationSub: { fontFamily: 'InterBody', fontSize: 12.5, color: C.inkSoft, marginTop: 2 },
+  pendingVerificationCount: { ...NUM, fontFamily: 'FraunTitle', fontSize: 26, color: C.goldDark },
   mapCard: {
-    backgroundColor: C.card, borderRadius: 28,
-    overflow: 'hidden', marginBottom: sp(8),
-    ...shadow(C.ink, 0.07, 12, 4),
+    ...surface(C, dark),
+    borderRadius: R.card, overflow: 'hidden', marginBottom: sp(6),
   },
   mapFrame: { height: 400, backgroundColor: '#E3ECE1' },
   map: { height: 400, width: '100%' },
   mapLoading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
-  mapLoadingTxt: { fontFamily: 'InterBody', fontSize: 12.5, color: C.inkSoft },
+  mapLoadingTxt: { fontFamily: 'InterBody', fontSize: 13, color: C.inkSoft },
   mapBadge: {
     position: 'absolute', top: 12, left: 12,
     flexDirection: 'row', alignItems: 'center', gap: 5,
-    backgroundColor: C.white, borderRadius: 14,
-    paddingHorizontal: 10, paddingVertical: 6,
+    backgroundColor: C.white, borderRadius: R.pill,
+    paddingHorizontal: 12, paddingVertical: 6,
     ...shadow(C.ink, 0.15, 6, 2),
   },
-  mapBadgeTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 11.5, color: dark ? C.accent : C.primaryDark },
+  mapBadgeTxt: { ...NUM, fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: dark ? C.accent : C.primaryDark },
   rankList: { paddingHorizontal: sp(4), paddingTop: sp(4), paddingBottom: sp(1), gap: sp(3) },
   rankRow: { flexDirection: 'row', alignItems: 'center', gap: sp(2.5) },
-  rankName: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12.5, color: C.ink, width: 108 },
+  rankName: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, color: C.ink, width: 112 },
   rankTrack: { flex: 1, height: 10, borderRadius: 5, backgroundColor: C.lineSoft, overflow: 'hidden' },
   rankFill: { height: 10, borderRadius: 5 },
-  rankCount: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 12.5, color: dark ? C.accent : C.primaryDark, width: 22, textAlign: 'right' },
-  rankShare: { fontFamily: 'InterBody', fontSize: 11, color: C.inkFaint, width: 32, textAlign: 'right' },
+  rankCount: { ...NUM, fontFamily: 'InterBody', fontWeight: '700', fontSize: 13, color: dark ? C.accent : C.primaryDark, width: 28, textAlign: 'right' },
+  rankShare: { ...NUM, fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint, width: 36, textAlign: 'right' },
   rankToggle: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4,
-    paddingVertical: sp(2),
+    minHeight: 44,
   },
-  rankToggleTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12.5, color: C.primary },
+  rankToggleTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, color: C.primary },
   mapAttribution: {
-    fontFamily: 'InterBody', fontSize: 10.5, color: C.inkFaint,
+    fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint,
     paddingHorizontal: sp(4), paddingBottom: sp(4), paddingTop: sp(1),
   },
 
   // Population profile
   populationSection: { marginBottom: sp(2) },
   populationCard: {
-    backgroundColor: C.card, borderRadius: 28, overflow: 'hidden',
-    marginBottom: sp(8), ...shadow(C.ink, 0.07, 12, 4),
+    ...surface(C, dark),
+    borderRadius: R.card, overflow: 'hidden', marginBottom: sp(6),
   },
   populationSummary: {
     flexDirection: 'row', alignItems: 'center', gap: 14,
     padding: sp(5), backgroundColor: C.primaryDark,
   },
   populationSummaryIcon: {
-    width: 44, height: 44, borderRadius: 14,
+    width: 44, height: 44, borderRadius: R.control + 2,
     alignItems: 'center', justifyContent: 'center',
     backgroundColor: 'rgba(95,194,138,0.22)',
   },
   populationSummaryCopy: { flex: 1 },
   populationEyebrow: {
-    fontFamily: 'InterBody', fontWeight: '700', fontSize: 10,
-    letterSpacing: 0.8, color: C.primaryBright,
+    fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.primaryBright,
   },
   populationTotal: {
-    fontFamily: 'FraunTitle', fontSize: 30, lineHeight: 34,
-    color: C.white, marginTop: 2,
+    ...NUM, fontFamily: 'FraunTitle', fontSize: 34, lineHeight: 38,
+    color: C.white, marginTop: 2, letterSpacing: -0.4,
   },
   populationMeta: {
-    fontFamily: 'InterBody', fontSize: 12, color: 'rgba(255,255,255,0.7)',
+    fontFamily: 'InterBody', fontSize: 12.5, color: 'rgba(255,255,255,0.74)',
     marginTop: 3,
   },
   populationColumns: { gap: 18, padding: sp(4) },
@@ -2436,35 +2562,34 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     fontFamily: 'InterBody', fontWeight: '700', fontSize: 14, color: C.ink,
   },
   populationPanelCaption: {
-    fontFamily: 'InterBody', fontSize: 10.5, color: C.inkFaint,
+    fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint,
   },
   ageChart: { gap: 16, paddingVertical: 5 },
   ageChartRow: { gap: 7 },
   ageChartLabel: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   populationRowName: {
-    fontFamily: 'InterBody', fontSize: 12, color: C.inkSoft,
+    fontFamily: 'InterBody', fontSize: 13, color: C.inkSoft,
   },
   populationRowValue: {
-    fontFamily: 'InterBody', fontWeight: '700', fontSize: 12, color: dark ? C.accent : C.primaryDark,
+    ...NUM, fontFamily: 'InterBody', fontWeight: '700', fontSize: 13, color: dark ? C.accent : C.primaryDark,
   },
   populationBarTrack: {
-    height: 11, borderRadius: 6, backgroundColor: C.lineSoft, overflow: 'hidden',
+    height: 12, borderRadius: 6, backgroundColor: C.lineSoft, overflow: 'hidden',
   },
-  populationBarFill: { height: 11, borderRadius: 6, minWidth: 8 },
+  populationBarFill: { height: 12, borderRadius: 6, minWidth: 8 },
   populationTable: {
-    borderWidth: 1, borderColor: C.line, borderRadius: 12, overflow: 'hidden',
+    borderWidth: 1, borderColor: C.line, borderRadius: R.control, overflow: 'hidden',
   },
   populationTableHeader: {
     flexDirection: 'row', justifyContent: 'space-between',
-    paddingHorizontal: 12, paddingVertical: 9, backgroundColor: C.lineSoft,
+    paddingHorizontal: 12, paddingVertical: 10, backgroundColor: C.lineSoft,
   },
   populationTableHeaderText: {
-    fontFamily: 'InterBody', fontWeight: '700', fontSize: 10,
-    letterSpacing: 0.5, textTransform: 'uppercase', color: C.inkFaint,
+    fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.inkFaint,
   },
   populationTableRow: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    paddingHorizontal: 12, paddingVertical: 8, minHeight: 34,
+    paddingHorizontal: 12, paddingVertical: 8, minHeight: 36,
     borderTopWidth: 1, borderTopColor: C.lineSoft,
   },
   populationTableRowAlt: { backgroundColor: dark ? C.lineSoft : '#FAFCF9' },
@@ -2474,18 +2599,18 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     paddingHorizontal: sp(4), paddingBottom: sp(4),
   },
   populationSource: {
-    flex: 1, fontFamily: 'InterBody', fontSize: 10.5, lineHeight: 15,
+    flex: 1, fontFamily: 'InterBody', fontSize: 12, lineHeight: 17,
     color: C.inkFaint,
   },
 
   // Segmented control
   segment: {
     flexDirection: 'row', backgroundColor: dark ? C.lineSoft : '#E4ECE1',
-    borderRadius: 18, padding: 4, marginBottom: sp(3),
+    borderRadius: R.card, padding: 4, marginBottom: sp(3),
   },
   segmentItem: {
     flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    paddingVertical: sp(2.5), borderRadius: 14,
+    minHeight: 44, borderRadius: R.control,
   },
   segmentItemActive: { backgroundColor: C.white, ...shadow(C.ink, 0.12, 6, 2) },
   segmentTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, color: C.inkFaint },
@@ -2493,39 +2618,37 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
 
   // Lists
   listCard: {
-    backgroundColor: C.card, borderRadius: 26,
-    marginBottom: sp(7),
-    ...shadow(C.ink, 0.07, 12, 4),
-    overflow: 'hidden',
+    ...surface(C, dark),
+    borderRadius: R.card, marginBottom: sp(6), overflow: 'hidden',
   },
-  listHeader: { paddingHorizontal: sp(4), paddingVertical: sp(3.5), borderBottomWidth: 1, borderBottomColor: C.lineSoft },
-  listHeaderTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12.5, color: C.inkSoft },
+  listHeader: { paddingHorizontal: sp(4), paddingVertical: sp(3.5), borderBottomWidth: 1, borderBottomColor: C.lineSoft, gap: sp(2) },
+  listHeaderTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, color: C.inkSoft },
   tableHeader: {
     flexDirection: 'row', alignItems: 'center', gap: sp(3),
     paddingHorizontal: sp(4), paddingVertical: 10,
     backgroundColor: C.lineSoft, borderBottomWidth: 1, borderBottomColor: C.line,
   },
   tableHeaderText: {
-    flex: 1, fontFamily: 'InterBody', fontWeight: '700',
-    fontSize: 10, letterSpacing: 0.4, textTransform: 'uppercase', color: C.inkFaint,
+    flex: 1, fontFamily: 'InterBody', fontWeight: '600',
+    fontSize: 12, color: C.inkFaint,
   },
   seniorHeader: { padding: sp(4), borderBottomWidth: 1, borderBottomColor: C.lineSoft, gap: sp(3) },
   searchWrap: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    borderRadius: 16,
+    flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48,
+    borderRadius: R.control, borderWidth: 1, borderColor: C.line,
     paddingHorizontal: 14, backgroundColor: C.bg,
   },
   searchInput: {
     flex: 1, paddingVertical: Platform.OS === 'ios' ? 12 : 9,
-    fontFamily: 'InterBody', fontSize: 13.5, color: C.ink,
+    fontFamily: 'InterBody', fontSize: 14, color: C.ink,
   },
   filterRow: { gap: 8, paddingRight: 4 },
   filterChip: {
-    borderRadius: 18,
-    paddingHorizontal: 14, paddingVertical: 8, backgroundColor: C.lineSoft,
+    minHeight: 44, justifyContent: 'center',
+    borderRadius: R.pill, paddingHorizontal: 16, backgroundColor: C.lineSoft,
   },
   filterChipActive: { backgroundColor: C.primaryDark },
-  filterChipTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.inkSoft },
+  filterChipTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, color: C.inkSoft },
   filterChipTxtActive: { color: C.white },
 
   listRow:   { flexDirection: 'row', alignItems: 'center', gap: sp(3), padding: sp(4) },
@@ -2538,44 +2661,50 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     alignItems: 'center', justifyContent: 'center',
   },
   avatarTxt: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 14, color: dark ? C.accent : C.primaryDark },
-  listName: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 14.5, color: C.ink },
-  listSub:  { fontFamily: 'InterBody', fontSize: 12.5, color: C.inkSoft, marginTop: 2 },
-  listMeta: { fontFamily: 'InterBody', fontSize: 12, lineHeight: 17, color: C.inkFaint, marginTop: 3 },
-  roleBadge: { borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4 },
-  roleBadgeTxt: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 11 },
-  smallAction: { borderRadius: 10, backgroundColor: C.primarySoft, paddingHorizontal: 9, paddingVertical: 6 },
-  smallActionText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 11, color: dark ? C.accent : C.primaryDark },
+  listName: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 15, color: C.ink },
+  listSub:  { fontFamily: 'InterBody', fontSize: 13, color: C.inkSoft, marginTop: 2 },
+  listMeta: { fontFamily: 'InterBody', fontSize: 12.5, lineHeight: 18, color: C.inkFaint, marginTop: 3 },
+  roleBadge: { borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 5 },
+  roleBadgeTxt: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 12 },
+  smallAction: {
+    minHeight: 44, minWidth: 56, alignItems: 'center', justifyContent: 'center',
+    borderRadius: R.control, backgroundColor: C.primarySoft, paddingHorizontal: 12,
+  },
+  smallActionText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 13, color: dark ? C.accent : C.primaryDark },
   statsRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
-  statCard: { flex: 1, backgroundColor: C.lineSoft, borderRadius: 12, padding: 10 },
-  statValue: { fontFamily: 'FraunTitle', fontSize: 22, color: dark ? C.accent : C.primaryDark },
-  statLabel: { fontFamily: 'InterBody', fontSize: 11, color: C.inkSoft, marginTop: 2 },
+  statCard: { flex: 1, backgroundColor: C.lineSoft, borderRadius: R.control, padding: 12 },
+  statValue: { ...NUM, fontFamily: 'FraunTitle', fontSize: 24, color: dark ? C.accent : C.primaryDark },
+  statLabel: { fontFamily: 'InterBody', fontSize: 12, color: C.inkSoft, marginTop: 2 },
   roleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: sp(4) },
-  roleCount: { fontFamily: 'FraunTitle', fontSize: 22, color: dark ? C.accent : C.primaryDark },
+  roleCount: { ...NUM, fontFamily: 'FraunTitle', fontSize: 22, color: dark ? C.accent : C.primaryDark },
   roleTitleLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   roleBar: { height: 6, borderRadius: 3, backgroundColor: C.lineSoft, overflow: 'hidden', marginTop: 8 },
   roleBarFill: { height: 6, borderRadius: 3, minWidth: 3 },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', alignItems: 'center', justifyContent: 'center', padding: 20 },
-  modalCard: { width: '100%', maxWidth: 560, backgroundColor: C.card, borderRadius: 24, padding: 20, ...shadow(C.ink, 0.2, 18, 8) },
+  modalCard: { ...surface(C, dark), width: '100%', maxWidth: 560, borderRadius: R.hero, padding: 22 },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
-  modalTitle: { fontFamily: 'FraunTitle', fontSize: 22, color: C.ink },
+  modalTitle: { fontFamily: 'FraunTitle', fontSize: 22, color: C.ink, letterSpacing: -0.2 },
   detailName: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 17, color: C.ink },
-  detailLine: { fontFamily: 'InterBody', fontSize: 13, lineHeight: 20, color: C.inkSoft, marginTop: 5 },
+  detailLine: { fontFamily: 'InterBody', fontSize: 13.5, lineHeight: 20, color: C.inkSoft, marginTop: 5 },
   modalActions: { flexDirection: 'row', gap: 10, marginTop: 18, marginBottom: 14 },
-  modalButton: { backgroundColor: C.primaryDark, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  modalButton: {
+    minHeight: 44, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: C.primaryDark, borderRadius: R.control, paddingHorizontal: 18,
+  },
   disabledButton: { opacity: 0.6 },
   modalDanger: { backgroundColor: C.dangerSoft },
-  modalButtonText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 12, color: C.white },
-  modalButtonDangerText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 12, color: C.danger },
+  modalButtonText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 13, color: C.white },
+  modalButtonDangerText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 13, color: C.danger },
   modalLabel: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 12, color: C.inkSoft, marginBottom: 8 },
   starRow: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 18 },
-  feedbackInput: { minHeight: 110, borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 13, color: C.ink, fontFamily: 'InterBody', fontSize: 13, textAlignVertical: 'top', marginBottom: 14 },
+  feedbackInput: { minHeight: 110, borderWidth: 1, borderColor: C.line, borderRadius: R.control + 2, padding: 13, color: C.ink, fontFamily: 'InterBody', fontSize: 14, textAlignVertical: 'top', marginBottom: 14 },
 
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: sp(2.5) },
   chip: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4,
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    borderRadius: R.pill, paddingHorizontal: 10, paddingVertical: 5,
   },
-  chipTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 11 },
+  chipTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12 },
 
   skelLine: { height: 12, borderRadius: 6, backgroundColor: C.lineSoft },
 
@@ -2590,7 +2719,7 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden', marginBottom: sp(3),
   },
   emptyTitle: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 15, color: C.ink },
-  emptyHint:  { fontFamily: 'InterBody', fontSize: 13, color: C.inkSoft, textAlign: 'center', marginTop: 4 },
+  emptyHint:  { fontFamily: 'InterBody', fontSize: 13.5, color: C.inkSoft, textAlign: 'center', marginTop: 4 },
 
   // Footer
   footer: { marginTop: sp(4), marginHorizontal: -sp(5), marginBottom: -sp(10), backgroundColor: dark ? C.card : '#FAFBFA', borderTopWidth: 2, borderTopColor: C.primaryDark },
@@ -2599,13 +2728,13 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   footerColumn: { flex: 1, alignItems: 'center', gap: 10 },
   footerLogo: { width: 100, height: 100 },
   footerAureaLogo: { width: 160, height: 100 },
-  footerBrand: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '700', color: dark ? C.accent : C.primaryDark, textAlign: 'center' },
-  footerOffice: { fontFamily: 'InterBody', fontSize: 12, color: C.inkSoft, textAlign: 'center', lineHeight: 20 },
-  footerMessage: { fontFamily: 'InterBody', fontSize: 12, lineHeight: 20, color: C.inkSoft, textAlign: 'center', maxWidth: 380 },
+  footerBrand: { fontFamily: 'InterBody', fontSize: 15, fontWeight: '700', color: dark ? C.accent : C.primaryDark, textAlign: 'center' },
+  footerOffice: { fontFamily: 'InterBody', fontSize: 13, color: C.inkSoft, textAlign: 'center', lineHeight: 20 },
+  footerMessage: { fontFamily: 'InterBody', fontSize: 13, lineHeight: 20, color: C.inkSoft, textAlign: 'center', maxWidth: 380 },
   footerActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 20, backgroundColor: C.primaryDark, paddingHorizontal: 20, paddingVertical: 16 },
-  footerAction: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 36, paddingHorizontal: 8 },
-  footerActionTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: '#FFFFFF' },
-  footerCopy: { fontFamily: 'InterBody', fontSize: 11, color: C.inkSoft, textAlign: 'center', paddingHorizontal: 20, paddingBottom: 20 },
+  footerAction: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 44, paddingHorizontal: 10 },
+  footerActionTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, color: '#FFFFFF' },
+  footerCopy: { fontFamily: 'InterBody', fontSize: 12, color: C.inkSoft, textAlign: 'center', paddingHorizontal: 20, paddingBottom: 20 },
 });
 
 const lightTheme = { C, s: createStyles({ ...C, bgWeb: C.bg }, false) };

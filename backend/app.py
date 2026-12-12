@@ -610,8 +610,9 @@ def issue_face_enrollment_challenge(user_id):
 def issue_user_session(user):
     token = secrets.token_urlsafe(48)
     expires = datetime.now(timezone.utc) + timedelta(days=7)
-    supabase_rest("PATCH", SUPABASE_USERS_TABLE, params={"id": f"eq.{user['id']}"}, payload={
-        "token": token, "token_expires_at": expires.isoformat(), "ip_address": client_ip_address(),
+    supabase_rest("POST", "user_sessions", payload={
+        "user_id": user["id"], "token": token,
+        "token_expires_at": expires.isoformat(), "ip_address": client_ip_address(),
     })
     role = (user.get("role") or "user").strip().lower()
     notify_user(user["id"], "May bagong sign-in sa AUREA",
@@ -631,14 +632,26 @@ def current_session():
     token = bearer_session_token()
     if len(token) < 32 or len(token) > 256:
         return jsonify({"message": "Please log in again."}), 401
-    rows = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
-        "token": f"eq.{token}", "select": "*", "limit": "1",
+    sessions = supabase_rest("GET", "user_sessions", params={
+        "token": f"eq.{token}", "select": "user_id,token_expires_at", "limit": "1",
     })
+    if sessions:
+        rows = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
+            "id": f"eq.{sessions[0].get('user_id')}", "select": "*", "limit": "1",
+        })
+        expires_value = sessions[0].get("token_expires_at")
+    else:
+        # Accept sessions issued before the multi-device session migration.
+        rows = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
+            "token": f"eq.{token}", "select": "*", "limit": "1",
+        })
+        expires_value = rows[0].get("token_expires_at") if rows else None
     if not rows:
         return jsonify({"message": "Your session has ended. Please log in again."}), 401
     account_status = str(rows[0].get("status") or "Active").strip().lower()
     if account_status != "active":
         # Revoke the bearer token so an already signed-in inactive account loses access too.
+        supabase_rest("DELETE", "user_sessions", params={"token": f"eq.{token}"})
         supabase_rest("PATCH", SUPABASE_USERS_TABLE, params={"token": f"eq.{token}"}, payload={
             "token": None, "token_expires_at": None,
         })
@@ -647,7 +660,7 @@ def current_session():
             message = "Your account is suspended. Please contact an administrator."
         return jsonify({"message": message}), 401
     try:
-        expires = datetime.fromisoformat(str(rows[0].get("token_expires_at") or "").replace("Z", "+00:00"))
+        expires = datetime.fromisoformat(str(expires_value or "").replace("Z", "+00:00"))
         if expires <= datetime.now(timezone.utc):
             raise ValueError()
     except (ValueError, TypeError):
@@ -670,7 +683,8 @@ def logout_session():
     token = bearer_session_token()
     if len(token) < 32 or len(token) > 256:
         return jsonify({"message": "Invalid session token."}), 401
-    # Matching the token also prevents an old device from clearing a newer login.
+    # Revoke only this device's token; other active sessions remain valid.
+    supabase_rest("DELETE", "user_sessions", params={"token": f"eq.{token}"})
     supabase_rest("PATCH", SUPABASE_USERS_TABLE, params={"token": f"eq.{token}"}, payload={
         "token": None, "token_expires_at": None,
     })
