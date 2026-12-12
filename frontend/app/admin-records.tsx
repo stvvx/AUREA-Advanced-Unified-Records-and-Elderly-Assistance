@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
@@ -481,7 +482,7 @@ export default function AdminRecords() {
         </View>
 
         {!!error && <View style={s.errorCard} accessibilityRole="alert"><Ionicons name="cloud-offline-outline" size={24} color={C.danger} /><Text style={s.errorText}>{error}</Text><Pressable onPress={() => void load()} accessibilityRole="button" style={s.retryButton}><Text style={s.retryText}>Try again</Text></Pressable></View>}
-        {loading ? <StateCard loading text="Loading service records..." />
+        {loading ? <CenteredLoading message="Loading service records…" color={C.primary} />
           : error ? null : !filtered.length ? (
             <StateCard icon={hasFilters ? 'search' : 'documents-outline'} title={hasFilters ? 'No matching records' : 'No service records yet'}
               text={hasFilters ? 'Try a different name, reference or service filter.' : 'All service requests and their latest statuses will appear here.'}>

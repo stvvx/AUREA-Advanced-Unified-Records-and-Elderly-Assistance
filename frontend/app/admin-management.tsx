@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import Constants from 'expo-constants';
@@ -346,7 +347,7 @@ export default function AdminManagement() {
 
   /* ---------- Render ---------- */
   if (!loaded) {
-    return <View style={s.center}><ActivityIndicator color={C.primary} size="large" /></View>;
+    return <CenteredLoading fullScreen message="Loading administration data…" color={C.primary} />;
   }
 
   const meta = SECTIONS[section];

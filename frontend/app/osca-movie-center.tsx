@@ -12,6 +12,7 @@ import {
   Platform,
 } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
@@ -627,13 +628,7 @@ export default function AdminMovieCenter() {
           ))}
         </View>
 
-        {loading ? (
-          <ActivityIndicator
-            size="large"
-            color={C.primary}
-            style={{ marginVertical: 50 }}
-          />
-        ) : (
+        {loading ? <CenteredLoading message="Loading movie listings…" color={C.primary} /> : (
           <>
             {/* MOVIES */}
             {activeSection === 'movies' && isFullAdmin && (

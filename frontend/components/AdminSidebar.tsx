@@ -21,6 +21,7 @@ const queueCategoryByService: Record<string, string> = {
 };
 
 const pendingStatuses = new Set(['pending', 'for processing', 'under review', 'submitted', 'open', 'acknowledged']);
+const pendingEmergencyStatuses = new Set(['submitted', 'acknowledged', 'in progress', 'referred']);
 
 type Props = {
   role: 'osca admin' | 'super admin' | 'med admin' | 'health center';
@@ -52,13 +53,53 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
   ];
   const [servicesExpanded, setServicesExpanded] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
+  const [medicalPendingCounts, setMedicalPendingCounts] = useState<Record<string, number>>({});
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const hasActiveService = serviceItems.some((item) => item.key === active);
   const servicesOpen = hasActiveService || servicesExpanded;
   useEffect(() => {
-    if (superAdmin || medicalRole || !user?.token) return;
+    if (superAdmin || !user?.token) return;
     const controller = new AbortController();
+    if (medicalAdmin) {
+      const request = async (path: string) => {
+        const response = await fetch(`${API_BASE_URL}${path}`, {
+          headers: { Authorization: `Bearer ${user.token}` },
+          signal: controller.signal,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || 'Could not load medical queue counts.');
+        return data;
+      };
+      const fetchAllPages = async (path: string, field: string) => {
+        const records: Record<string, unknown>[] = [];
+        let offset = 0;
+        let hasMore = true;
+        while (hasMore) {
+          const data = await request(`${path}?offset=${offset}`);
+          records.push(...(Array.isArray(data[field]) ? data[field] as Record<string, unknown>[] : []));
+          hasMore = Boolean(data.hasMore);
+          offset += 25;
+        }
+        return records;
+      };
+      Promise.all([
+        fetchAllPages('/api/checkup-appointments/staff', 'appointments'),
+        fetchAllPages('/api/emergency-reports/staff', 'reports'),
+      ])
+        .then(([appointments, emergencies]) => {
+          if (controller.signal.aborted) return;
+          setMedicalPendingCounts({
+            checkups: appointments.filter((record) => pendingStatuses.has(String(record.status || '').trim().toLowerCase())).length,
+            emergency: emergencies.filter((report) => pendingEmergencyStatuses.has(String(report.status || '').trim().toLowerCase())).length,
+          });
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setMedicalPendingCounts({});
+        });
+      return () => controller.abort();
+    }
+    if (medicalRole) return () => controller.abort();
     fetch(`${API_BASE_URL}/api/admin/transactions?category=all`, {
       headers: { Authorization: `Bearer ${user.token}` },
       signal: controller.signal,
@@ -90,7 +131,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
     return () => controller.abort();
     // Queue counts refresh as the administrator moves between service screens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [superAdmin, medicalRole, user?.token, active]);
+  }, [superAdmin, medicalAdmin, medicalRole, user?.token, active]);
   const items = superAdmin
     ? [
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
@@ -217,6 +258,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
       <ScrollView contentContainerStyle={styles.nav} showsVerticalScrollIndicator={false}>
         {items.map((item) => {
           const selected = active === item.key || (!active && item.key === 'Home');
+          const pendingCount = medicalAdmin ? medicalPendingCounts[item.key] : undefined;
           return (
             <React.Fragment key={item.key}>
               <Pressable
@@ -226,6 +268,9 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
                 accessibilityState={{ selected }}
                 style={({ pressed }) => [styles.navItem, compact && styles.navItemCompact, selected && styles.navItemActive, pressed && styles.pressed]}
               >
+                {pendingCount !== undefined && <View style={[styles.pendingCount, compact && styles.pendingCountCompact, pendingCount > 0 && styles.pendingCountPending, selected && pendingCount === 0 && styles.pendingCountActive]}>
+                  <NativeText style={[styles.pendingCountText, ((pendingCount ?? 0) > 0 || selected) && styles.pendingCountTextActive]}>{pendingCount ?? 0}</NativeText>
+                </View>}
                 <Ionicons name={item.icon as any} size={18} color={selected ? '#FFFFFF' : '#41564A'} />
                 {!compact && <NativeText style={[styles.navText, selected && styles.navTextActive]} numberOfLines={1}>{item.label}</NativeText>}
               </Pressable>
@@ -242,7 +287,21 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         </View>}
       </View>
       <Pressable
-        onPress={() => setLogoutConfirmOpen(true)}
+        onPress={() => {
+          if (mobileDrawer && Platform.OS !== 'web') {
+            Alert.alert(
+              'Log out?',
+              'Are you sure you want to log out of AUREA?',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Log out', style: 'destructive', onPress: () => { void handleLogout(); } },
+              ],
+              { cancelable: true },
+            );
+            return;
+          }
+          setLogoutConfirmOpen(true);
+        }}
         disabled={loggingOut}
         accessibilityRole="button"
         accessibilityLabel={loggingOut ? 'Logging out' : 'Log out'}

@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { PhysicalIdButton, usePhysicalIdStyles } from '../components/PhysicalIdControls';
@@ -193,7 +194,7 @@ function EmergencyQueue({ token }: { token?: string }) {
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {selected && <PhysicalIdButton label="Bumalik sa listahan" secondary disabled={busy} onPress={() => { setSelected(null); setError(''); }} />}
           {!token && <View style={styles.stateCard}><Ionicons name="lock-closed-outline" size={25} color="#71857A" /><Text style={styles.stateText}>Para sa OSCA admin at Med Admin ang report queue.</Text></View>}
-          {busy && <View style={styles.loading}><ActivityIndicator color="#1F5C3E" /><Text style={styles.stateText}>Kinukuha ang mga report...</Text></View>}
+          {busy && <CenteredLoading message="Kinukuha ang mga report…" />}
           {!!error && <View style={styles.errorCard} accessibilityRole="alert"><Ionicons name="alert-circle-outline" size={22} color="#B3432E" /><Text style={styles.errorText}>{error}</Text></View>}
 
           {token && !selected && <>

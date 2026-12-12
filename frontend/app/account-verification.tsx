@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 
@@ -108,7 +109,7 @@ export default function AccountVerificationScreen() {
     }
   };
 
-  if (authLoading || role !== 'osca admin') return <SafeAreaView style={s.page}><ActivityIndicator color={C.brand} /></SafeAreaView>;
+  if (authLoading || role !== 'osca admin') return <SafeAreaView style={s.page}><CenteredLoading fullScreen message="Loading account verification…" color={C.brand} /></SafeAreaView>;
 
   return (
     <SafeAreaView style={s.page}>
@@ -140,7 +141,7 @@ export default function AccountVerificationScreen() {
 
         {!!error && <View style={s.error}><Ionicons name="alert-circle" size={19} color={C.danger} /><Text style={s.errorText}>{error}</Text></View>}
 
-        {loading ? <View style={s.state}><ActivityIndicator size="large" color={C.brand} /><Text style={s.stateText}>Loading accounts…</Text></View>
+        {loading ? <CenteredLoading message="Loading accounts…" color={C.brand} />
           : filteredAccounts.length === 0 ? <View style={s.state}><Ionicons name={query ? 'search-outline' : 'people-outline'} size={34} color={C.muted} /><Text style={s.stateTitle}>{query ? 'No matching accounts' : 'No senior accounts found'}</Text><Text style={s.stateText}>{query ? 'Try another name or address, or clear the search.' : 'Registered senior citizens aged 60 and above will appear here.'}</Text>{!!query && <Pressable onPress={() => setQuery('')} style={s.clearSearchButton}><Text style={s.clearSearchText}>Clear search</Text></Pressable>}</View>
           : filteredAccounts.map(account => {
             const verified = Boolean(account.isVerified);

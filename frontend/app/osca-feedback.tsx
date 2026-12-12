@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 
@@ -166,7 +167,7 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
           </View>}
 
           {loading ? (
-            <View style={s.stateCard}><ActivityIndicator color="#1F5C3E" /><Text style={s.stateText}>Kinukuha ang feedback...</Text></View>
+            <CenteredLoading message="Kinukuha ang feedback…" />
           ) : error ? (
             <View style={s.stateCard}><Ionicons name="alert-circle-outline" size={24} color="#B3432E" /><Text style={s.stateText}>{error}</Text></View>
           ) : visibleFeedback.length === 0 ? (

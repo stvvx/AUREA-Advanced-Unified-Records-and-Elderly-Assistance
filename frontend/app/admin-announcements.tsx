@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import * as ImagePicker from 'expo-image-picker';
@@ -242,7 +243,7 @@ export default function AdminAnnouncements() {
     </View>
   );
 
-  if (authLoading) return <View style={s.page}><ActivityIndicator color={COLORS.primary} /></View>;
+  if (authLoading) return <View style={s.page}><CenteredLoading fullScreen message="Loading announcements…" color={COLORS.primary} /></View>;
   if (!user) return <Redirect href="/login" />;
   if (!canManage) return <Redirect href="/(tabs)" />;
 
@@ -256,7 +257,7 @@ export default function AdminAnnouncements() {
       <ScrollView contentContainerStyle={s.content}>
         <Pressable onPress={() => openEditor()} style={s.createButton}><Ionicons name="add" size={18} color="#FFF" /><Text style={s.createText}>New announcement</Text></Pressable>
         <Text style={s.empty}>Publishing a new announcement deletes the previous announcement.</Text>
-        {loading ? <ActivityIndicator color={COLORS.primary} size="large" /> : items.length === 0 ? <Text style={s.empty}>No announcements yet.</Text> : items.map((item) => (
+        {loading ? <CenteredLoading message="Loading announcements…" color={COLORS.primary} /> : items.length === 0 ? <Text style={s.empty}>No announcements yet.</Text> : items.map((item) => (
           <View key={item.id} style={s.card}>
             {item.image_url ? <Image source={{ uri: item.image_url }} style={s.cardImage} resizeMode="cover" /> : null}
             <View style={s.cardTop}>

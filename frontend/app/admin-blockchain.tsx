@@ -5,6 +5,7 @@ import {
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 
@@ -421,7 +422,7 @@ export default function AdminBlockchain() {
   /* ── Body states ── */
   const renderBody = () => {
     if (authLoading || loading) {
-      return <View style={styles.loading}><ActivityIndicator size="large" color={colors.green} /></View>;
+      return <CenteredLoading fullScreen message="Loading blockchain data…" color={colors.green} />;
     }
     if (!isSuperAdmin) {
       return (

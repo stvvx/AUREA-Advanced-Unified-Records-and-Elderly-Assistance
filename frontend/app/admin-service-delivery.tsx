@@ -6,6 +6,7 @@ import { WebView } from 'react-native-webview';
 import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 
@@ -348,7 +349,7 @@ export default function AdminServiceDelivery() {
       </View>
 
       <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-        {loading ? <View style={s.state}><ActivityIndicator color={C.green} size="large" /><Text style={s.muted}>Loading service delivery…</Text></View> : error ? (
+        {loading ? <CenteredLoading message="Loading service delivery…" color={C.green} /> : error ? (
           <View style={s.state}>
             <View style={s.stateIcon}><Ionicons name="alert-circle-outline" size={30} color={C.amber} /></View>
             <Text style={s.cardTitle}>Unable to load service delivery</Text>

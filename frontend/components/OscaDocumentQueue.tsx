@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './AppText';
+import CenteredLoading from './CenteredLoading';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
@@ -191,12 +192,8 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
           )}
         </View>
 
-        {loading && (
-          <View style={q.loadingRow}>
-            <ActivityIndicator color="#1F5C3E" />
-            <Text style={q.loadingText}>Please wait…</Text>
-          </View>
-        )}
+        {loading && !loaded && <CenteredLoading message="Loading requests…" />}
+        {loading && loaded && <View style={q.loadingRow}><ActivityIndicator color="#1F5C3E" /><Text style={q.loadingText}>Please wait…</Text></View>}
         {!!error && (
           <View style={q.errorCard} accessibilityRole="alert">
             <Ionicons name="alert-circle" size={22} color="#B3432E" />

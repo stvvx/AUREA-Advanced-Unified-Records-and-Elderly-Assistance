@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
@@ -220,10 +221,7 @@ function CheckupQueue({ token }: { token?: string }) {
         )}
 
         {token && busy && !queue && !selected && (
-          <View style={ui.loading}>
-            <ActivityIndicator color="#1F5C3E" />
-            <Text style={ui.loadingText}>Kinukuha ang listahan...</Text>
-          </View>
+          <CenteredLoading message="Kinukuha ang listahan…" />
         )}
 
         {/* ---------- LIST VIEW ---------- */}

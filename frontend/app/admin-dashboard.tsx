@@ -1788,7 +1788,7 @@ export default function AdminDashboard() {
               </Pressable>
               </View>
               <View style={s.mapFrame}>
-                {(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /></View>
+                {(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /><Text style={s.mapLoadingTxt}>Loading category map…</Text></View>
                   : <BarangayMap html={categoryMapHtml} title={`${heatCategory} senior distribution in Pateros`} />}
                 {!(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) && (
                   <View style={s.mapBadge} pointerEvents="none">
@@ -1838,7 +1838,7 @@ export default function AdminDashboard() {
                 </Pressable>
               </View>
               <View style={s.mapFrame}>
-                {(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /></View>
+                {(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /><Text style={s.mapLoadingTxt}>Loading illness map…</Text></View>
                   : <BarangayMap html={illnessMapHtml} title={`${heatIllness} senior distribution in Pateros`} />}
                 {!(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) && (
                   <View style={s.mapBadge} pointerEvents="none">

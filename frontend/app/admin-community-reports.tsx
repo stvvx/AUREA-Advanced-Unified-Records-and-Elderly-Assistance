@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
@@ -150,7 +151,7 @@ export default function AdminCommunityReportsScreen() {
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
         {error ? <View style={styles.errorBox}><Ionicons name="alert-circle-outline" size={19} color="#B3432E" /><Text style={styles.errorText}>{error}</Text></View> : null}
         {loading ? (
-          <View style={styles.state}><ActivityIndicator size="large" color="#1F5C3E" /><Text style={styles.stateText}>Loading reports…</Text></View>
+          <CenteredLoading message="Loading reports…" />
         ) : reports.length === 0 ? (
           <View style={styles.state}>
             <View style={styles.emptyIcon}><Ionicons name="checkmark-done-outline" size={30} color="#1F5C3E" /></View>

@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
@@ -316,7 +317,7 @@ export default function AdminBenefitsScreen() {
           </View>
         )}
 
-        {loading ? <ActivityIndicator color={C.primary} style={styles.loader} /> : loadError ? null : filteredApplications.length === 0 ? (
+        {loading ? <CenteredLoading message="Loading birthday benefit requests…" color={C.primary} /> : loadError ? null : filteredApplications.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIcon}><Ionicons name="gift-outline" size={28} color={C.primary} /></View>
             <Text style={styles.emptyTitle}>{filter === 'All' ? 'No applications to validate' : `No ${filter.toLowerCase()} applications`}</Text>

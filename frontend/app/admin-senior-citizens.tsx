@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -885,7 +886,7 @@ export default function AdminSeniorCitizens() {
           </View>
         )}
 
-        {loading ? <StateCard loading text="Loading senior citizens…" />
+        {loading ? <CenteredLoading message="Loading senior citizens…" color={C.brand} />
           : filtered.length === 0 ? (
             <StateCard icon={hasFilters ? 'search' : 'people-outline'} title={hasFilters ? 'No matches' : 'No senior citizens yet'}
               text={hasFilters ? 'Try a different search or clear the filters.' : 'Registered seniors aged 60 and above will appear here.'}>

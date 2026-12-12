@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 
@@ -99,7 +100,7 @@ export default function AdminCheckupRecords() {
           </Pressable>}
         </View>
 
-        {authLoading ? <View style={s.state}><ActivityIndicator color="#1F5C3E" /></View> : !allowed ? (
+        {authLoading ? <CenteredLoading message="Loading check-up records…" /> : !allowed ? (
           <View style={s.state}><Ionicons name="lock-closed-outline" size={30} color="#B3432E" /><Text style={s.stateTitle}>Medical Admin access required</Text></View>
         ) : <>
           <View style={s.summary}>
@@ -129,7 +130,7 @@ export default function AdminCheckupRecords() {
 
           <View style={s.listMeta}><Text style={s.listCount}>Showing {filteredRecords.length} of {records.length} records</Text></View>
           {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={20} color="#B3432E" /><Text style={s.errorText}>{error}</Text><Pressable onPress={() => void load()}><Text style={s.retry}>Retry</Text></Pressable></View>}
-          {loading ? <View style={s.state}><ActivityIndicator size="large" color="#1F5C3E" /><Text style={s.stateText}>Loading check-up records...</Text></View>
+          {loading ? <CenteredLoading message="Loading check-up records…" />
             : filteredRecords.length === 0 ? <View style={s.state}><Ionicons name="file-tray-outline" size={32} color="#1F5C3E" /><Text style={s.stateTitle}>{query || status !== 'All' ? 'No matching records' : 'No check-up records yet'}</Text><Text style={s.stateText}>Appointment records and their latest status will appear here.</Text></View>
               : filteredRecords.map((record) => {
                 const tone = tones[record.status] ?? tones.Pending;
