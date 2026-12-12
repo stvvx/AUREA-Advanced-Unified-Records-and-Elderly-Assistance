@@ -2295,16 +2295,14 @@ def export_philhealth_pmrf(application_id):
         })
         form = philhealth_applications.form_from_columns(rows[0], dependents)
         linked_users = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
-            "id": f"eq.{rows[0]['user_id']}", "select": "signature", "limit": "1",
+            "id": f"eq.{rows[0]['user_id']}",
+            "select": "id,first_name,middle_name,last_name,dob,gender,address,avatar_url,signature,created_at",
+            "limit": "1",
         })
-        signature = linked_users[0].get("signature") if linked_users else None
-        if not signature:
-            # Keep the senior profile as a fallback for accounts whose
-            # signatures were migrated out of users.signature.
-            senior_profiles = supabase_rest("GET", "seniors", params={
-                "user_id": f"eq.{rows[0]['user_id']}", "select": "signature", "limit": "1",
-            })
-            signature = senior_profiles[0].get("signature") if senior_profiles else None
+        user_signature = linked_users[0].get("signature") if linked_users else None
+        linked_users = with_senior_fields(linked_users, supabase_rest) if linked_users else []
+        linked_user = linked_users[0] if linked_users else {}
+        signature = linked_user.get("signature") or linked_user.get("digital_signature") or user_signature
         if not signature:
             app.logger.warning(
                 "PhilHealth PMRF export has no saved signature for applicant user_id=%s",
@@ -2323,7 +2321,31 @@ def export_philhealth_pmrf(application_id):
                     signature = f"data:{content_type};base64," + base64.b64encode(response.content).decode("ascii")
             except requests.RequestException:
                 app.logger.exception("PhilHealth PMRF signature image could not be loaded")
-        applicant = rows[0].get("applicant") or {}
+        avatar_bytes = None
+        avatar_url = str(linked_user.get("avatar_url") or "").strip()
+        if avatar_url.startswith("data:image/"):
+            try:
+                avatar_bytes = base64.b64decode(avatar_url.split(",", 1)[1], validate=True)
+            except (ValueError, IndexError):
+                avatar_bytes = None
+        elif avatar_url:
+            ok_photo, ref_bytes, _ = _fetch_user_reference_photo(avatar_url, rows[0]["user_id"])
+            if ok_photo and ref_bytes:
+                avatar_bytes = ref_bytes
+        applicant = {
+            **(rows[0].get("applicant") or {}),
+            "id": linked_user.get("id") or rows[0].get("user_id"),
+            "firstName": (rows[0].get("applicant") or {}).get("firstName") or linked_user.get("first_name") or "",
+            "middleName": (rows[0].get("applicant") or {}).get("middleName") or linked_user.get("middle_name") or "",
+            "lastName": (rows[0].get("applicant") or {}).get("lastName") or linked_user.get("last_name") or "",
+            "dob": (rows[0].get("applicant") or {}).get("dob") or linked_user.get("dob") or "",
+            "gender": (rows[0].get("applicant") or {}).get("gender") or linked_user.get("gender") or "",
+            "address": (rows[0].get("applicant") or {}).get("address") or linked_user.get("address") or "",
+            "createdAt": (rows[0].get("applicant") or {}).get("createdAt") or linked_user.get("created_at") or "",
+            "oscaIdNumber": linked_user.get("osca_id_number") or (rows[0].get("applicant") or {}).get("oscaIdNumber") or "",
+            "avatarBytes": avatar_bytes,
+            "signature": signature,
+        }
         applicant_name = " ".join(filter(None, (
             str(applicant.get("firstName") or "").strip(),
             str(applicant.get("middleName") or "").strip(),
@@ -2332,6 +2354,7 @@ def export_philhealth_pmrf(application_id):
         )))
         output = philhealth_pmrf_pdf.generate_pmrf_pdf(
             form, signature, rows[0].get("created_at"), applicant_name,
+            attachments=rows[0].get("attachments"), applicant=applicant,
         )
         return send_file(
             BytesIO(output), mimetype="application/pdf", as_attachment=True,
