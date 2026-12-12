@@ -25,7 +25,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import face_verifier
 import assistant_service
 from routes import register_lolo_routes
-from services.senior_categories import SENIOR_CATEGORIES
+from services.senior_categories import SENIOR_CATEGORIES, SENIOR_ILLNESSES
 from services.senior_profiles import with_senior_fields, income_source_patch
 from services import checkup_appointments, emergency_reports, financial_assistance, osca_transfer_applications, philhealth_applications, philhealth_pmrf_pdf, physical_ids, purchase_booklet_applications
 from services.senior_eligibility import senior_service_eligibility_message
@@ -1125,6 +1125,7 @@ def _serialize_user(u: dict) -> dict:
         "sourceOfIncome": u.get("source_of_income"),
         "occupation": u.get("occupation"),
         "category": u.get("category") or "",
+        "illness": u.get("illness") or "",
         "isVerified": u.get("is_verified", False),
         "verifiedAt": u.get("verified_at"),
         "verifiedBy": u.get("verified_by"),
@@ -1162,9 +1163,10 @@ def user_profile(user_id):
         except RuntimeError as exc:
             return jsonify({"message": str(exc)}), 502
         profiles = supabase_rest("GET", "seniors", params={
-            "select": "is_verified,verified_at,verified_by", "user_id": f"eq.{user_id}", "limit": "1",
+            "select": "is_verified,verified_at,verified_by,illness", "user_id": f"eq.{user_id}", "limit": "1",
         })
         if profiles:
+            serialized["illness"] = profiles[0].get("illness") or ""
             serialized["isVerified"] = bool(profiles[0].get("is_verified"))
             serialized["verifiedAt"] = profiles[0].get("verified_at")
             serialized["verifiedBy"] = profiles[0].get("verified_by")
@@ -1175,6 +1177,7 @@ def user_profile(user_id):
     # --- PUT ---
     data = request.get_json(silent=True) or {}
     payload = {}
+    senior_profile_payload = {}
     senior_income = None
     if "sourceOfIncome" in data or "occupation" in data:
         try:
@@ -1211,6 +1214,7 @@ def user_profile(user_id):
                 if not isinstance(data[key], str) or data[key] not in SENIOR_CATEGORIES:
                     return jsonify({"message": "Select a valid senior citizen category."}), 400
                 payload[col] = data[key]
+
             elif key == "monthlyIncome":
                 if data[key] is None or data[key] == "":
                     payload[col] = None
@@ -1229,6 +1233,14 @@ def user_profile(user_id):
             else:
                 val = data[key]
                 payload[col] = (str(val).strip() or None) if val is not None else None
+
+    if "illness" in data:
+        illness = data["illness"]
+        if illness not in (None, "") and (not isinstance(illness, str) or illness not in SENIOR_ILLNESSES):
+            return jsonify({"message": "Select a valid illness."}), 400
+        senior_profile_payload["illness"] = illness or None
+    if data.get("category") == "Has Illness" and senior_profile_payload.get("illness") not in SENIOR_ILLNESSES:
+        return jsonify({"message": "Select an illness for this category."}), 400
 
     try:
         payload.update(address_profile_fields(data))
@@ -1266,10 +1278,19 @@ def user_profile(user_id):
         payload["address"] = normalize_address(data)
 
     if not payload:
+        if senior_profile_payload:
+            try:
+                linked = supabase_rest("GET", "seniors", params={"user_id": f"eq.{user_id}", "select": "user_id", "limit": "1"})
+                if not linked:
+                    return jsonify({"message": "Senior profile not found."}), 404
+                supabase_rest("PATCH", "seniors", params={"user_id": f"eq.{user_id}"}, payload=senior_profile_payload)
+            except RuntimeError as exc:
+                return jsonify({"message": str(exc)}), 500
         if senior_income is not None:
             supabase_rest("PATCH", "seniors", params={"user_id": f"eq.{user_id}"}, payload=senior_income)
-        if sig_val is not None or senior_income is not None:
+        if sig_val is not None or senior_income is not None or senior_profile_payload:
             rows = supabase_rest("GET", SUPABASE_USERS_TABLE, params={"id": f"eq.{user_id}", "select": "*", "limit": "1"})
+            rows = with_senior_fields(rows, supabase_rest)
             notify_profile(user_id, email=rows[0].get("email"))
             return jsonify({"message": "Profile updated.", "user": _serialize_user(rows[0])}), 200
         return jsonify({"message": "No fields to update."}), 400
@@ -1293,9 +1314,10 @@ def user_profile(user_id):
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500
 
-    if senior_income is not None:
+    if senior_income is not None or senior_profile_payload:
         try:
-            supabase_rest("PATCH", "seniors", params={"user_id": f"eq.{user_id}"}, payload=senior_income)
+            senior_update = {**(senior_income or {}), **senior_profile_payload}
+            supabase_rest("PATCH", "seniors", params={"user_id": f"eq.{user_id}"}, payload=senior_update)
         except RuntimeError as exc:
             return jsonify({"message": str(exc)}), 500
     u = updated[0] if updated else {}
@@ -3229,12 +3251,13 @@ def admin_users():
             result.extend(page)
             if len(page) < 100:
                 break
-        seniors = supabase_rest("GET", "seniors", params={"select": "user_id,is_verified,verified_at,verified_by", "limit": "10000"})
+        seniors = supabase_rest("GET", "seniors", params={"select": "user_id,is_verified,verified_at,verified_by,illness", "limit": "10000"})
         senior_map = {str(row["user_id"]): row for row in (seniors or [])}
         users = []
         for user in result:
             serialized = _serialize_user(user)
             senior = senior_map.get(str(user["id"]), {})
+            serialized["illness"] = senior.get("illness") or ""
             serialized["isVerified"] = bool(senior.get("is_verified"))
             serialized["verifiedAt"] = senior.get("verified_at")
             serialized["verifiedBy"] = senior.get("verified_by")

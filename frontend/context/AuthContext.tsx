@@ -22,6 +22,7 @@ type User = {
   gender?: string;
   civilStatus?: string;
   category?: string;
+  illness?: string | null;
   sourceOfIncome?: 'Pension' | 'Allowance' | 'Working' | null;
   occupation?: string | null;
   spouse?: string;
@@ -273,6 +274,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       gender: userData.gender ?? '',
       civilStatus: userData.civilStatus ?? '',
       category: userData.category ?? 'Not Specified',
+      illness: userData.illness ?? '',
       spouse: userData.spouse ?? '',
       sourceOfIncome: userData.sourceOfIncome ?? null,
       occupation: userData.occupation ?? null,

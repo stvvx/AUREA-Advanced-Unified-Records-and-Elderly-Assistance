@@ -29,7 +29,7 @@ import { useAuth } from '../context/AuthContext';
 import Toast from '../components/Toast';
 import Constants from 'expo-constants';
 import paterosBoundary from '../constants/pateros-boundary.json';
-import { SENIOR_CATEGORIES } from '../data/seniorCategories';
+import { SENIOR_CATEGORIES, SENIOR_ILLNESSES } from '../data/seniorCategories';
 
 // ---------------------------------------------------------------------------
 // Design tokens
@@ -935,11 +935,17 @@ function ListSkeleton({ rows = 3 }: { rows?: number }) {
 export default function AdminDashboard() {
   const { C, s, dark } = useScreenTheme();
   const [heatCategory, setHeatCategory] = useState(SENIOR_CATEGORIES[0]);
+  const [heatIllness, setHeatIllness] = useState(SENIOR_ILLNESSES[0]);
   const mainScroll = useRef<React.ElementRef<typeof ScrollView>>(null);
   const categoryScroll = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const illnessScroll = useRef<React.ElementRef<typeof ScrollView>>(null);
   const categoryScrollOffset = useRef(0);
+  const illnessScrollOffset = useRef(0);
   const scrollCategories = (direction: number) => {
     categoryScroll.current?.scrollTo({ x: Math.max(0, categoryScrollOffset.current + direction * 240), animated: true });
+  };
+  const scrollIllnesses = (direction: number) => {
+    illnessScroll.current?.scrollTo({ x: Math.max(0, illnessScrollOffset.current + direction * 240), animated: true });
   };
   const { width } = useWindowDimensions();
   const router = useRouter();
@@ -1233,6 +1239,25 @@ export default function AdminDashboard() {
   }, [seniors, heatCategory]);
   const categoryMapHtml = useMemo(() => buildBarangayMapHtml(categoryCounts, true), [categoryCounts]);
   const categoryMappedCount = Object.values(categoryCounts).reduce((sum, count) => sum + count, 0);
+  const illnessCounts = useMemo(() => {
+    const counts = Object.fromEntries(BARANGAYS.map(name => [name, 0]));
+    seniors.forEach(senior => {
+      const illness = String(senior.illness || '').trim();
+      const barangay = normalizeBarangay(senior.address);
+      if (barangay && illness === heatIllness) counts[barangay] += 1;
+    });
+    return counts;
+  }, [seniors, heatIllness]);
+  const illnessMapHtml = useMemo(() => buildBarangayMapHtml(illnessCounts, true, heatIllness.toLowerCase()), [illnessCounts, heatIllness]);
+  const illnessMappedCount = Object.values(illnessCounts).reduce((sum, count) => sum + count, 0);
+  const illnessTotals = useMemo(() => {
+    const totals: Record<string, number> = {};
+    seniors.forEach(senior => {
+      const illness = String(senior.illness || '').trim();
+      if (illness) totals[illness] = (totals[illness] ?? 0) + 1;
+    });
+    return totals;
+  }, [seniors]);
 
   // Total seniors per category, shown as a count on each category chip.
   const categoryTotals = useMemo(() => {
@@ -1629,12 +1654,14 @@ export default function AdminDashboard() {
         {(canViewSeniorMap || isSuperAdmin) && (
           <View style={[s.mapsLayout, width >= 1000 && s.mapsLayoutWide]}>
           <View style={s.mapSection}>
-            <SectionHeader
-              title={isSuperAdmin ? 'Live AUREA members' : 'Where seniors live'}
-              subtitle={isSuperAdmin
-                ? 'Live registered member counts by barangay. Addresses are grouped to protect privacy.'
-                : 'Numbers on the map show registered seniors aged 60+ in each barangay.'}
-            />
+            <View style={s.mapSectionHeader}>
+              <SectionHeader
+                title={isSuperAdmin ? 'Live AUREA members' : 'Where seniors live'}
+                subtitle={isSuperAdmin
+                  ? 'Live registered member counts by barangay. Addresses are grouped to protect privacy.'
+                  : 'Numbers on the map show registered seniors aged 60+ in each barangay.'}
+              />
+            </View>
             <View style={s.mapCard}>
               <View style={s.mapFrame}>
                 {isUsersLoading ? (
@@ -1693,7 +1720,9 @@ export default function AdminDashboard() {
             </View>
           </View>
           {canViewSeniorMap && <View style={s.mapSection}>
-            <SectionHeader title="Senior categories" subtitle="Select a health or mobility category to see its distribution by barangay." />
+            <View style={s.mapSectionHeader}>
+              <SectionHeader title="Senior categories" subtitle="Select a health or mobility category to see its distribution by barangay." />
+            </View>
             <View style={s.mapCard}>
               <View style={s.categoryNavigation}>
               <Pressable onPress={() => scrollCategories(-1)} accessibilityRole="button" accessibilityLabel="Scroll categories left" style={s.categoryArrow}>
@@ -1734,7 +1763,59 @@ export default function AdminDashboard() {
               </View>
               <View style={s.categoryLegend}>
                 <Text style={s.categorySummary}>{heatCategory} · {categoryMappedCount} seniors mapped</Text>
-                {!isUsersLoading && categoryMappedCount === 0 && <Text style={s.sectionSub}>No seniors in this category have a recognized barangay address.</Text>}
+                <View style={s.categoryEmptyHint}>
+                  {!isUsersLoading && categoryMappedCount === 0 && <Text style={s.sectionSub}>No seniors in this category have a recognized barangay address.</Text>}
+                </View>
+                <LinearGradient colors={['#2563eb', '#06b6d4', '#84cc16', '#facc15', '#ef4444']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.categoryGradient} />
+                <View style={s.categoryLegendLabels}><Text style={s.sectionSub}>Fewer seniors</Text><Text style={s.sectionSub}>More seniors</Text></View>
+                <Text style={s.sectionSub}>Counts grouped at approximate barangay locations. Tap a point to view its count.</Text>
+              </View>
+            </View>
+          </View>}
+          {canViewSeniorMap && <View style={s.mapSection}>
+            <View style={s.mapSectionHeader}>
+              <SectionHeader title="Senior illnesses" subtitle="Select a specific illness to see its distribution across barangays." />
+            </View>
+            <View style={s.mapCard}>
+              <View style={s.categoryNavigation}>
+                <Pressable onPress={() => scrollIllnesses(-1)} accessibilityRole="button" accessibilityLabel="Scroll illnesses left" style={s.categoryArrow}>
+                  <Ionicons name="chevron-back" size={20} color={C.primaryDark} />
+                </Pressable>
+                <ScrollView ref={illnessScroll} horizontal showsHorizontalScrollIndicator={false} style={s.categoryScroll}
+                  onScroll={event => { illnessScrollOffset.current = event.nativeEvent.contentOffset.x; }} scrollEventThrottle={16}
+                  contentContainerStyle={s.categoryFilters}>
+                  {SENIOR_ILLNESSES.map(illness => {
+                    const active = heatIllness === illness;
+                    return (
+                      <Pressable key={illness} onPress={() => setHeatIllness(illness)} accessibilityRole="button"
+                        accessibilityState={{ selected: active }} style={[s.categoryFilter, active && s.categoryFilterActive]}>
+                        <Text style={[s.categoryFilterText, active && s.categoryFilterTextActive]}>{illness}</Text>
+                        <View style={[s.categoryCount, active && s.categoryCountActive]}>
+                          <Text style={[s.categoryCountText, active && s.categoryCountTextActive]}>{illnessTotals[illness] ?? 0}</Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+                <Pressable onPress={() => scrollIllnesses(1)} accessibilityRole="button" accessibilityLabel="Scroll illnesses right" style={s.categoryArrow}>
+                  <Ionicons name="chevron-forward" size={20} color={C.primaryDark} />
+                </Pressable>
+              </View>
+              <View style={s.mapFrame}>
+                {isUsersLoading ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /></View>
+                  : <BarangayMap html={illnessMapHtml} title={`${heatIllness} senior distribution in Pateros`} />}
+                {!isUsersLoading && (
+                  <View style={s.mapBadge} pointerEvents="none">
+                    <Ionicons name="medical" size={12} color={C.primary} />
+                    <Text style={s.mapBadgeTxt}>{illnessMappedCount} mapped</Text>
+                  </View>
+                )}
+              </View>
+              <View style={s.categoryLegend}>
+                <Text style={s.categorySummary}>{heatIllness} · {illnessMappedCount} seniors mapped</Text>
+                <View style={s.categoryEmptyHint}>
+                  {!isUsersLoading && illnessMappedCount === 0 && <Text style={s.sectionSub}>No seniors with this illness have a recognized barangay address.</Text>}
+                </View>
                 <LinearGradient colors={['#2563eb', '#06b6d4', '#84cc16', '#facc15', '#ef4444']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.categoryGradient} />
                 <View style={s.categoryLegendLabels}><Text style={s.sectionSub}>Fewer seniors</Text><Text style={s.sectionSub}>More seniors</Text></View>
                 <Text style={s.sectionSub}>Counts grouped at approximate barangay locations. Tap a point to view its count.</Text>
@@ -2463,8 +2544,10 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   categoryCountActive: { backgroundColor: 'rgba(255,255,255,0.2)' },
   categoryCountText: { ...NUM, fontFamily: 'InterBody', fontWeight: '700', fontSize: 12, color: dark ? C.accent : C.primaryDark },
   categoryCountTextActive: { color: C.white },
+  mapSectionHeader: { minHeight: 92 },
   categoryLegend: { padding: 16 },
-  categorySummary: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '600', color: C.ink },
+  categorySummary: { minHeight: 40, fontFamily: 'InterBody', fontSize: 14, lineHeight: 20, fontWeight: '600', color: C.ink },
+  categoryEmptyHint: { minHeight: 38 },
   categoryGradient: { height: 8, borderRadius: 4, marginTop: 12 },
   categoryLegendLabels: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
   mapsLayout: { gap: 20, marginBottom: sp(2) },

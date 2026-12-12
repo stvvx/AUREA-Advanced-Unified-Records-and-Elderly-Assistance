@@ -11,7 +11,7 @@ def with_senior_fields(rows, rest):
     for offset in range(0, len(ids), 100):
         profiles.extend(rest("GET", "seniors", params={
             "user_id": "in.(" + ",".join(ids[offset:offset + 100]) + ")",
-            "select": "user_id,signature,osca_id_number,source_of_income,occupation,spouse",
+            "select": "user_id,signature,osca_id_number,source_of_income,occupation,spouse,illness",
         }) or [])
     by_user = {str(profile["user_id"]): profile for profile in profiles}
     result = []
@@ -21,7 +21,7 @@ def with_senior_fields(rows, rest):
             row = {**row, "digital_signature": profile.get("signature"),
                    "signature": profile.get("signature"), "osca_id_number": profile.get("osca_id_number"),
                    "source_of_income": profile.get("source_of_income"), "occupation": profile.get("occupation"),
-                   "spouse": profile.get("spouse")}
+                   "spouse": profile.get("spouse"), "illness": profile.get("illness")}
         if profile is not None:
             row["osca_id_number"] = format_senior_id(row)
         result.append(row)
