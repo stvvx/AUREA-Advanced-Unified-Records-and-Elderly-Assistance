@@ -16,7 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { API_BASE_URL } from '../services/loloApi';
 import { useAuth } from '../context/AuthContext';
-import { exportBirthdayBenefitsFormPdf, openBirthdayBenefitsFormPreview } from '../services/birthdayBenefitsPdf';
+import { exportBirthdayBenefitsFormPdf } from '../services/birthdayBenefitsPdf';
 
 const C = {
   bg: '#F2F5EF',
@@ -250,15 +250,9 @@ export default function AdminBenefitsScreen() {
     try {
       await exportBirthdayBenefitsFormPdf(application);
     } catch (error) {
-      Alert.alert('Export failed', error instanceof Error ? error.message : 'Could not export this application.');
-    }
-  };
-
-  const previewApplicationInTab = async (application: Application) => {
-    try {
-      await openBirthdayBenefitsFormPreview(application);
-    } catch (error) {
-      Alert.alert('Preview failed', error instanceof Error ? error.message : 'Could not open form preview.');
+      const message = error instanceof Error ? error.message : 'Could not export this application.';
+      if (Platform.OS === 'web' && typeof window !== 'undefined') window.alert(`Export failed: ${message}`);
+      else Alert.alert('Export failed', message);
     }
   };
 
@@ -463,10 +457,6 @@ export default function AdminBenefitsScreen() {
                       <Ionicons name="print-outline" size={16} color={C.primaryDark} />
                       <Text style={styles.exportButtonText}>Print / export PDF</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={[styles.exportButton, styles.exportButtonAlt]} onPress={() => previewApplicationInTab(application)} disabled={busy}>
-                      <Ionicons name="open-outline" size={16} color={C.inkSoft} />
-                      <Text style={[styles.exportButtonText, { color: C.inkSoft }]}>Open form in tab</Text>
-                    </TouchableOpacity>
                   </View>
                 </>
               )}
@@ -609,7 +599,6 @@ const styles = StyleSheet.create({
 
   actionsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, borderTopWidth: 1, borderTopColor: C.line, marginTop: 16, paddingTop: 14 },
   exportButton: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 12, backgroundColor: C.primarySoft, paddingHorizontal: 12, paddingVertical: 9 },
-  exportButtonAlt: { backgroundColor: '#E7EDE8' },
   exportButtonText: { fontFamily: 'InterBody', fontSize: 12, fontWeight: '700', color: C.primaryDark },
 
   busyOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(255,255,255,0.78)', alignItems: 'center', justifyContent: 'center', gap: 6 },

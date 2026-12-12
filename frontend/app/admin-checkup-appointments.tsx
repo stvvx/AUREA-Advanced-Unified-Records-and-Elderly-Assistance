@@ -497,7 +497,7 @@ const ui = StyleSheet.create({
   pressed: { opacity: 0.82, transform: [{ scale: 0.99 }] },
 
   // Layout
-  content: { width: '100%', maxWidth: 820, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 12, paddingBottom: 40, gap: 12 },
+  content: { width: '100%', maxWidth: '100%', alignSelf: 'center', paddingHorizontal: 18, paddingTop: 12, paddingBottom: 40, gap: 12 },
 
   // States
   loading: { alignItems: 'center', gap: 10, paddingVertical: 48 },

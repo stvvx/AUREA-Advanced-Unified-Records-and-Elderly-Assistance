@@ -21,6 +21,14 @@ export type ChatThread = {
   lastSenderRole: string;
   lastSenderName: string;
   unreadCount: number;
+  hasConversation?: boolean;
+};
+
+export type ChatContact = {
+  userId: number;
+  userName: string;
+  avatarUrl?: string | null;
+  contact?: string;
 };
 
 export async function fetchChatMessages(userId: number, token: string): Promise<ChatMessage[]> {
@@ -76,6 +84,15 @@ export async function fetchChatThreads(token: string): Promise<ChatThread[]> {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function fetchChatContacts(token: string): Promise<ChatContact[]> {
+  const res = await fetch(`${API_BASE_URL}/api/chat/contacts`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error('Could not load the senior directory. Please try again.');
+  const data = await res.json();
+  return data.contacts ?? [];
 }
 
 export async function fetchUnreadCount(token: string): Promise<number> {

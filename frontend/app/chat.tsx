@@ -21,9 +21,11 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import {
   fetchChatMessages,
+  fetchChatContacts,
   fetchChatThreads,
   sendChatMessage,
   type ChatMessage,
+  type ChatContact,
   type ChatThread,
 } from '../services/chatApi';
 
@@ -91,6 +93,8 @@ export default function ChatScreen() {
 
   // For Admin: active thread selection
   const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [contacts, setContacts] = useState<ChatContact[]>([]);
+  const [loadingContacts, setLoadingContacts] = useState(false);
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [threadError, setThreadError] = useState(false);
   const threadsInFlight = useRef(false);
@@ -162,6 +166,17 @@ export default function ChatScreen() {
     return () => clearInterval(interval);
   }, [isAdmin, user?.token]);
 
+  useEffect(() => {
+    if (!isAdmin || !user?.token) return;
+    let active = true;
+    setLoadingContacts(true);
+    fetchChatContacts(user.token)
+      .then((data) => { if (active) setContacts(data); })
+      .catch((error) => console.warn('[Chat] Failed to load senior directory:', error))
+      .finally(() => { if (active) setLoadingContacts(false); });
+    return () => { active = false; };
+  }, [isAdmin, user?.token]);
+
   // ── 2. Poll messages for active conversation ──────────────────────────────
   const loadMessages = async () => {
     if (!activeUserId || !user?.token) return;
@@ -226,15 +241,34 @@ export default function ChatScreen() {
 
   // Filtered threads for Admin search
   const filteredThreads = useMemo(() => {
+    const existingById = new Map<number, ChatThread>(
+      threads.map((thread) => [thread.userId, { ...thread, hasConversation: true }])
+    );
+    for (const contact of contacts) {
+      if (!existingById.has(contact.userId)) {
+        existingById.set(contact.userId, {
+          userId: contact.userId,
+          userName: contact.userName,
+          avatarUrl: contact.avatarUrl,
+          contact: contact.contact,
+          lastMessage: '',
+          lastMessageAt: '',
+          lastSenderRole: 'user',
+          lastSenderName: '',
+          unreadCount: 0,
+          hasConversation: false,
+        });
+      }
+    }
     if (!searchQuery.trim()) return threads;
-    const q = searchQuery.toLowerCase();
-    return threads.filter(
+    const q = searchQuery.trim().toLowerCase();
+    return [...existingById.values()].filter(
       (t) =>
         t.userName.toLowerCase().includes(q) ||
-        (t.contact && t.contact.includes(q)) ||
+        (t.contact && t.contact.replace(/[\s()-]/g, '').includes(q.replace(/[\s()-]/g, ''))) ||
         t.lastMessage.toLowerCase().includes(q)
     );
-  }, [threads, searchQuery]);
+  }, [threads, contacts, searchQuery]);
 
   // ── Render Message Item ───────────────────────────────────────────────────
   const renderMessageItem = ({ item }: { item: ChatMessage }) => {
@@ -338,14 +372,16 @@ export default function ChatScreen() {
             <ActivityIndicator size="large" color={C.primary} />
             <Text style={s.loadingText}>Loading conversations...</Text>
           </View>
+        ) : searchQuery.trim() && loadingContacts ? (
+          <View style={s.centerBox}><ActivityIndicator size="large" color={C.primary} /><Text style={s.loadingText}>Searching the senior directory...</Text></View>
         ) : threadError && threads.length === 0 ? null : filteredThreads.length === 0 ? (
           <View style={s.emptyBox}>
             <View style={s.emptyIconCircle}>
-              <Ionicons name="chatbubbles-outline" size={40} color={C.primaryMid} />
+              <Ionicons name={searchQuery.trim() ? 'search-outline' : 'chatbubbles-outline'} size={40} color={C.primaryMid} />
             </View>
-            <Text style={s.emptyTitle}>No Active Inquiries</Text>
+            <Text style={s.emptyTitle}>{searchQuery.trim() ? 'No seniors found' : 'No Active Inquiries'}</Text>
             <Text style={s.emptySubtitle}>
-              When senior citizens send questions or inquiries to OSCA, they will appear here in real-time.
+              {searchQuery.trim() ? 'Try another name or contact number.' : 'When senior citizens send questions or inquiries to OSCA, they will appear here in real-time.'}
             </Text>
           </View>
         ) : (
@@ -377,8 +413,9 @@ export default function ChatScreen() {
                   </View>
 
                   <Text style={[s.threadPreview, thread.unreadCount > 0 && s.threadPreviewUnread]} numberOfLines={2}>
-                    {thread.lastSenderRole !== 'user' ? 'You: ' : ''}
-                    {thread.lastMessage}
+                    {thread.hasConversation === false
+                      ? 'No conversation yet · Select to start'
+                      : `${thread.lastSenderRole !== 'user' ? 'You: ' : ''}${thread.lastMessage}`}
                   </Text>
                 </View>
 

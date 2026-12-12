@@ -186,6 +186,7 @@ export default function CheckupApplication() {
           reference={appointment.id}
           date={appointment.scheduled_at}
           dateLabel="Appointment schedule"
+          showTime
           details={[{ label: 'Health center', value: checkup?.centers.find(center => center.id === appointment.center_id)?.name }]}
           note={appointment.review_note}
         >

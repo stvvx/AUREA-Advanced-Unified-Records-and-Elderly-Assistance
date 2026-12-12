@@ -3307,23 +3307,18 @@ def admin_users():
             result.extend(page)
             if len(page) < 100:
                 break
-        seniors = supabase_rest("GET", "seniors", params={"select": "user_id,is_verified,verified_at,verified_by,illness", "limit": "10000"})
-        senior_map = {str(row["user_id"]): row for row in (seniors or [])}
-        transfers = supabase_rest("GET", "senior_transfer_membership", params={
-            "select": "user_id,transfer_membership,transfer_destination,transferred_at",
-            "order": "transferred_at.desc", "limit": "10000",
+        seniors = supabase_rest("GET", "seniors", params={
+            "select": "user_id,is_verified,verified_at,verified_by,illness,transfer_membership,transfer_destination",
+            "limit": "10000",
         })
-        transfer_map = {}
-        for transfer in transfers or []:
-            transfer_map.setdefault(str(transfer.get("user_id")), transfer)
+        senior_map = {str(row["user_id"]): row for row in (seniors or [])}
         users = []
         for user in result:
             serialized = _serialize_user(user)
             senior = senior_map.get(str(user["id"]), {})
-            transfer = transfer_map.get(str(user["id"]))
             serialized["illness"] = senior.get("illness") or ""
-            serialized["transferMembership"] = bool(transfer and transfer.get("transfer_membership"))
-            serialized["transferDestination"] = str(transfer.get("transfer_destination") or "") if transfer else ""
+            serialized["transferMembership"] = bool(senior.get("transfer_membership"))
+            serialized["transferDestination"] = str(senior.get("transfer_destination") or "")
             serialized["isVerified"] = bool(senior.get("is_verified"))
             serialized["verifiedAt"] = senior.get("verified_at")
             serialized["verifiedBy"] = senior.get("verified_by")
@@ -3356,9 +3351,15 @@ def admin_senior_health_distribution():
             if len(page) < 100:
                 break
         senior_rows = supabase_rest("GET", "seniors", params={
-            "select": "user_id,illness", "limit": "10000",
+            "select": "user_id,illness,address", "limit": "10000",
         }) or []
-        illness_by_user = {str(row.get("user_id")): str(row.get("illness") or "").strip() for row in senior_rows}
+        senior_by_user = {str(row.get("user_id")): row for row in senior_rows}
+
+        def normalize_address(value):
+            normalized = str(value or "").lower()
+            normalized = re.sub(r"\bsta\.?\s+", "santa ", normalized)
+            normalized = re.sub(r"\bsto\.?\s+", "santo ", normalized)
+            return re.sub(r"[^a-z0-9]+", " ", normalized).strip()
 
         now = datetime.now(timezone(timedelta(hours=8))).date()
         category_counts = {}
@@ -3374,13 +3375,18 @@ def admin_senior_health_distribution():
             age = now.year - birth.year - ((now.month, now.day) < (birth.month, birth.day))
             if age < 60:
                 continue
-            address = str(user.get("address") or "").lower().replace(".", " ").replace(",", " ")
-            barangay = next((name for name in barangays if name.lower() in address), None)
+            senior = senior_by_user.get(str(user.get("id")), {})
+            address = normalize_address(user.get("address") or senior.get("address"))
+            padded_address = f" {address} "
+            barangay = next((
+                name for name in barangays
+                if f" {normalize_address(name)} " in padded_address
+            ), None)
             if not barangay:
                 continue
             category = str(user.get("category") or "").strip() or "Not Specified"
             category_counts.setdefault(category, {name: 0 for name in barangays})[barangay] += 1
-            illness = illness_by_user.get(str(user.get("id")), "")
+            illness = str(senior.get("illness") or "").strip()
             if illness:
                 illness_counts.setdefault(illness, {name: 0 for name in barangays})[barangay] += 1
         return jsonify({"categories": category_counts, "illnesses": illness_counts}), 200
@@ -3788,6 +3794,27 @@ def osca_service_feedback():
         rows = supabase_rest("GET", "service_feedback", params={
             "select": "*,users(first_name,last_name,email)",
             "service_key": "neq.system",
+            "order": "created_at.desc",
+            "limit": "1000",
+        })
+        response = jsonify({"feedback": analyze_feedback_sentiment(rows)})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 500
+
+
+@app.route("/api/med/feedback", methods=["GET", "OPTIONS"])
+def medical_checkup_feedback():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, error = require_admin_session({"med admin"})
+    if error:
+        return error
+    try:
+        rows = supabase_rest("GET", "service_feedback", params={
+            "select": "*,users(first_name,last_name,email)",
+            "service_key": "eq.checkup",
             "order": "created_at.desc",
             "limit": "1000",
         })

@@ -597,7 +597,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bg },
 
   /* Header */
-  header: { minHeight: 126, marginHorizontal: 18, marginTop: 18, marginBottom: 2, paddingHorizontal: 22, paddingVertical: 20, borderRadius: 24, backgroundColor: colors.dark, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  header: { minHeight: 126, marginHorizontal: 18, marginTop: 18, marginBottom: 16, paddingHorizontal: 22, paddingVertical: 20, borderRadius: 24, backgroundColor: colors.dark, flexDirection: 'row', alignItems: 'center', gap: 14 },
   headerIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
   headerCopy: { flex: 1 },
   title: { color: colors.white, fontSize: 24, fontWeight: '800' },

@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,6 +18,7 @@ type Feedback = {
   sentiment?: Sentiment;
   sentiment_confidence?: number | null;
   sentiment_method?: 'nlp' | 'fallback';
+  status?: string;
   users?: { first_name?: string; last_name?: string; email?: string } | { first_name?: string; last_name?: string; email?: string }[] | null;
 };
 
@@ -30,6 +31,17 @@ const serviceNames: Record<string, string> = {
   'osca-transfer': 'Certificate of Transfer',
   checkup: 'Check-up',
   movie_center: 'Movie Center',
+};
+const serviceIcons: Record<string, React.ComponentProps<typeof Ionicons>['name']> = {
+  'all': 'apps-outline',
+  birthday_benefits: 'gift-outline',
+  'physical-id': 'card-outline',
+  philhealth: 'shield-checkmark-outline',
+  'financial-assistance': 'cash-outline',
+  'purchase-booklet': 'book-outline',
+  'osca-transfer': 'swap-horizontal-outline',
+  checkup: 'medkit-outline',
+  movie_center: 'film-outline',
 };
 
 function seniorName(entry: Feedback) {
@@ -77,13 +89,14 @@ function sentimentStyle(sentiment: Sentiment) {
   return { backgroundColor: '#E6F0F7', color: '#245877', icon: 'remove-circle' as const };
 }
 
-export default function OscaFeedbackScreen() {
+export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnly?: boolean }) {
   const { user } = useAuth();
   const [feedback, setFeedback] = useState<Feedback[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('all');
   const [refresh, setRefresh] = useState(0);
+  const [selectedFeedback, setSelectedFeedback] = useState<Feedback | null>(null);
 
   useFocusEffect(useCallback(() => {
     if (!user?.token) {
@@ -94,7 +107,7 @@ export default function OscaFeedbackScreen() {
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    fetch(`${API_BASE_URL}/api/osca/feedback`, {
+    fetch(`${API_BASE_URL}${medicalOnly ? '/api/med/feedback' : '/api/osca/feedback'}`, {
       headers: { Authorization: `Bearer ${user.token}` }, signal: controller.signal,
     })
       .then(async (response) => {
@@ -108,7 +121,7 @@ export default function OscaFeedbackScreen() {
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [user?.token, refresh]));
+  }, [user?.token, refresh, medicalOnly]));
 
   const serviceFilters = useMemo(() => [...new Set(feedback.map((item) => item.service_key))], [feedback]);
   const visibleFeedback = useMemo(
@@ -123,11 +136,11 @@ export default function OscaFeedbackScreen() {
     <SafeAreaView style={s.screen}>
       <View style={s.main}>
         <View style={s.topbar}>
-          <View style={s.headingIcon}><Ionicons name="chatbox-ellipses-outline" size={21} color="#F6D17A" /></View>
+          <View style={s.headingIcon}><Ionicons name={medicalOnly ? 'medkit-outline' : 'chatbox-ellipses-outline'} size={21} color="#F6D17A" /></View>
           <View style={s.headingText}>
-            <Text style={s.eyebrow}>OSCA SERVICES</Text>
-            <Text style={s.title}>Senior feedback</Text>
-            <Text style={s.subtitle}>Feedback mula sa mga application at serbisyo</Text>
+            <Text style={s.eyebrow}>{medicalOnly ? 'MEDICAL SERVICES' : 'OSCA SERVICES'}</Text>
+            <Text style={s.title}>{medicalOnly ? 'Check-up feedback' : 'Senior feedback'}</Text>
+            <Text style={s.subtitle}>{medicalOnly ? 'Resident feedback para sa check-up appointments' : 'Feedback mula sa mga application at serbisyo'}</Text>
           </View>
           <Pressable onPress={() => setRefresh((value) => value + 1)} style={s.iconButton} accessibilityRole="button" accessibilityLabel="Refresh feedback">
             <Ionicons name="refresh" size={20} color="#FFFFFF" />
@@ -140,16 +153,17 @@ export default function OscaFeedbackScreen() {
             <View style={s.metricCard}><Text style={s.metricValue}>{averageRating}<Text style={s.metricSuffix}> / 5</Text></Text><Text style={s.metricLabel}>Average rating</Text></View>
           </View>
 
-          <View style={s.filterPanel}>
+          {!medicalOnly && <View style={s.filterPanel}>
             <Text style={s.filterTitle}>Filter by service</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filters}>
               {[{ key: 'all', label: 'All services' }, ...serviceFilters.map((key) => ({ key, label: serviceNames[key] || key }))].map((item) => (
-                <Pressable key={item.key} onPress={() => setFilter(item.key)} style={[s.filterChip, filter === item.key && s.filterChipActive]} accessibilityRole="button" accessibilityState={{ selected: filter === item.key }}>
+                <Pressable key={item.key} onPress={() => setFilter(item.key)} style={[s.filterChip, s.filterChipWithIcon, filter === item.key && s.filterChipActive]} accessibilityRole="button" accessibilityState={{ selected: filter === item.key }}>
+                  <Ionicons name={serviceIcons[item.key] || 'apps-outline'} size={16} color={filter === item.key ? '#FFFFFF' : '#1F5C3E'} />
                   <Text style={[s.filterText, filter === item.key && s.filterTextActive]}>{item.label}</Text>
                 </Pressable>
               ))}
             </ScrollView>
-          </View>
+          </View>}
 
           {loading ? (
             <View style={s.stateCard}><ActivityIndicator color="#1F5C3E" /><Text style={s.stateText}>Kinukuha ang feedback...</Text></View>
@@ -192,12 +206,58 @@ export default function OscaFeedbackScreen() {
                     <Text style={s.date}>{formatDate(item.created_at)}</Text>
                     {!!item.service_record_id && <Text style={s.reference} numberOfLines={1}>Ref: {item.service_record_id}</Text>}
                   </View>
+                  <Pressable onPress={() => setSelectedFeedback(item)} style={s.detailsButton} accessibilityRole="button" accessibilityLabel={`View feedback details from ${seniorName(item)}`}>
+                    <Text style={s.detailsButtonText}>View details</Text>
+                    <Ionicons name="arrow-forward" size={15} color="#1F5C3E" />
+                  </Pressable>
                 </View>
               ))}
             </View>
           )}
         </ScrollView>
       </View>
+      <Modal visible={!!selectedFeedback} transparent animationType="fade" onRequestClose={() => setSelectedFeedback(null)}>
+        {selectedFeedback && (() => {
+          const sentiment = analyzeSentiment(selectedFeedback);
+          const tone = sentimentStyle(sentiment);
+          const service = serviceNames[selectedFeedback.service_key] || selectedFeedback.service_key;
+          const rating = Math.max(0, Math.min(5, Math.round(Number(selectedFeedback.rating) || 0)));
+          return <View style={s.modalBackdrop}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setSelectedFeedback(null)} accessibilityRole="button" accessibilityLabel="Close report details" />
+            <View style={s.detailModal}>
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.detailContent}>
+                <View style={s.detailHeader}>
+                  <Text style={s.detailTitle}>Report details</Text>
+                  <Pressable onPress={() => setSelectedFeedback(null)} style={s.closeButton} accessibilityRole="button" accessibilityLabel="Close report details">
+                    <Ionicons name="close" size={22} color="#132018" />
+                  </Pressable>
+                </View>
+                <View style={s.badgeRow}>
+                  <View style={[s.detailBadge, s.feedbackBadge]}><Text style={[s.detailBadgeText, { color: '#1F5C3E' }]}>Feedback</Text></View>
+                  <View style={[s.detailBadge, s.submittedBadge]}><Text style={[s.detailBadgeText, { color: '#7E5417' }]}>{selectedFeedback.status || 'Submitted'}</Text></View>
+                </View>
+                <Text style={s.detailSubject}>{service} feedback</Text>
+                <View style={s.detailSentimentRow}>
+                  <Text style={s.detailMuted}>Sentiment analysis · {selectedFeedback.sentiment_method === 'nlp' ? 'NLP' : 'Fallback'}</Text>
+                  <View style={[s.sentimentPill, { backgroundColor: tone.backgroundColor }]}>
+                    <Ionicons name={tone.icon} size={14} color={tone.color} />
+                    <Text style={[s.sentimentText, { color: tone.color }]}>
+                      {sentiment}{typeof selectedFeedback.sentiment_confidence === 'number' ? ` · ${Math.round(selectedFeedback.sentiment_confidence * 100)}%` : ''}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={s.detailRating}>{'★'.repeat(rating)}{'☆'.repeat(5 - rating)} · {Number(selectedFeedback.rating) || 0}/5</Text>
+                <Text style={s.detailComment}>{selectedFeedback.comments || 'No comment provided.'}</Text>
+                <View style={s.detailRows}>
+                  <View style={s.detailRow}><Ionicons name="apps-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Service: {selectedFeedback.service_key}</Text></View>
+                  {!!selectedFeedback.service_record_id && <View style={s.detailRow}><Ionicons name="document-text-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Record: {selectedFeedback.service_record_id}</Text></View>}
+                  <View style={s.detailRow}><Ionicons name="time-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Submitted {formatDate(selectedFeedback.created_at)}</Text></View>
+                </View>
+              </ScrollView>
+            </View>
+          </View>;
+        })()}
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -222,6 +282,7 @@ const s = StyleSheet.create({
   filterTitle: { color: '#17261E', fontSize: 14, fontWeight: '700' },
   filters: { gap: 8, paddingRight: 8 },
   filterChip: { borderWidth: 1, borderColor: '#D3DDD6', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: '#FFFFFF' },
+  filterChipWithIcon: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   filterChipActive: { backgroundColor: '#1F5C3E', borderColor: '#1F5C3E' },
   filterText: { color: '#41564A', fontSize: 12, fontWeight: '600' },
   filterTextActive: { color: '#FFFFFF' },
@@ -242,6 +303,27 @@ const s = StyleSheet.create({
   cardFooter: { borderTopWidth: 1, borderTopColor: '#E4EAE0', paddingTop: 9, flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
   date: { color: '#71857A', fontSize: 11, flex: 1 },
   reference: { color: '#71857A', fontSize: 10, maxWidth: '48%' },
+  detailsButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, alignSelf: 'flex-end', borderRadius: 11, borderWidth: 1, borderColor: '#C9DED0', paddingHorizontal: 13, backgroundColor: '#F5F8F4' },
+  detailsButtonText: { color: '#1F5C3E', fontSize: 12, fontWeight: '700' },
+  modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.45)' },
+  detailModal: { width: '100%', maxWidth: 700, maxHeight: '90%', borderRadius: 26, padding: 24, backgroundColor: '#FFFFFF', overflow: 'hidden' },
+  detailContent: { gap: 14 },
+  detailHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  detailTitle: { color: '#132018', fontSize: 22, fontWeight: '800' },
+  closeButton: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  detailBadge: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
+  feedbackBadge: { backgroundColor: '#E0F2E7' },
+  submittedBadge: { backgroundColor: '#FCF1DB' },
+  detailBadgeText: { fontSize: 12, fontWeight: '700' },
+  detailSubject: { color: '#132018', fontSize: 17, fontWeight: '700' },
+  detailSentimentRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  detailMuted: { color: '#71857A', fontSize: 13 },
+  detailRating: { color: '#8D5B0C', fontSize: 16, fontWeight: '700' },
+  detailComment: { color: '#17261E', fontSize: 15, lineHeight: 22 },
+  detailRows: { gap: 10 },
+  detailRow: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 13, paddingHorizontal: 14, backgroundColor: '#F3F7F3' },
+  detailRowText: { color: '#41564A', fontSize: 13, flex: 1 },
   stateCard: { minHeight: 150, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D3DDD6', borderRadius: 16 },
   emptyTitle: { color: '#17261E', fontSize: 16, fontWeight: '700' },
   stateText: { color: '#566A5E', fontSize: 13, textAlign: 'center', lineHeight: 20 },

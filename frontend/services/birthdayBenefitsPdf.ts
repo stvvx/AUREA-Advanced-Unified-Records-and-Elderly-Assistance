@@ -1,9 +1,11 @@
 import { formatSeniorId } from '../lib/seniorId';
-import { Platform } from 'react-native';
+import { Image as NativeImage, Platform } from 'react-native';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
+import { Asset } from 'expo-asset';
 import { File, Paths } from 'expo-file-system';
 import { BAGONG_PILIPINAS_LOGO_BASE64, NCSC_LOGO_BASE64 } from '../assets/pdfLogos';
+import { create as createQr } from 'qrcode';
 
 export type BirthdayBenefitApplicationPdfData = {
   id?: string;
@@ -58,6 +60,7 @@ export type BirthdayBenefitApplicationPdfData = {
     gender?: string;
     civilStatus?: string;
     address?: string;
+    createdAt?: string;
     children?: Array<{ id?: string; name: string; dob?: string }>;
     avatarUrl?: string;
     oscaIdNumber?: string;
@@ -93,6 +96,16 @@ function renderApplicantSignature(value?: string | null): string {
     return `<div class="applicant-signature"><img src="${escapeHtml(value)}" alt="Applicant digital signature" /></div>`;
   }
   return '';
+}
+
+function renderQrSvg(value: string): string {
+  const { modules } = createQr(value, { errorCorrectionLevel: 'H' });
+  const { size, data: cells } = modules;
+  let path = '';
+  for (let index = 0; index < cells.length; index += 1) {
+    if (cells[index]) path += `M${index % size} ${Math.floor(index / size)}h1v1h-1z`;
+  }
+  return `<svg class="digital-id-qr" xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 ${size + 8} ${size + 8}" role="img" aria-label="Senior ID QR code"><rect x="-4" y="-4" width="${size + 8}" height="${size + 8}" fill="#fff"/><path d="${path}" fill="#0D3820"/></svg>`;
 }
 
 function formatDate(dateStr?: string | null): string {
@@ -455,6 +468,97 @@ export function generateBirthdayBenefitsFormHtml(data: BirthdayBenefitApplicatio
   const applicantPhotoHtml = data.id_picture_url || data.applicant?.avatarUrl
     ? `<img src="${escapeHtml(data.id_picture_url || data.applicant?.avatarUrl)}" class="id-photo-img" alt="2X2 ID Picture" />`
     : `<div class="id-photo-placeholder">“2X2 ID Picture”</div>`;
+  const digitalIdAddress = data.applicant?.address || data.residential_address || data.permanent_address_philippines || 'ADDRESS NOT PROVIDED';
+  const digitalIdGender = data.applicant?.gender || 'N/A';
+  const digitalIdIssued = formatDate(data.applicant?.createdAt || data.created_at) || 'N/A';
+  const resolvePrintAsset = (source: number) => {
+    if (Platform.OS === 'web') return Asset.fromModule(source).uri;
+    return NativeImage.resolveAssetSource?.(source)?.uri || Asset.fromModule(source).uri;
+  };
+  const paterosSealUri = resolvePrintAsset(require('../assets/images/image copy 2.png'));
+  const chairSignatureUri = resolvePrintAsset(require('../assets/images/image copy.png'));
+  const mayorSignatureUri = resolvePrintAsset(require('../assets/images/image.png'));
+  const digitalIdQrPayload = [
+    'PATEROS SENIOR CITIZEN ID',
+    'ID STATUS: VALID',
+    `ID No.: ${oscaId}`,
+    `Name: ${applicantFullName}`,
+    `Date of birth: ${dobFormatted || 'N/A'}`,
+    `Sex: ${digitalIdGender}`,
+    `Address: ${digitalIdAddress}`,
+    `Date issued: ${digitalIdIssued}`,
+    'Issuer: OSCA, Municipality of Pateros',
+  ].join('\n');
+  const digitalIdHtml = `
+    <div class="digital-id-card">
+      <div class="digital-id-header">
+        <img class="digital-id-seal" src="${escapeHtml(paterosSealUri)}" alt="Municipality of Pateros seal" />
+        <div><span>REPUBLIC OF THE PHILIPPINES</span><strong>MUNICIPALITY OF PATEROS</strong><b>OFFICE OF THE SENIOR CITIZENS AFFAIRS</b></div>
+        <div class="digital-id-stamp"><b>PATEROS</b><svg viewBox="0 0 80 62" role="img" aria-label="Senior citizens"><rect width="80" height="62" fill="#F8FAFC"/><circle cx="29" cy="26" r="12" fill="#F4D2B8"/><circle cx="53" cy="26" r="12" fill="#F4D2B8"/><path d="M17 22q12-20 24 0M41 21q12-19 24 0" fill="#E5E7EB"/><circle cx="25" cy="27" r="4" fill="none" stroke="#334155" stroke-width="2"/><circle cx="33" cy="27" r="4" fill="none" stroke="#334155" stroke-width="2"/><path d="M29 27h1m-8 18q7 7 14 0m6-18h1m4 0h8m-13 0h1m-6 18q7 7 14 0M11 62q1-19 18-19t18 19m-5 0q1-19 18-19t18 19" fill="#D7E4DD" stroke="#475569" stroke-width="1.4"/></svg></div>
+      </div>
+      <div class="digital-id-main">
+        <div class="digital-id-photo">${applicantPhotoHtml}</div>
+        <div class="digital-id-details">
+          <strong class="digital-id-name">${escapeHtml(applicantFullName)}</strong>
+          <div class="digital-id-address">${escapeHtml(digitalIdAddress)}</div>
+          <div>Date of Birth: ${escapeHtml(dobFormatted || 'N/A')}</div>
+          <div>${escapeHtml(digitalIdGender)}</div>
+        </div>
+        ${renderQrSvg(digitalIdQrPayload)}
+      </div>
+      <div class="digital-id-bottom">
+        <div><strong>NO. ${escapeHtml(oscaId)}</strong><span>Date Issued: ${escapeHtml(digitalIdIssued)}</span></div>
+        <div class="digital-id-signature">${renderApplicantSignature(data.applicant?.digitalSignature || data.applicant?.signature || data.applicant_signature)}<span>SIGNATURE/THUMBMARK</span></div>
+      </div>
+      <div class="digital-id-footer">THIS CARD IS NON-TRANSFERABLE AND VALID ANYWHERE IN THE PHILIPPINES</div>
+    </div>`;
+  const digitalIdBackHtml = `
+    <div class="digital-id-card digital-id-back">
+      <img class="digital-id-back-seal" src="${escapeHtml(paterosSealUri)}" alt="" />
+      <div class="digital-id-back-title">BENEFITS AND PRIVILEGES UNDER REPUBLIC ACT NO. 9257</div>
+      <ul class="digital-id-benefits">
+        <li>Free medical and dental, diagnosis and laboratory services in all government facilities.</li>
+        <li>20% discount in purchase of branded/unbranded generic medicines.</li>
+        <li>20% discount in hotels, restaurants, recreation centers, etc.</li>
+        <li>20% discount in theaters, cinema houses and concert halls, etc.</li>
+        <li>20% discount on medical and dental services, diagnostic and laboratory fees in private facilities.</li>
+        <li>20% discount in fare for domestic air, sea travel and public land transportation.</li>
+      </ul>
+      <div class="digital-id-legal"><b>Only for the exclusive use of Senior Citizens;</b><br>abuse of privileges is punishable by law<br><b>Persons and Corporations violating RA 9257 shall be penalized</b></div>
+      <div class="digital-id-signatories">
+        <div><img src="${escapeHtml(chairSignatureUri)}" alt="OSCA Chairman signature" /><b>NORA R. MACINAS</b><span>OSCA-CHAIRMAN</span></div>
+        <div><img src="${escapeHtml(mayorSignatureUri)}" alt="Mayor signature" /><b>GERALD S. GERMAN</b><span>MAYOR</span></div>
+      </div>
+    </div>`;
+
+  const requirementAttachments = [
+    { title: 'Birth certificate', url: data.birth_certificate_url },
+    { title: 'Valid ID', url: data.valid_id_url },
+    { title: '2 x 2 ID picture', url: data.id_picture_url || data.applicant?.avatarUrl },
+    { title: 'Full-body picture', url: data.full_body_picture_url },
+  ];
+  const pageCount = 4 + requirementAttachments.length;
+  const attachmentPages = requirementAttachments.map(({ title, url }, index) => {
+    const isDigitalId = title === 'Valid ID';
+    const content = isDigitalId
+      ? `<div class="digital-id-faces">${digitalIdHtml}${digitalIdBackHtml}</div>`
+      : url
+      ? /\.pdf(?:[?#]|$)/i.test(url)
+        ? `<iframe class="requirement-pdf" src="${escapeHtml(url)}" title="${escapeHtml(title)}" onload="this.dataset.loaded='true'"></iframe>`
+        : `<img class="requirement-image" src="${escapeHtml(url)}" alt="${escapeHtml(title)}" />`
+      : '<div class="requirement-missing">No document was attached for this requirement.</div>';
+    return `
+      <div class="page attachment-page">
+        ${isDigitalId ? '' : renderHeader('Annex "A"')}
+        ${isDigitalId ? '' : `<div class="section-banner">SUBMITTED REQUIREMENT - ${escapeHtml(title.toUpperCase())}</div>`}
+        <div class="requirement-attachment-content${isDigitalId ? ' digital-id-content' : ''}">${content}</div>
+        <div class="page-footer">
+          <div></div>
+          <div style="text-align: center;">Page ${5 + index} of ${pageCount}</div>
+          <div></div>
+        </div>
+      </div>`;
+  }).join('');
 
   return `<!doctype html>
 <html lang="en">
@@ -463,7 +567,7 @@ export function generateBirthdayBenefitsFormHtml(data: BirthdayBenefitApplicatio
   <title>Annex A - NCSC Application Form</title>
   <style>
     @page {
-      size: Letter portrait;
+      size: A4 portrait;
       margin: 8mm 10mm;
     }
 
@@ -485,7 +589,7 @@ export function generateBirthdayBenefitsFormHtml(data: BirthdayBenefitApplicatio
 
     .page {
       width: 100%;
-      min-height: 262mm;
+      min-height: 278mm;
       page-break-after: always;
       break-after: page;
       position: relative;
@@ -1056,6 +1160,78 @@ export function generateBirthdayBenefitsFormHtml(data: BirthdayBenefitApplicatio
     .form-table tr, .req-table tr { break-inside: avoid; }
     .page-1 .cell-value { min-height: 21px; }
     .page-1 .form-table > tbody > tr > td { padding-top: 7px; padding-bottom: 7px; }
+    .attachment-page { min-height: 278mm; }
+    .digital-id-faces { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4mm; }
+    .digital-id-card {
+      width: 174mm;
+      height: 108mm;
+      max-width: 100%;
+      padding: 3mm;
+      border: 1px solid #B6C1C4;
+      border-radius: 2mm;
+      background: #fff;
+      color: #111827;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      position: relative;
+      font-family: Arial, Helvetica, sans-serif;
+    }
+    .digital-id-header { height: 19mm; display: grid; grid-template-columns: 20mm 1fr 23mm; align-items: center; gap: 2mm; text-align: center; z-index: 1; }
+    .digital-id-seal { width: 19mm; height: 19mm; object-fit: contain; }
+    .digital-id-header > div:nth-child(2) { display: flex; flex-direction: column; gap: .4mm; font-family: Georgia, serif; line-height: 1.05; }
+    .digital-id-header > div:nth-child(2) span { font-size: 8pt; }
+    .digital-id-header > div:nth-child(2) strong { font-size: 10pt; }
+    .digital-id-header > div:nth-child(2) b { font-family: Arial, sans-serif; font-size: 9.5pt; letter-spacing: .1px; }
+    .digital-id-stamp { height: 19mm; border: 1px solid #991B1B; display: flex; flex-direction: column; overflow: hidden; background: #fff; }
+    .digital-id-stamp > b { background: #1E3A8A; color: #fff; font-size: 6.5pt; letter-spacing: 1.5px; padding: .6mm; }
+    .digital-id-stamp svg { width: 100%; flex: 1; }
+    .digital-id-label { color: #111827; font-size: 7pt; font-weight: bold; text-align: center; z-index: 1; }
+    .digital-id-main { display: grid; grid-template-columns: 39mm 1fr 21mm; gap: 3mm; align-items: center; flex: 1; z-index: 1; }
+    .digital-id-photo { width: 37mm; height: 48mm; border: 1px solid #111; background: #fff; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    .digital-id-photo .id-photo-placeholder { font-size: 7pt; }
+    .digital-id-details { display: flex; flex-direction: column; gap: 1mm; font-size: 10pt; line-height: 1.15; overflow-wrap: anywhere; }
+    .digital-id-name { font-size: 15pt; font-weight: 800; }
+    .digital-id-address { font-size: 12pt; }
+    .digital-id-qr { width: 19mm; height: 19mm; }
+    .digital-id-bottom { display: flex; justify-content: space-between; align-items: flex-end; padding-top: 1mm; z-index: 1; }
+    .digital-id-bottom > div:first-child { display: flex; flex-direction: column; gap: .5mm; }
+    .digital-id-bottom span { font-size: 8pt; font-weight: bold; }
+    .digital-id-bottom strong { color: #145A32; font-size: 13pt; letter-spacing: .5px; }
+    .digital-id-signature { width: 65mm; min-height: 12mm; text-align: center; border-bottom: 1px solid #111; }
+    .digital-id-signature .applicant-signature { height: 9mm; margin: 0 auto; }
+    .digital-id-signature .applicant-signature img { width: 55mm; height: 9mm; }
+    .digital-id-signature .applicant-signature svg { width: 55mm; height: 9mm; }
+    .digital-id-signature span { display: block; font-size: 7.5pt; }
+    .digital-id-footer { margin: 0 -3mm -3mm; padding: 1mm; text-align: center; color: #fff; background: #1B5E20; font-size: 7pt; font-weight: bold; }
+    .digital-id-card::before, .digital-id-card::after { content: ''; position: absolute; width: 28mm; height: 25mm; z-index: 0; opacity: .75; }
+    .digital-id-card::before { left: -1mm; bottom: -1mm; background: linear-gradient(45deg, #1B5E20 0 45%, #4CAF50 45% 62%, transparent 62%); }
+    .digital-id-card::after { right: -1mm; top: -1mm; background: linear-gradient(225deg, #F9A825 0 35%, #EAB308 35% 52%, transparent 52%); }
+    .digital-id-back { background: #FAFCF8; padding: 4mm; }
+    .digital-id-back-seal { position: absolute; width: 58mm; height: 58mm; object-fit: contain; left: 50%; top: 50%; transform: translate(-50%, -50%); opacity: .08; }
+    .digital-id-back-title { position: relative; z-index: 1; text-align: center; font-size: 10pt; font-weight: 800; }
+    .digital-id-benefits { position: relative; z-index: 1; margin: 1mm 0; padding-left: 4mm; font-size: 7.3pt; line-height: 1.15; }
+    .digital-id-benefits li { margin: .4mm 0; }
+    .digital-id-legal { position: relative; z-index: 1; text-align: center; font-size: 7pt; line-height: 1.2; }
+    .digital-id-signatories { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: flex-end; margin-top: auto; }
+    .digital-id-signatories > div { width: 58mm; display: flex; flex-direction: column; align-items: center; text-align: center; font-size: 7pt; }
+    .digital-id-signatories img { height: 12mm; max-width: 52mm; object-fit: contain; }
+    .digital-id-signatories b { font-size: 8pt; }
+    .digital-id-signatories span { font-weight: bold; }
+    .requirement-attachment-content {
+      height: 230mm;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      padding: 5mm;
+      border: 1px solid #000;
+    }
+    .digital-id-content { height: 260mm; border: 0; }
+    .requirement-image { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .requirement-pdf { width: 100%; height: 100%; border: 0; }
+    .requirement-missing { color: #555; font-style: italic; }
     .page-2 .certification-text, .page-2 .privacy-text { line-height: 1.45; }
     .findings-box { min-height: 170px; }
     .applicant-signature { height: 54px; text-align: center; margin: 0 auto 2px; }
@@ -1229,7 +1405,7 @@ export function generateBirthdayBenefitsFormHtml(data: BirthdayBenefitApplicatio
     </table>
 
     <div class="page-footer">
-      <div class="page-footer-center">Page 1 of 4</div>
+      <div class="page-footer-center">Page 1 of ${pageCount}</div>
     </div>
   </div>
 
@@ -1361,7 +1537,7 @@ export function generateBirthdayBenefitsFormHtml(data: BirthdayBenefitApplicatio
     </table>
 
     <div class="page-footer">
-      <div class="page-footer-center">Page 2 of 4</div>
+      <div class="page-footer-center">Page 2 of ${pageCount}</div>
     </div>
   </div>
 
@@ -1465,7 +1641,7 @@ export function generateBirthdayBenefitsFormHtml(data: BirthdayBenefitApplicatio
 
     <div class="page-footer">
       <div></div>
-      <div style="text-align: center;">Page 3 of 4</div>
+      <div style="text-align: center;">Page 3 of ${pageCount}</div>
       <div>01.31.2025</div>
     </div>
   </div>
@@ -1589,55 +1765,44 @@ export function generateBirthdayBenefitsFormHtml(data: BirthdayBenefitApplicatio
 
     <div class="page-footer">
       <div></div>
-      <div style="text-align: center;">Page 4 of 4</div>
+      <div style="text-align: center;">Page 4 of ${pageCount}</div>
       <div>01.31.2025</div>
     </div>
   </div>
+
+  <!-- One A4 page for each application requirement document. -->
+  ${attachmentPages}
 
 </body>
 </html>`;
 }
 
-export async function openBirthdayBenefitsFormPreview(data: BirthdayBenefitApplicationPdfData): Promise<void> {
-  const html = generateBirthdayBenefitsFormHtml(data);
-  if (Platform.OS !== 'web') {
-    await Print.printAsync({ html });
-    return;
-  }
-  if (typeof window !== 'undefined' && typeof window.open === 'function') {
-    const win = window.open('', '_blank');
-    if (win) {
-      win.document.open();
-      win.document.write(html);
-      win.document.close();
-      win.focus();
-    }
-  }
+async function waitForPrintAssets(doc: Document): Promise<void> {
+  const images = Array.from(doc.images).map((image) => image.complete
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => {
+        image.addEventListener('load', () => resolve(), { once: true });
+        image.addEventListener('error', () => resolve(), { once: true });
+      }));
+  const frames = Array.from(doc.querySelectorAll('iframe')).map((frame) =>
+    frame.dataset.loaded === 'true' ? Promise.resolve() : new Promise<void>((resolve) => {
+      frame.addEventListener('load', () => resolve(), { once: true });
+      frame.addEventListener('error', () => resolve(), { once: true });
+    })
+  );
+  await Promise.race([
+    Promise.all([...images, ...frames]),
+    new Promise<void>((resolve) => setTimeout(resolve, 10000)),
+  ]);
+  await new Promise<void>((resolve) => setTimeout(resolve, 300));
 }
 
-export async function exportBirthdayBenefitsFormPdf(
-  data: BirthdayBenefitApplicationPdfData,
-  options?: { openInNewTab?: boolean }
-): Promise<void> {
-  const html = generateBirthdayBenefitsFormHtml(data);
-
+export async function exportBirthdayBenefitsFormPdf(data: BirthdayBenefitApplicationPdfData): Promise<void> {
   if (Platform.OS === 'web') {
-    if (options?.openInNewTab) {
-      const win = window.open('', '_blank');
-      if (win) {
-        win.document.open();
-        win.document.write(html);
-        win.document.close();
-        setTimeout(() => {
-          win.focus();
-          win.print();
-        }, 400);
-        return;
-      }
-    }
+    const html = generateBirthdayBenefitsFormHtml(data);
 
-    // On Web, expo-print's Print.printAsync completely ignores html and just calls window.print()
-    // on the current screen. To properly print the generated document, we use an invisible iframe.
+    // Print in an invisible frame so this action opens the browser print dialog,
+    // not a separate application-form tab.
     const iframe = document.createElement('iframe');
     iframe.setAttribute(
       'style',
@@ -1647,17 +1812,8 @@ export async function exportBirthdayBenefitsFormPdf(
 
     const doc = iframe.contentWindow?.document || iframe.contentDocument;
     if (!doc || !iframe.contentWindow) {
-      const win = window.open('', '_blank');
-      if (win) {
-        win.document.open();
-        win.document.write(html);
-        win.document.close();
-        setTimeout(() => {
-          win.focus();
-          win.print();
-        }, 400);
-      }
-      return;
+      iframe.remove();
+      throw new Error('Could not prepare the PDF for printing. Please try again.');
     }
 
     doc.open();
@@ -1665,24 +1821,16 @@ export async function exportBirthdayBenefitsFormPdf(
     doc.close();
 
     let finished = false;
-    const triggerPrint = () => {
+    const triggerPrint = async () => {
       if (finished) return;
       finished = true;
       try {
+        await waitForPrintAssets(doc);
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
       } catch (err) {
-        console.warn('Iframe print failed, falling back to popup window', err);
-        const win = window.open('', '_blank');
-        if (win) {
-          win.document.open();
-          win.document.write(html);
-          win.document.close();
-          setTimeout(() => {
-            win.focus();
-            win.print();
-          }, 400);
-        }
+        console.warn('Could not open the print dialog', err);
+        window.alert('Could not open the print dialog. Please try again.');
       } finally {
         setTimeout(() => {
           if (document.body.contains(iframe)) {
@@ -1692,12 +1840,13 @@ export async function exportBirthdayBenefitsFormPdf(
       }
     };
 
-    setTimeout(triggerPrint, 350);
+    setTimeout(() => { void triggerPrint(); }, 350);
     return;
   }
 
   // Native iOS / Android. The printer can return a path outside Expo Go's
   // scoped storage. Write the bytes into our own cache before sharing.
+  const html = generateBirthdayBenefitsFormHtml(data);
   if (!(await Sharing.isAvailableAsync())) {
     await Print.printAsync({ html });
     return;

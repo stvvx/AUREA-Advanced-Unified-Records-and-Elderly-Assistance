@@ -16,7 +16,7 @@ type QueueRecord = {
 const queueCategoryByService: Record<string, string> = {
   birthday: 'birthday', physical: 'physical_id', philhealth: 'philhealth',
   financial_assistance: 'financial_assistance',
-  purchase_booklet: 'purchase_booklet', transfer: 'osca_transfer', checkups: 'checkup',
+  purchase_booklet: 'purchase_booklet', transfer: 'osca_transfer',
   emergency: 'emergency', cinema: 'cinema',
 };
 
@@ -47,7 +47,6 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
     { key: 'financial_assistance', label: 'Financial assistance', icon: 'cash', route: '/osca-financial-assistance' },
     { key: 'purchase_booklet', label: 'Purchase booklet', icon: 'book', route: '/osca-purchase-booklet' },
     { key: 'transfer', label: 'OSCA transfer', icon: 'swap-horizontal', route: '/osca-transfer' },
-    { key: 'checkups', label: 'Checkup appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
     { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
     { key: 'cinema', label: 'Movie center', icon: 'film', route: '/osca-movie-center' },
   ];
@@ -109,6 +108,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
           ...(medicalAdmin ? [
             { key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
             { key: 'checkup-records', label: 'Check-up records', icon: 'documents', route: '/admin-checkup-records' },
+            { key: 'checkup-feedback', label: 'Check-up feedback', icon: 'chatbox-ellipses', route: '/admin-checkup-feedback' },
             { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
           ] : []),
         ]
@@ -214,10 +214,6 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
           </Pressable>
         )}
       </View>
-      {!compact && <View style={styles.search}>
-        <Ionicons name="search" size={15} color="#7A8E83" />
-        <NativeText style={styles.searchText}>Search menu</NativeText>
-      </View>}
       <ScrollView contentContainerStyle={styles.nav} showsVerticalScrollIndicator={false}>
         {items.map((item) => {
           const selected = active === item.key || (!active && item.key === 'Home');
@@ -317,8 +313,6 @@ const styles = StyleSheet.create({
   brandMark: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1F5C3E' },
   brandName: { color: '#0F3323', fontSize: 16, fontWeight: '800', letterSpacing: 1 },
   brandRole: { color: '#71857A', fontSize: 10, marginTop: 1, textTransform: 'uppercase' },
-  search: { height: 38, borderRadius: 10, borderWidth: 1, borderColor: '#E1EADF', alignItems: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 10, marginBottom: 12 },
-  searchText: { color: '#7A8E83', fontSize: 12 },
   nav: { gap: 5, paddingBottom: 12 },
   navItem: { minHeight: 44, borderRadius: 11, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 11 },
   navItemCompact: { width: 44, justifyContent: 'center', paddingHorizontal: 0 },

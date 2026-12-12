@@ -22,13 +22,14 @@ export function ServiceHero({
 }
 
 export function ServiceReceiptCard({
-  title, status, reference, date, dateLabel = 'Submitted', statusLabel, note, details = [], children,
+  title, status, reference, date, dateLabel = 'Submitted', statusLabel, note, details = [], showTime = false, children,
 }: {
   title: string;
   status: string;
   reference?: string | number | null;
   date?: string | null;
   dateLabel?: string;
+  showTime?: boolean;
   statusLabel?: string;
   note?: string | null;
   details?: Detail[];
@@ -61,7 +62,7 @@ export function ServiceReceiptCard({
       {!!date && (
         <View style={s.detailBlock}>
           <Text style={[s.eyebrow, { color: palette.muted }]}>{dateLabel.toUpperCase()}</Text>
-          <Text style={[s.detailValue, { color: palette.ink }]}>{formatDate(date)}</Text>
+          <Text style={[s.detailValue, { color: palette.ink }]}>{formatDate(date, showTime)}</Text>
         </View>
       )}
 
@@ -89,11 +90,12 @@ export function ServiceReceiptCard({
   );
 }
 
-function formatDate(value: string) {
+function formatDate(value: string, showTime = false) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-PH', {
-    timeZone: 'Asia/Manila', year: 'numeric', month: 'long', day: 'numeric',
-  });
+  if (Number.isNaN(date.getTime())) return value;
+  return showTime
+    ? date.toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'long', timeStyle: 'short', hour12: true })
+    : date.toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', year: 'numeric', month: 'long', day: 'numeric' });
 }
 
 const s = StyleSheet.create({

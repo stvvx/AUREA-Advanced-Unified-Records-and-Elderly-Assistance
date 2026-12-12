@@ -83,15 +83,16 @@ const NUM = { fontVariant: ['tabular-nums' as const] };
 
 const ROLE_META: Record<string, { label: string; color: string; icon: string }> = {
   'osca admin':  { label: 'OSCA Admin',  color: '#14503A', icon: 'people'  },
-  'med admin':   { label: 'Med Admin',   color: '#164B6B', icon: 'medkit'  },
-  'health center': { label: 'Health Center', color: '#164B6B', icon: 'medkit' },
+  'med admin':   { label: 'Med Admin',   color: '#14503A', icon: 'medkit'  },
+  'health center': { label: 'Health Center', color: '#14503A', icon: 'medkit' },
   'super admin': { label: 'Super Admin', color: '#5E3508', icon: 'shield'  },
 };
 
 const ROLE_BADGE: Record<string, { bg: string; fg: string }> = {
   'super admin': { bg: '#F3E3CC', fg: '#6D3B00' },
   'osca admin':  { bg: C.primarySoft, fg: C.accent },
-  'med admin':   { bg: '#DCEAF4', fg: '#1A5276' },
+  'med admin':   { bg: C.primarySoft, fg: C.accent },
+  'health center': { bg: C.primarySoft, fg: C.accent },
   admin:         { bg: C.primarySoft, fg: C.accent },
   user:          { bg: '#EEF1EC', fg: C.inkSoft },
 };
@@ -283,10 +284,15 @@ function fullName(person: any) {
 }
 
 function normalizeBarangay(address?: string): string | null {
-  const value = String(address ?? '').toLowerCase().replace(/[.,]/g, ' ');
+  const normalize = (input: string) => input.toLowerCase()
+    .replace(/\bsta\.?\s+/g, 'santa ')
+    .replace(/\bsto\.?\s+/g, 'santo ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  const value = ` ${normalize(String(address ?? ''))} `;
   return BARANGAYS.find((barangay) => {
-    const normalized = barangay.toLowerCase();
-    return value.includes(normalized) || value.includes(`brgy ${normalized}`);
+    const normalized = ` ${normalize(barangay)} `;
+    return value.includes(normalized);
   }) ?? null;
 }
 
@@ -1653,10 +1659,10 @@ export default function AdminDashboard() {
           </Pressable>
         )}
 
-        {role !== 'osca admin' && (
+        {role === 'super admin' && (
           <View style={s.operationsSection}>
             <View style={s.sectionHeading}>
-              <View><Text style={s.operationsTitle}>{role === 'med admin' || role === 'health center' ? 'Medical operations' : 'OSCA operations'}</Text><Text style={s.operationsSub}>{role === 'med admin' || role === 'health center' ? 'Manage health appointments and emergency follow-up' : 'Manage senior services and resident support'}</Text></View>
+              <View><Text style={s.operationsTitle}>OSCA operations</Text><Text style={s.operationsSub}>Manage senior services and resident support</Text></View>
               <Ionicons name="grid-outline" size={20} color={C.primary} />
             </View>
             <View style={s.actionGrid}>

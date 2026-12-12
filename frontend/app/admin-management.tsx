@@ -78,10 +78,17 @@ const TONES: Record<Tone, { fg: string; bg: string }> = {
   neutral: { fg: C.soft, bg: C.line },
 };
 
-const ROLES = ['user', 'senior citizen', 'osca admin', 'med admin', 'health center', 'super admin'] as const;
-const ROLE_FILTERS = ROLES.filter((role) => role !== 'health center');
+const ROLES = ['user', 'senior citizen', 'osca admin', 'med admin', 'super admin'] as const;
+const ROLE_FILTERS = ROLES.filter((role) => role !== 'senior citizen');
 const roleLabel = (role: string) => role === 'osca admin' ? 'OSCA admin' : role.charAt(0).toUpperCase() + role.slice(1);
 const USER_STATUSES = ['Active', 'Inactive', 'Suspended'] as const;
+const STATUS_ICONS: Record<string, IconName> = {
+  All: 'apps-outline', Active: 'checkmark-circle-outline', Inactive: 'pause-circle-outline', Suspended: 'ban-outline',
+};
+const ROLE_ICONS: Record<string, IconName> = {
+  all: 'people-outline', user: 'person-outline', 'senior citizen': 'accessibility-outline',
+  'osca admin': 'shield-checkmark-outline', 'med admin': 'medkit-outline', 'super admin': 'shield-outline',
+};
 const ISSUE_STATUSES = ['open', 'in_progress', 'resolved', 'closed'] as const;
 const DEFAULT_FILTERS: Filters = { query: '', status: 'All', role: 'all' };
 const EMPTY_DATA: Data = { users: [], transactions: [], stats: {}, issues: [], feedback: [], logs: [] };
@@ -225,6 +232,7 @@ export default function AdminManagement() {
   const [category, setCategory] = useState('all');
   const [modal, setModal] = useState<ModalState>(null);
   const [statusConfirmation, setStatusConfirmation] = useState<{ target: AdminUser; nextStatus: 'Active' | 'Inactive' } | null>(null);
+  const [roleConfirmation, setRoleConfirmation] = useState<{ target: AdminUser; nextRole: string } | null>(null);
 
   const patchFilters = (patch: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...patch }));
 
@@ -295,13 +303,15 @@ export default function AdminManagement() {
 
   /* ---------- Actions ---------- */
   const updateUser = async (target: AdminUser, changes: { status?: string; role?: string }) => {
-    if (!token) return;
+    if (!token) return false;
     try {
       const result = await request<{ user: Partial<AdminUser> }>(`/api/admin/users/${target.id}`, token, { method: 'PATCH', body: JSON.stringify(changes) });
       setData((d) => ({ ...d, users: d.users.map((u) => (u.id === target.id ? { ...u, ...result.user } : u)) }));
       if (modal?.kind === 'role') setModal(null);
+      return true;
     } catch (e) {
       Alert.alert('Could not update user', errorText(e, 'Try again.'));
+      return false;
     }
   };
 
@@ -372,15 +382,15 @@ export default function AdminManagement() {
           </View>
 
           <Text style={s.groupLabel}>STATUS</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
-            {['All', ...USER_STATUSES].map((item) => <Chip key={item} label={item} active={filters.status === item} onPress={() => patchFilters({ status: item })} />)}
-          </ScrollView>
+          <View style={s.filterChipGrid}>
+            {['All', ...USER_STATUSES].map((item) => <Chip key={item} icon={STATUS_ICONS[item]} wide label={item} active={filters.status === item} onPress={() => patchFilters({ status: item })} />)}
+          </View>
 
           <Text style={s.groupLabel}>Role</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
-            <Chip label={`All users ${data.users.length}`} active={filters.role === 'all'} onPress={() => patchFilters({ role: 'all' })} />
-            {ROLE_FILTERS.map((role) => <Chip key={role} label={`${roleLabel(role)} ${userStats.roleCounts[role] ?? 0}`} active={filters.role === role} onPress={() => patchFilters({ role })} />)}
-          </ScrollView>
+          <View style={s.filterChipGrid}>
+            <Chip icon={ROLE_ICONS.all} wide label={`All users ${data.users.length}`} active={filters.role === 'all'} onPress={() => patchFilters({ role: 'all' })} />
+            {ROLE_FILTERS.map((role) => <Chip key={role} icon={ROLE_ICONS[role]} wide label={`${roleLabel(role)} ${userStats.roleCounts[role] ?? 0}`} active={filters.role === role} onPress={() => patchFilters({ role })} />)}
+          </View>
 
           <Text style={s.count}>Showing {filteredUsers.length} of {data.users.length} users</Text>
           {filteredUsers.length === 0 && <Empty icon="people-outline" text="No users match your filters." />}
@@ -396,7 +406,13 @@ export default function AdminManagement() {
             <Metric icon="time-outline" value={data.stats.pending ?? 0} label="Pending" tone="warning" />
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
-            {CATEGORY_FILTERS.map(([key, label]) => <Chip key={key} label={`${label} (${key === 'all' ? data.stats.total ?? 0 : data.stats.byCategory?.[key] ?? 0})`} active={category === key} onPress={() => setCategory(key)} />)}
+            {CATEGORY_FILTERS.map(([key, label]) => <Chip
+              key={key}
+              icon={key === 'all' ? 'apps-outline' : categoryOf(key)?.icon}
+              label={`${label} (${key === 'all' ? data.stats.total ?? 0 : data.stats.byCategory?.[key] ?? 0})`}
+              active={category === key}
+              onPress={() => setCategory(key)}
+            />)}
           </ScrollView>
           {filteredTransactions.length === 0 && <Empty icon="receipt-outline" text="No transactions in this category." />}
           {filteredTransactions.map((item, index) => <TransactionCard key={item.id ?? index} item={item} />)}
@@ -491,7 +507,7 @@ export default function AdminManagement() {
             <View style={s.roleOptions}>
               {ROLES.map((role) => {
                 const current = roleOf(modalUser) === role;
-                return <Pressable key={role} onPress={() => void updateUser(modalUser, { role })} style={[s.roleOption, current && s.roleOptionActive]} accessibilityRole="radio" accessibilityState={{ checked: current }}>
+                return <Pressable key={role} onPress={() => { if (!current) setRoleConfirmation({ target: modalUser, nextRole: role }); }} style={[s.roleOption, current && s.roleOptionActive]} accessibilityRole="radio" accessibilityState={{ checked: current }}>
                   {current && <Ionicons name="checkmark" size={14} color="#FFF" />}
                   <Text style={[s.roleOptionText, current && s.roleOptionTextActive]}>{roleLabel(role)}</Text>
                 </Pressable>;
@@ -545,6 +561,33 @@ export default function AdminManagement() {
           </View>
         </View>}
       </Modal>
+      <Modal visible={!!roleConfirmation} transparent animationType="fade" onRequestClose={() => setRoleConfirmation(null)}>
+        {roleConfirmation && <View style={s.backdrop}>
+          <View style={s.confirmDialog}>
+            <Text style={s.modalTitle}>Change user role?</Text>
+            <Text style={s.cardText}>
+              Change {nameOf(roleConfirmation.target)} from {roleLabel(roleOf(roleConfirmation.target))} to {roleLabel(roleConfirmation.nextRole)}?
+            </Text>
+            <View style={s.modalActions}>
+              <Pressable onPress={() => setRoleConfirmation(null)} style={s.cancelButton} accessibilityRole="button">
+                <Text style={s.cancelButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={async () => {
+                  const confirmation = roleConfirmation;
+                  if (!confirmation) return;
+                  const updated = await updateUser(confirmation.target, { role: confirmation.nextRole });
+                  if (updated) setRoleConfirmation(null);
+                }}
+                style={s.button}
+                accessibilityRole="button"
+              >
+                <Text style={s.buttonText}>Confirm role change</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>}
+      </Modal>
     </View>
   );
 }
@@ -556,8 +599,11 @@ function Pill({ label, tone = 'neutral' }: { label: string; tone?: Tone }) {
   return <View style={[s.pill, { backgroundColor: TONES[tone].bg }]}><Text style={[s.pillText, { color: TONES[tone].fg }]}>{label}</Text></View>;
 }
 
-function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
-  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: active }} style={[s.chip, active && s.chipActive]}><Text style={[s.chipText, active && s.chipTextActive]}>{label}</Text></Pressable>;
+function Chip({ label, active, onPress, icon, wide = false }: { label: string; active: boolean; onPress: () => void; icon?: IconName; wide?: boolean }) {
+  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: active }} style={[s.chip, wide && s.chipWide, icon && s.chipWithIcon, active && s.chipActive]}>
+    {icon && <Ionicons name={icon} size={16} color={active ? '#FFFFFF' : C.primary} />}
+    <Text style={[s.chipText, active && s.chipTextActive]}>{label}</Text>
+  </Pressable>;
 }
 
 function Metric({ value, label, icon, tone = 'neutral' }: { value: number; label: string; icon: IconName; tone?: Tone }) {
@@ -656,7 +702,7 @@ const s = StyleSheet.create({
   title: { fontSize: 27, fontWeight: '800', color: '#FFF', marginTop: 3 },
   subtitle: { fontSize: 13, color: 'rgba(255,255,255,0.78)', marginTop: 3 },
 
-  content: { width: '100%', maxWidth: 1480, alignSelf: 'center', paddingHorizontal: 22, paddingBottom: 28, gap: 12 },
+  content: { width: '100%', maxWidth: 1480, alignSelf: 'center', paddingHorizontal: 22, paddingTop: 16, paddingBottom: 28, gap: 12 },
   error: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 18, marginBottom: 8, padding: 12, borderRadius: 12, backgroundColor: C.dangerBg },
   errorText: { color: C.danger, fontSize: 13, flex: 1 },
 
@@ -673,8 +719,11 @@ const s = StyleSheet.create({
   count: { fontSize: 14, fontWeight: '700', color: C.ink },
 
   chips: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
+  filterChipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   chip: { borderRadius: 18, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: C.card, borderWidth: 1, borderColor: C.line },
+  chipWide: { flexGrow: 1, flexBasis: 135, minHeight: 44, justifyContent: 'center' },
+  chipWithIcon: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   chipActive: { backgroundColor: C.dark, borderColor: C.dark },
   chipText: { fontSize: 12, fontWeight: '600', color: C.soft },
   chipTextActive: { color: '#FFF' },
