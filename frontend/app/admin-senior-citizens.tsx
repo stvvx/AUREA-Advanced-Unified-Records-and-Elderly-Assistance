@@ -20,13 +20,13 @@ const fields = [
   ['spouse', 'Spouse'], ['children', 'Children'],
   ['monthlyIncome', 'Monthly income'], ['sourceOfIncome', 'Source of income'],
   ['occupation', 'Occupation'], ['category', 'Category'],
+  ['transferMembership', 'Transfer Membership'],
   ['avatarUrl', 'Photo / face enrollment'], ['birthCertificate', 'Birth certificate'],
   ['digitalSignature', 'Digital signature'], ['role', 'Role'], ['createdAt', 'Registered on'],
-  ['isVerified', 'OSCA verified'],
 ] as const;
 type SeniorField = typeof fields[number];
 const documents = new Set(['avatarUrl', 'birthCertificate', 'digitalSignature']);
-const superAdminOnlyFields = new Set<SortKey>(['role', 'createdAt', 'isVerified']);
+const superAdminOnlyFields = new Set<SortKey>(['role', 'createdAt']);
 type SortKey = typeof fields[number][0];
 
 const barangays = [
@@ -79,7 +79,20 @@ function barangayOf(record: Senior): string | null {
 
 function cellValue(record: Senior, key: SortKey): unknown {
   if (key === 'age') return ageOf(record.dob);
+  if (key === 'transferMembership') {
+    const transferred = Boolean(record.transferMembership);
+    return `${transferred ? 'True' : 'False'}${transferred && record.transferDestination ? ` · ${transferCity(record.transferDestination)}` : ''}`;
+  }
   return record[key];
+}
+
+function transferCity(value: unknown): string {
+  const address = String(value ?? '').trim();
+  if (!address) return '';
+  const parts = address.split(',').map(part => part.trim()).filter(Boolean)
+    .filter(part => !/^philippines$/i.test(part) && !/^metro manila$/i.test(part));
+  const city = [...parts].reverse().find(part => /\b(city|municipality)\b/i.test(part) || /^pateros$/i.test(part));
+  return city || parts[parts.length - 1] || address;
 }
 
 function sortValue(record: Senior, key: SortKey): string | number | null {
@@ -202,9 +215,9 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
 const columnWidths: Record<SortKey, number> = {
   id: 110, oscaIdNumber: 170, lastName: 160, firstName: 160, middleName: 160,
   dob: 180, placeOfBirth: 220, age: 85, gender: 120, civilStatus: 140, contact: 170, email: 260,
-  address: 320, spouse: 200, children: 300, monthlyIncome: 170, sourceOfIncome: 190,
+  address: 320, spouse: 200, children: 300, monthlyIncome: 170, sourceOfIncome: 190, transferMembership: 190,
   occupation: 200, category: 190, avatarUrl: 185, birthCertificate: 180,
-  digitalSignature: 170, role: 140, createdAt: 210, isVerified: 150,
+  digitalSignature: 170, role: 140, createdAt: 210,
 };
 const DEFAULT_NATIVE_ROW_HEIGHT = 88;
 const MAX_NATIVE_ROW_HEIGHT = 128;
@@ -212,11 +225,10 @@ const tableText = (record: Senior, key: SortKey) => display(cellValue(record, ke
 
 const htmlCell: React.CSSProperties = { padding: '10px 16px', borderBottom: `1px solid ${C.line}`, textAlign: 'left', verticalAlign: 'middle', lineHeight: '21px', overflowWrap: 'anywhere' };
 
-function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, onVerify }: {
+function SeniorTable({ records, columns, sort, ascending, onSort, renderCell }: {
   columns: readonly SeniorField[];
   records: Senior[]; sort: SortKey; ascending: boolean; onSort: (key: SortKey) => void;
   renderCell: (record: Senior, key: SortKey, label: string) => React.ReactNode;
-  onVerify?: (record: Senior) => void;
 }) {
   const nameColumns = columns.filter(([key]) => ['lastName', 'firstName', 'middleName'].includes(key));
   const { width, height } = useWindowDimensions();
@@ -314,14 +326,6 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
           </Pressable>
         ))}
       </View>
-      {!record.isVerified && <View style={t.pendingBadge}><Text style={t.pendingBadgeText}>Pending</Text></View>}
-      {record.isVerified
-        ? <Ionicons name="checkmark-circle" size={18} color={C.brand} accessibilityLabel="OSCA verified profile" />
-        : onVerify
-          ? <Pressable onPress={() => onVerify(record)} accessibilityRole="button" accessibilityLabel="Verify senior profile" style={t.verifyButton}>
-              <Ionicons name="checkmark" size={20} color={C.brand} />
-            </Pressable>
-          : null}
     </View>
   );
   const cell = (record: Senior, key: SortKey) => (
@@ -353,8 +357,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
             const id = String(record.id);
             const selected = selectedRow === id;
             const hovered = hoveredRow === id;
-            const pendingVerification = !Boolean(record.isVerified);
-            const background = selected ? C.selected : pendingVerification ? C.amberSoft : hovered ? C.hover : index % 2 ? C.zebra : C.surface;
+            const background = selected ? C.selected : hovered ? C.hover : index % 2 ? C.zebra : C.surface;
             const focusBorder = selected ? `inset 0 2px 0 ${C.brandMid}, inset 0 -2px 0 ${C.brandMid}` : '';
             const [avatarBg, avatarFg] = toneOf(record);
             return <tr key={id} ref={(node) => { rowElements.current[id] = node; }} onMouseEnter={() => setHoveredRow(id)} onMouseLeave={() => setHoveredRow(current => current === id ? null : current)}>
@@ -374,7 +377,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
                   ) : tableText(record, key)}
                 </td>)}
               {detailColumns.map(([key]) => <td key={key} title={documents.has(key) ? undefined : tableText(record, key)} style={{ ...htmlCell, background, transition: 'background 120ms ease', boxShadow: [focusBorder, selected && key === 'createdAt' && `inset -2px 0 0 ${C.brandMid}`].filter(Boolean).join(', ') }}>
-                <div style={key === 'isVerified' ? { overflow: 'visible' } : { maxHeight: 44, overflowY: 'auto' }}>
+                <div style={{ maxHeight: 44, overflowY: 'auto' }}>
                   {renderCell(record, key, fields.find(([field]) => field === key)?.[1] || key)}
                 </div>
               </td>)}
@@ -395,7 +398,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
           <View style={[t.nativeHeader, { width: frozenWidth }]}>
             {compact ? <View style={{ width: frozenWidth, paddingHorizontal: 14 }}>{header('lastName', 'Senior citizen')}</View> : nameColumns.map(([key, label]) => <View key={key} style={{ width: nameWidth, paddingHorizontal: 14 }}>{header(key, label)}</View>)}
           </View>
-          {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: !record.isVerified ? C.amberSoft : index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
+            {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
             {compact ? <View style={t.nativeCell}>{identity(record)}</View> : nameColumns.map(([key, label]) => <Pressable key={key}
               onPress={() => setSelectedRow(String(record.id))} accessibilityRole="button" accessibilityLabel={`${label}: ${tableText(record, key)}`}
               accessibilityState={{ selected: selectedRow === String(record.id) }}
@@ -405,7 +408,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
         <ScrollView ref={nativeDetailScroll} horizontal nestedScrollEnabled style={{ flex: 1 }} contentContainerStyle={{ width: detailWidth }} keyboardShouldPersistTaps="handled">
           <View style={{ width: detailWidth }}>
             <View style={t.nativeHeader}>{detailColumns.map(([key, label, columnWidth]) => <View key={key} style={{ width: columnWidth, paddingHorizontal: 16 }}>{header(key, label)}</View>)}</View>
-            {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: !record.isVerified ? C.amberSoft : index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
+          {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
               {detailColumns.map(([key, , columnWidth]) => <View key={key} style={[t.nativeCell, { width: columnWidth }]}>{cell(record, key)}</View>)}
             </View>)}
           </View>
@@ -443,8 +446,10 @@ export default function AdminSeniorCitizens() {
   const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<{ title: string; message: string; success: boolean } | null>(null);
-  const [verifyingId, setVerifyingId] = useState<string | null>(null);
-  const [verificationTarget, setVerificationTarget] = useState<Senior | null>(null);
+  const [addressEditor, setAddressEditor] = useState<Senior | null>(null);
+  const [addressDraft, setAddressDraft] = useState('');
+  const [addressSaveError, setAddressSaveError] = useState('');
+  const [savingAddress, setSavingAddress] = useState(false);
   const sessionToken = user?.token;
   const chooseSort = (key: SortKey) => {
     if (key === sortKey) setAscending(current => !current);
@@ -467,30 +472,6 @@ export default function AdminSeniorCitizens() {
       setLoading(false);
     }
   }, [sessionToken]);
-  const verifySenior = useCallback(async (record: Senior) => {
-    if (!sessionToken || verifyingId) return;
-    const id = String(record.id);
-    setVerifyingId(id);
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/admin/seniors/${encodeURIComponent(id)}/verification`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
-        body: JSON.stringify({ verified: !Boolean(record.isVerified) }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || 'Could not update verification.');
-      setRecords(current => current.map(item => String(item.id) === id
-        ? { ...item, isVerified: !Boolean(record.isVerified), verifiedAt: data.profile?.verified_at }
-        : item));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not update verification.');
-    } finally {
-      setVerifyingId(null);
-    }
-  }, [sessionToken, verifyingId]);
-  const confirmSeniorVerification = useCallback((record: Senior) => {
-    setVerificationTarget(record);
-  }, []);
   useFocusEffect(useCallback(() => { if (!authLoading && allowed) void load(); }, [authLoading, allowed, load]));
   const seniors = useMemo(() => records.filter((record) => {
     const age = ageOf(record.dob);
@@ -540,6 +521,35 @@ export default function AdminSeniorCitizens() {
     }
     setPreviewError('');
     setPreview({ uri: url.startsWith('/') ? `${API_BASE_URL}${url}` : url, title, pdf: /\.pdf(?:[?#]|$)/i.test(url) });
+  };
+
+  const editAddress = (record: Senior) => {
+    setAddressSaveError('');
+    setAddressDraft(String(record.address ?? ''));
+    setAddressEditor(record);
+  };
+
+  const saveAddress = async () => {
+    if (!user?.token || !addressEditor || savingAddress) return;
+    const address = addressDraft.trim();
+    if (!address) { setAddressSaveError('Residential address is required.'); return; }
+    setSavingAddress(true);
+    setAddressSaveError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/seniors/${encodeURIComponent(String(addressEditor.id))}/address`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Could not update residential address.');
+      setRecords(current => current.map(record => String(record.id) === String(addressEditor.id) ? { ...record, address } : record));
+      setAddressEditor(null);
+    } catch (cause) {
+      setAddressSaveError(cause instanceof Error ? cause.message : 'Could not update residential address.');
+    } finally {
+      setSavingAddress(false);
+    }
   };
 
   const exportTable = async (format: 'pdf' | 'xlsx') => {
@@ -635,43 +645,27 @@ export default function AdminSeniorCitizens() {
     const value = cellValue(record, key);
     const empty = value === null || value === undefined || value === '';
 
-    if (key === 'isVerified') {
-      const busy = verifyingId === String(record.id);
-      if (Boolean(record.isVerified)) {
-        return (
-          <View style={{ alignItems: 'flex-start', gap: 5 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-              <Ionicons name="checkmark-circle" size={18} color={C.brand} />
-              <Text style={[s.value, { color: C.brand, fontWeight: '700' }]}>Verified</Text>
-            </View>
-            <Pressable
-              onPress={() => { if (!busy) confirmSeniorVerification(record); }}
-              accessibilityRole="button"
-              accessibilityLabel={`Remove OSCA verification for ${record.firstName ?? ''} ${record.lastName ?? ''}`}
-              disabled={busy}
-              style={({ pressed }) => [t.unverifyButton, busy && { opacity: 0.55 }, pressed && s.pressed]}
-            >
-              {busy
-                ? <ActivityIndicator size="small" color={C.danger} />
-                : <Text style={t.unverifyButtonText}>Unverify</Text>}
-            </Pressable>
-          </View>
-        );
-      }
-      return (
-        <Pressable
-          onPress={() => { if (!busy) confirmSeniorVerification(record); }}
-          accessibilityRole="button"
-          accessibilityLabel={`Verify ${record.firstName ?? ''} ${record.lastName ?? ''} as a senior citizen`}
-          disabled={busy}
-          style={({ pressed }) => [t.verifyButton, busy && { opacity: 0.55 }, pressed && s.pressed]}
-        >
-          {busy
-            ? <ActivityIndicator size="small" color={C.brand} />
-            : <Ionicons name="checkmark" size={20} color={C.brand} />}
-        </Pressable>
-      );
+    if (key === 'transferMembership') {
+      const transferred = Boolean(record.transferMembership);
+      const city = transferCity(record.transferDestination);
+      return <View style={s.transferValue}>
+        <Pill text={transferred ? 'True' : 'False'} tone={transferred ? 'good' : 'neutral'} />
+        {transferred && !!city && <Text style={s.transferCity} numberOfLines={2}>New city: {city}</Text>}
+      </View>;
     }
+
+    if (key === 'address' && role === 'osca admin') {
+      return <View style={s.addressCell}>
+        <Text selectable numberOfLines={3} style={empty ? s.empty : s.value}>{display(value)}</Text>
+        <Pressable onPress={() => editAddress(record)} accessibilityRole="button"
+          accessibilityLabel={`Edit residential address for ${record.firstName ?? ''} ${record.lastName ?? ''}`}
+          style={({ pressed }) => [s.addressEdit, pressed && s.pressed]}>
+          <Ionicons name="create-outline" size={14} color={C.brand} />
+          <Text style={s.addressEditText}>Edit address</Text>
+        </Pressable>
+      </View>;
+    }
+
     if (key === 'digitalSignature') {
       const enrolled = typeof value === 'string' && value.trim();
       return <Pill text={enrolled ? 'Enrolled' : 'Not enrolled'} tone={enrolled ? 'good' : 'warn'} />;
@@ -858,49 +852,30 @@ export default function AdminSeniorCitizens() {
               {hasFilters && <Pressable onPress={clearFilters} accessibilityRole="button" style={({ pressed }) => [s.primaryButton, pressed && s.pressed]}><Text style={s.primaryButtonText}>Clear filters</Text></Pressable>}
             </StateCard>
           ) : (
-          <SeniorTable records={filtered} columns={visibleFields} sort={sortKey} ascending={ascending} onSort={chooseSort} renderCell={renderCell}
-            onVerify={record => confirmSeniorVerification(record)} />
+          <SeniorTable records={filtered} columns={visibleFields} sort={sortKey} ascending={ascending} onSort={chooseSort} renderCell={renderCell} />
         )}
       </>}
       </ScrollView>
 
-      <Modal
-        visible={verificationTarget !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setVerificationTarget(null)}
-      >
+      <Modal visible={addressEditor !== null} transparent animationType="fade"
+        onRequestClose={() => { if (!savingAddress) setAddressEditor(null); }}>
         <View style={s.confirmBackdrop}>
-          <View style={s.confirmCard}>
-            <View style={[s.confirmIcon, Boolean(verificationTarget?.isVerified) && { backgroundColor: C.dangerSoft }]}>
-              <Ionicons name={verificationTarget?.isVerified ? 'close-circle' : 'checkmark-circle'} size={28}
-                color={verificationTarget?.isVerified ? C.danger : C.brand} />
-            </View>
-            <Text style={s.confirmTitle}>{verificationTarget?.isVerified ? 'Unverify senior citizen?' : 'Verify senior citizen?'}</Text>
-            <Text style={s.confirmMessage}>
-              {verificationTarget?.isVerified ? 'Remove OSCA verified status from ' : 'Mark '}
-              {[verificationTarget?.firstName, verificationTarget?.middleName, verificationTarget?.lastName]
-                .filter(Boolean).join(' ') || 'this resident'}
-              {verificationTarget?.isVerified ? '?' : ' as OSCA verified?'}
-            </Text>
-            <View style={s.confirmActions}>
-              <Pressable
-                onPress={() => setVerificationTarget(null)}
-                accessibilityRole="button"
-                style={({ pressed }) => [s.confirmCancel, pressed && s.pressed]}
-              >
-                <Text style={s.confirmCancelText}>Cancel</Text>
+          <View style={s.addressDialog}>
+            <View style={s.confirmIcon}><Ionicons name="location" size={25} color={C.brand} /></View>
+            <Text style={s.confirmTitle}>Edit residential address</Text>
+            <Text style={s.confirmMessage}>{[addressEditor?.firstName, addressEditor?.middleName, addressEditor?.lastName].filter(Boolean).join(' ')}</Text>
+            <TextInput value={addressDraft} onChangeText={setAddressDraft} editable={!savingAddress} maxLength={500}
+              multiline placeholder="House number, street, barangay, Pateros" placeholderTextColor="#8A9A90"
+              accessibilityLabel="Residential address" style={s.addressInput} />
+            {!!addressSaveError && <Text style={s.addressSaveError} accessibilityRole="alert">{addressSaveError}</Text>}
+            <View style={s.addressDialogActions}>
+              <Pressable onPress={() => setAddressEditor(null)} disabled={savingAddress} accessibilityRole="button"
+                style={({ pressed }) => [s.addressCancelButton, pressed && s.pressed]}>
+                <Text style={s.addressCancelText}>Cancel</Text>
               </Pressable>
-              <Pressable
-                onPress={() => {
-                  const target = verificationTarget;
-                  setVerificationTarget(null);
-                  if (target) void verifySenior(target);
-                }}
-                accessibilityRole="button"
-                style={({ pressed }) => [s.confirmVerify, verificationTarget?.isVerified ? { backgroundColor: C.danger } : undefined, pressed && s.pressed]}
-              >
-                <Text style={s.confirmVerifyText}>{verificationTarget?.isVerified ? 'Unverify' : 'Verify'}</Text>
+              <Pressable onPress={() => void saveAddress()} disabled={savingAddress} accessibilityRole="button"
+                style={({ pressed }) => [s.importResultButton, pressed && s.pressed, savingAddress && { opacity: 0.65 }]}>
+                {savingAddress ? <ActivityIndicator color="#FFF" /> : <Text style={s.confirmVerifyText}>Save address</Text>}
               </Pressable>
             </View>
           </View>
@@ -1037,6 +1012,11 @@ const s = StyleSheet.create({
   stateText: { color: C.muted, textAlign: 'center', lineHeight: 21, maxWidth: 420 },
 
   value: { color: C.ink, lineHeight: 21, fontSize: 14 },
+  addressCell: { alignItems: 'flex-start', gap: 6 },
+  addressEdit: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 3, paddingHorizontal: 2 },
+  addressEditText: { color: C.brand, fontSize: 12, fontWeight: '700' },
+  transferValue: { alignItems: 'flex-start', gap: 5 },
+  transferCity: { color: C.muted, fontSize: 12, lineHeight: 17 },
   subValue: { color: C.muted, lineHeight: 18, fontSize: 12 },
   strong: { fontWeight: '700' },
   empty: { color: '#A3B0A8' },
@@ -1054,6 +1034,12 @@ const s = StyleSheet.create({
   previewPage: { flex: 1, backgroundColor: C.brandDark },
   confirmBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: 'rgba(8, 24, 16, 0.55)' },
   confirmCard: { width: '100%', maxWidth: 420, padding: 24, borderRadius: 20, alignItems: 'center', backgroundColor: C.surface, gap: 12 },
+  addressDialog: { width: '100%', maxWidth: 520, padding: 24, borderRadius: 20, alignItems: 'center', backgroundColor: C.surface, gap: 12 },
+  addressInput: { width: '100%', minHeight: 112, padding: 14, borderWidth: 1.5, borderColor: C.line, borderRadius: 14, backgroundColor: '#FFFFFF', color: C.ink, fontSize: 15, textAlignVertical: 'top' },
+  addressSaveError: { alignSelf: 'stretch', color: C.danger, fontSize: 13 },
+  addressDialogActions: { width: '100%', flexDirection: 'row', gap: 10, marginTop: 4 },
+  addressCancelButton: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 12, paddingHorizontal: 20, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.surface },
+  addressCancelText: { color: C.muted, fontSize: 14, fontWeight: '700' },
   confirmIcon: { width: 56, height: 56, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: C.brandSoft },
   confirmTitle: { color: C.ink, fontSize: 19, fontWeight: '700', textAlign: 'center' },
   confirmMessage: { color: C.muted, fontSize: 14, lineHeight: 21, textAlign: 'center', marginBottom: 6 },

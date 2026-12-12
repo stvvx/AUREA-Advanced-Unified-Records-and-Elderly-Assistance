@@ -339,14 +339,14 @@ export default function AdminAnnouncements() {
 }
 
 const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: '#F2F6F1' },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, margin: 18, padding: 14, borderRadius: 20, backgroundColor: '#174C35' },
-  iconButton: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
-  headerIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(215,154,53,0.18)' },
-  eyebrow: { fontSize: 11, fontWeight: '700', letterSpacing: 0.6, color: '#F6D17A' },
-  title: { fontSize: 20, fontWeight: '700', color: '#FFF' },
-  subtitle: { fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
-  content: { padding: 18, gap: 12 },
+  page: { flex: 1, backgroundColor: '#F2F5EF' },
+  header: { minHeight: 126, flexDirection: 'row', alignItems: 'center', gap: 14, margin: 18, padding: 20, borderRadius: 24, backgroundColor: '#0F3323' },
+  iconButton: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.13)' },
+  headerIcon: { width: 50, height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(242,200,121,0.16)' },
+  eyebrow: { fontSize: 11, fontWeight: '800', letterSpacing: 1.1, color: '#A8D9B9' },
+  title: { fontSize: 27, fontWeight: '800', color: '#FFF', marginTop: 3 },
+  subtitle: { fontSize: 13, color: '#D5E6DA', marginTop: 3 },
+  content: { padding: 22, gap: 12, width: '100%', maxWidth: 1480, alignSelf: 'center' },
   createButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, padding: 13, borderRadius: 13, backgroundColor: '#1F5C3E' },
   createText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
   card: { padding: 16, borderRadius: 16, backgroundColor: '#FFF', gap: 10, borderWidth: 1, borderColor: '#E1EADF' },

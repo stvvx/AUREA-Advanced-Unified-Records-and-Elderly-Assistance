@@ -177,6 +177,7 @@ function AppNavigator() {
   const adminRoutes: Record<string, string> = {
     '/admin-dashboard': 'Home',
     '/admin-announcements': 'announcements',
+    '/account-verification': 'verification',
     '/admin-senior-citizens': 'seniors',
     '/osca-birthday-benefits': 'birthday',
     '/osca-physical-id': 'physical',
@@ -186,11 +187,15 @@ function AppNavigator() {
     '/osca-transfer': 'transfer',
     '/osca-emergency': 'emergency',
     '/admin-checkup-appointments': 'checkups',
+    '/admin-checkup-records': 'checkup-records',
     '/admin-records': 'services',
     '/admin-service-delivery': 'service-delivery',
     '/admin-blockchain': 'blockchain',
     '/admin-community-reports': 'community-reports',
     '/osca-movie-center': 'cinema',
+    '/admin-movie-center': 'cinema',
+    '/admin-benefits': 'birthday',
+    '/admin-physical-id': 'physical',
     '/chat': 'chat',
     '/admin-management': 'users',
     '/osca-feedback': 'feedback',
@@ -203,6 +208,7 @@ function AppNavigator() {
   const showMobileAdminNavigation = hasAdminNavigation && width < 900;
   const activeLabel = activeRoute === 'Home' ? 'Dashboard'
     : activeRoute === 'checkups' ? 'Appointments'
+        : activeRoute === 'checkup-records' ? 'Check-up records'
       : activeRoute?.replace(/[-_]/g, ' ');
   return (
     <ThemeProvider value={colorScheme === 'dark' ? appDarkTheme : DefaultTheme}>
@@ -257,6 +263,7 @@ function AppNavigator() {
             <Stack.Screen name="osca-birthday-benefits" options={{ headerShown: false }} />
             <Stack.Screen name="osca-movie-center" options={{ headerShown: false }} />
             <Stack.Screen name="admin-checkup-appointments" options={{ headerShown: false }} />
+            <Stack.Screen name="admin-checkup-records" options={{ headerShown: false }} />
             <Stack.Screen name="movie-book" options={{ headerShown: false }} />
             <Stack.Screen name="admin-dashboard" options={{ headerShown: false }} />
             <Stack.Screen name="admin-management" options={{ headerShown: false }} />
@@ -269,6 +276,7 @@ function AppNavigator() {
             <Stack.Screen name="admin-benefits" options={{ headerShown: false }} />
             <Stack.Screen name="admin-movie-center" options={{ headerShown: false }} />
             <Stack.Screen name="admin-announcements" options={{ headerShown: false }} />
+            <Stack.Screen name="account-verification" options={{ headerShown: false }} />
             <Stack.Screen name="announcement/[id]" options={{ headerShown: false }} />
             <Stack.Screen name="notifications" options={{ headerShown: false }} />
             <Stack.Screen name="settings" options={{ headerShown: false }} />

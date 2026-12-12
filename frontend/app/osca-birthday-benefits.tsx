@@ -19,7 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import { exportBirthdayBenefitsFormPdf, openBirthdayBenefitsFormPreview } from '../services/birthdayBenefitsPdf';
 
 const C = {
-  bg: '#F3F6EF',
+  bg: '#F2F5EF',
   card: '#FFFFFF',
   ink: '#132018',
   inkSoft: '#3E5246',
@@ -269,12 +269,14 @@ export default function AdminBenefitsScreen() {
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
+          <View style={styles.headerIcon}><Ionicons name="gift" size={22} color="#F2C879" /></View>
           <View style={styles.headerCopy}>
+            <Text style={styles.eyebrow}>OSCA · ADMIN</Text>
             <Text style={styles.title}>Benefit validation</Text>
             <Text style={styles.subtitle}>Review Birthday Benefits eligibility and requirements</Text>
           </View>
           <TouchableOpacity style={styles.refreshButton} onPress={loadApplications} disabled={loading} accessibilityLabel="Refresh applications">
-            {loading ? <ActivityIndicator size="small" color={C.primaryDark} /> : <Ionicons name="refresh" size={18} color={C.primaryDark} />}
+            {loading ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Ionicons name="refresh" size={18} color="#FFFFFF" />}
           </TouchableOpacity>
         </View>
 
@@ -285,7 +287,7 @@ export default function AdminBenefitsScreen() {
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryItem}>
-            <Text style={[styles.summaryValue, { color: '#F2C879' }]}>{counts.Pending}</Text>
+            <Text style={[styles.summaryValue, { color: C.gold }]}>{counts.Pending}</Text>
             <Text style={styles.summaryLabel}>Need a decision</Text>
           </View>
           <View style={styles.summaryDivider} />
@@ -293,7 +295,7 @@ export default function AdminBenefitsScreen() {
             <Text style={styles.summaryValue}>{counts.Eligible}</Text>
             <Text style={styles.summaryLabel}>Eligible</Text>
           </View>
-          <Ionicons name="gift-outline" size={30} color="rgba(242,200,121,0.9)" style={styles.summaryIcon} />
+          <Ionicons name="gift-outline" size={30} color={C.primary} style={styles.summaryIcon} />
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
@@ -522,19 +524,21 @@ const cardShadow = Platform.select({
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
-  container: { padding: 20, paddingBottom: 44, maxWidth: Platform.OS === 'web' ? undefined : 760, width: '100%', alignSelf: 'center' },
+  container: { padding: 20, paddingBottom: 44, maxWidth: 1480, width: '100%', alignSelf: 'center' },
 
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 },
-  refreshButton: { width: 42, height: 42, borderRadius: 14, backgroundColor: C.primarySoft, alignItems: 'center', justifyContent: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18, padding: 20, minHeight: 126, borderRadius: 24, backgroundColor: C.primaryDark },
+  headerIcon: { width: 50, height: 50, borderRadius: 16, backgroundColor: 'rgba(242,200,121,0.16)', alignItems: 'center', justifyContent: 'center' },
+  eyebrow: { fontFamily: 'InterBody', fontSize: 11, fontWeight: '800', letterSpacing: 1.1, color: '#A8D9B9' },
+  refreshButton: { width: 44, height: 44, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.13)', alignItems: 'center', justifyContent: 'center' },
   headerCopy: { flex: 1 },
-  title: { fontFamily: 'FraunTitle', fontSize: 26, color: C.ink },
-  subtitle: { fontFamily: 'InterBody', fontSize: 12, lineHeight: 17, color: C.inkSoft, marginTop: 2 },
+  title: { fontFamily: 'FraunTitle', fontSize: 26, color: '#FFFFFF', marginTop: 3 },
+  subtitle: { fontFamily: 'InterBody', fontSize: 13, lineHeight: 19, color: '#D5E6DA', marginTop: 3 },
 
-  summaryCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.primaryDark, borderRadius: 22, paddingVertical: 20, paddingHorizontal: 20, marginBottom: 18, ...cardShadow },
+  summaryCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.card, borderColor: C.line, borderWidth: 1, borderRadius: 20, paddingVertical: 20, paddingHorizontal: 20, marginBottom: 18, ...cardShadow },
   summaryItem: { minWidth: 70 },
-  summaryLabel: { fontFamily: 'InterBody', fontSize: 11, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
-  summaryValue: { fontFamily: 'FraunTitle', fontSize: 30, color: C.card },
-  summaryDivider: { width: 1, height: 42, backgroundColor: 'rgba(255,255,255,0.2)', marginHorizontal: 16 },
+  summaryLabel: { fontFamily: 'InterBody', fontSize: 11, color: C.inkFaint, marginTop: 2 },
+  summaryValue: { fontFamily: 'FraunTitle', fontSize: 30, color: C.ink },
+  summaryDivider: { width: 1, height: 42, backgroundColor: C.line, marginHorizontal: 16 },
   summaryIcon: { marginLeft: 'auto' },
 
   filters: { gap: 8, paddingBottom: 14 },

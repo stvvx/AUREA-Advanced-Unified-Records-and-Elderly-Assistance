@@ -1792,23 +1792,32 @@ def resident_emergency_reports():
 def staff_emergency_reports(report_id):
     if request.method == "OPTIONS":
         return "", 204
-    _, error = require_admin_session({"osca admin", "med admin", "health center"})
+    admin, error = require_admin_session({"osca admin", "med admin"})
     if error:
         return error
     reports = emergency_reports
     try:
         if report_id is None:
             offset = max(0, request.args.get("offset", default=0, type=int))
-            rows = supabase_rest("GET", reports.TABLE, params={
+            query = {
                 "select": f"{reports.SUMMARY},reporter:details->>reporter", "status": "neq.Closed",
                 "order": "created_at.desc,id.desc", "limit": "26", "offset": str(offset),
-            }) or []
+            }
+            role = str(admin.get("role") or "").strip().lower()
+            if role == "med admin":
+                query["details->>category"] = f"in.({','.join(sorted(reports.MEDICAL_CATEGORIES))})"
+            else:
+                query["details->>category"] = f"not.in.({','.join(sorted(reports.MEDICAL_CATEGORIES))})"
+            rows = supabase_rest("GET", reports.TABLE, params=query) or []
+            rows = [row for row in rows if reports.staff_can_access_report(role, row)]
             return jsonify({"reports": rows[:25], "hasMore": len(rows) > 25, "categories": reports.CATEGORIES})
         params = {"id": f"eq.{report_id}"}
         rows = supabase_rest("GET", reports.TABLE, params=params)
         if not rows:
             return jsonify({"message": "Hindi makita ang report."}), 404
         report = rows[0]
+        if not reports.staff_can_access_report(admin.get("role"), report):
+            return jsonify({"message": "Hindi makita ang report."}), 404
         if request.method == "GET":
             details = report.get("details") if isinstance(report.get("details"), dict) else {}
             details["attachments"] = reports.signed_attachments(details.get("attachments", []))
@@ -1886,7 +1895,11 @@ def resident_checkup_appointments():
             if existing:
                 return jsonify({"appointment": existing[0]}), 200
             raise
-        return jsonify({"appointment": rows[0]}), 201
+        created = rows[0]
+        write_audit_log(profile, "submitted check-up appointment", "checkup_appointment", created.get("id"), {
+            "status": created.get("status", "Pending"), "center_id": center_id,
+        })
+        return jsonify({"appointment": created}), 201
     except ValueError as exc:
         return jsonify({"message": str(exc)}), 400
     except RuntimeError:
@@ -1899,7 +1912,7 @@ def resident_checkup_appointments():
 def staff_checkup_appointments(appointment_id):
     if request.method == "OPTIONS":
         return "", 204
-    _, error = require_admin_session({"med admin"})
+    admin, error = require_admin_session({"med admin"})
     if error:
         return error
     appointments = checkup_appointments
@@ -1938,12 +1951,53 @@ def staff_checkup_appointments(appointment_id):
             return jsonify({"message": "Nagbago na ang status. I-refresh ang appointment list."}), 409
         if status == "Confirmed" and datetime.fromisoformat(updated[0]["scheduled_at"]) != datetime.fromisoformat(update["scheduled_at"]):
             return jsonify({"message": "Nagbago na ang schedule. I-refresh ang appointment list."}), 409
+        write_audit_log(admin, "updated check-up appointment", "checkup_appointment", appointment_id, {
+            "status": status, "center_id": current.get("center_id"),
+            "scheduled_at": updated[0].get("scheduled_at"),
+        })
         return jsonify({"appointment": updated[0]})
     except ValueError as exc:
         return jsonify({"message": str(exc)}), 400
     except RuntimeError:
         app.logger.error("Check-up staff queue storage request failed")
         return jsonify({"message": "Hindi ma-process ngayon ang appointment. Subukan ulit."}), 503
+
+
+@app.route("/api/checkup-appointments/staff/records", methods=["GET", "OPTIONS"])
+def staff_checkup_records():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, error = require_admin_session({"med admin"})
+    if error:
+        return error
+    centers = {center[0]: name for center, (name, _) in checkup_appointments.CENTERS.items()}
+    try:
+        records = []
+        while True:
+            page = supabase_rest("GET", checkup_appointments.TABLE, params={
+                "select": "id,center_id,status,scheduled_at,review_note,created_at,details",
+                "order": "created_at.desc,id.desc", "limit": "100", "offset": str(len(records)),
+            }) or []
+            records.extend(page)
+            if len(page) < 100:
+                break
+        result = []
+        for row in records:
+            details = row.get("details") if isinstance(row.get("details"), dict) else {}
+            result.append({
+                "id": row.get("id"),
+                "name": str(details.get("name") or "Senior citizen"),
+                "center": centers.get(row.get("center_id"), row.get("center_id") or "Health center"),
+                "status": row.get("status") or "Pending",
+                "scheduled_at": row.get("scheduled_at"),
+                "created_at": row.get("created_at"),
+                "reason": details.get("reasonForConsultation") or "",
+                "findings": row.get("review_note") or "",
+            })
+        return jsonify({"records": result}), 200
+    except RuntimeError:
+        app.logger.exception("Could not load check-up records for Medical Admin")
+        return jsonify({"message": "Hindi ma-load ang check-up records ngayon."}), 503
 
 
 OSCA_DOCUMENT_SERVICES = {
@@ -2451,6 +2505,8 @@ def admin_blockchain_service_records():
 
     try:
         rows = fetch_service_rows(supabase_rest, table)
+        if service_name == "Emergency Reports":
+            rows = [row for row in rows if not emergency_reports.is_medical_report(row)]
         users = {
             str(row.get("id")): row
             for row in fetch_service_rows(
@@ -3253,11 +3309,21 @@ def admin_users():
                 break
         seniors = supabase_rest("GET", "seniors", params={"select": "user_id,is_verified,verified_at,verified_by,illness", "limit": "10000"})
         senior_map = {str(row["user_id"]): row for row in (seniors or [])}
+        transfers = supabase_rest("GET", "senior_transfer_membership", params={
+            "select": "user_id,transfer_membership,transfer_destination,transferred_at",
+            "order": "transferred_at.desc", "limit": "10000",
+        })
+        transfer_map = {}
+        for transfer in transfers or []:
+            transfer_map.setdefault(str(transfer.get("user_id")), transfer)
         users = []
         for user in result:
             serialized = _serialize_user(user)
             senior = senior_map.get(str(user["id"]), {})
+            transfer = transfer_map.get(str(user["id"]))
             serialized["illness"] = senior.get("illness") or ""
+            serialized["transferMembership"] = bool(transfer and transfer.get("transfer_membership"))
+            serialized["transferDestination"] = str(transfer.get("transfer_destination") or "") if transfer else ""
             serialized["isVerified"] = bool(senior.get("is_verified"))
             serialized["verifiedAt"] = senior.get("verified_at")
             serialized["verifiedBy"] = senior.get("verified_by")
@@ -3265,6 +3331,62 @@ def admin_users():
         return jsonify({"users": users}), 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500
+
+
+@app.route("/api/admin/senior-health-distribution", methods=["GET", "OPTIONS"])
+def admin_senior_health_distribution():
+    """Return only de-identified category and illness counts grouped by barangay."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, error = require_admin_session({"med admin"})
+    if error:
+        return error
+    barangays = (
+        "Aguho", "Magtanggol", "Martires Del 96", "Poblacion", "San Pedro",
+        "San Roque", "Santa Ana", "Santo Rosario-Kanluran", "Santo Rosario-Silangan", "Tabacalera",
+    )
+    try:
+        users = []
+        while True:
+            page = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
+                "select": "id,role,dob,address,category", "order": "id.asc",
+                "limit": "100", "offset": str(len(users)),
+            }) or []
+            users.extend(page)
+            if len(page) < 100:
+                break
+        senior_rows = supabase_rest("GET", "seniors", params={
+            "select": "user_id,illness", "limit": "10000",
+        }) or []
+        illness_by_user = {str(row.get("user_id")): str(row.get("illness") or "").strip() for row in senior_rows}
+
+        now = datetime.now(timezone(timedelta(hours=8))).date()
+        category_counts = {}
+        illness_counts = {}
+        for user in users:
+            if str(user.get("role") or "user").strip().lower() not in {"user", "senior", "senior citizen"}:
+                continue
+            try:
+                raw_dob = str(user.get("dob") or "").strip()
+                birth = datetime.strptime(raw_dob[:10], "%Y-%m-%d").date() if "-" in raw_dob else datetime.strptime(raw_dob, "%m/%d/%Y").date()
+            except (TypeError, ValueError):
+                continue
+            age = now.year - birth.year - ((now.month, now.day) < (birth.month, birth.day))
+            if age < 60:
+                continue
+            address = str(user.get("address") or "").lower().replace(".", " ").replace(",", " ")
+            barangay = next((name for name in barangays if name.lower() in address), None)
+            if not barangay:
+                continue
+            category = str(user.get("category") or "").strip() or "Not Specified"
+            category_counts.setdefault(category, {name: 0 for name in barangays})[barangay] += 1
+            illness = illness_by_user.get(str(user.get("id")), "")
+            if illness:
+                illness_counts.setdefault(illness, {name: 0 for name in barangays})[barangay] += 1
+        return jsonify({"categories": category_counts, "illnesses": illness_counts}), 200
+    except RuntimeError:
+        app.logger.exception("Could not load senior health distribution for Medical Admin")
+        return jsonify({"message": "Hindi ma-load ang grouped senior health maps ngayon."}), 503
 
 
 @app.route("/api/admin/users/<int:user_id>", methods=["PATCH", "DELETE", "OPTIONS"])
@@ -3335,6 +3457,45 @@ def manage_admin_user(user_id):
         return jsonify({"message": str(exc)}), 500
 
 
+@app.route("/api/admin/seniors/<int:user_id>/address", methods=["PATCH", "OPTIONS"])
+def update_senior_residential_address(user_id):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    actor, error = require_admin_session({"osca admin"})
+    if error:
+        return error
+    data = request.get_json(silent=True)
+    address = data.get("address") if isinstance(data, dict) else None
+    if not isinstance(address, str) or not address.strip():
+        return jsonify({"message": "Enter the resident's residential address."}), 400
+    address = address.strip()
+    if len(address) > 500:
+        return jsonify({"message": "Residential address must be 500 characters or fewer."}), 400
+    try:
+        rows = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
+            "select": "id,role,email,address", "id": f"eq.{user_id}", "limit": "1",
+        }) or []
+        if not rows:
+            return jsonify({"message": "Resident account not found."}), 404
+        target = rows[0]
+        if str(target.get("role") or "user").strip().lower() not in {"user", "senior", "senior citizen"}:
+            return jsonify({"message": "Only resident accounts can have their residential address updated here."}), 403
+        if target.get("address") == address:
+            return jsonify({"message": "The residential address is unchanged."}), 200
+        supabase_rest("PATCH", SUPABASE_USERS_TABLE, params={"id": f"eq.{user_id}"}, payload={"address": address})
+        saved = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
+            "select": "id,address,email", "id": f"eq.{user_id}", "limit": "1",
+        }) or []
+        if not saved or saved[0].get("address") != address:
+            return jsonify({"message": "Could not confirm the updated residential address. Refresh and try again."}), 503
+        write_audit_log(actor, "updated resident residential address", "user", user_id, {"field": "address"})
+        notify_profile(user_id, email=saved[0].get("email"))
+        return jsonify({"message": "Residential address updated.", "address": address}), 200
+    except RuntimeError:
+        app.logger.exception("Could not update resident residential address for user %s", user_id)
+        return jsonify({"message": "Could not update this residential address right now."}), 503
+
+
 @app.route("/api/admin/transactions", methods=["GET", "OPTIONS"])
 def admin_transactions():
     if request.method == "OPTIONS":
@@ -3362,6 +3523,8 @@ def admin_transactions():
                 continue
             try:
                 rows = supabase_rest("GET", table, params={"select": fields, "order": "created_at.desc"})
+                if service == "emergency":
+                    rows = [row for row in (rows or []) if not emergency_reports.is_medical_report(row)]
                 records.extend([{**row, "category": service} for row in (rows or [])])
             except RuntimeError as exc:
                 # One optional service table should not hide the rest of the queue.
@@ -3854,7 +4017,7 @@ def update_announcement(announcement_id):
 def verify_senior_profile(user_id):
     if request.method == "OPTIONS":
         return ("", 204)
-    admin, error = require_admin_session({"osca admin", "super admin"})
+    admin, error = require_admin_session({"osca admin"})
     if error:
         return error
     payload = request.get_json(silent=True) or {}

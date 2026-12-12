@@ -117,6 +117,7 @@ type EmergencyAlert = {
 
 const OSCA_ACTIONS: Action[] = [
   { icon: 'megaphone',      label: 'Announcements',      desc: 'Create and manage resident updates', route: '/admin-announcements' },
+  { icon: 'shield-checkmark', label: 'Account Verification', desc: 'Review resident names and addresses', route: '/account-verification' },
   { icon: 'people',        label: 'Senior Citizens',     desc: 'View all senior citizen details', route: '/admin-senior-citizens' },
   { icon: 'chatbubbles',   label: 'Senior Support Chat', desc: 'Chat with seniors in real time', route: '/chat' },
   { icon: 'gift',          label: 'Birthday Benefits',   desc: 'Manage benefit distributions',   route: '/osca-birthday-benefits' },
@@ -150,7 +151,6 @@ const MED_ACTIONS: Action[] = [
 ];
 
 const HEALTH_CENTER_ACTIONS: Action[] = [
-  { icon: 'warning', label: 'Emergency reports', desc: 'Review alerts and update case referrals', route: '/osca-emergency' },
 ];
 
 const SUPER_ACTIONS: Action[] = [
@@ -320,6 +320,14 @@ async function fetchUsers(token?: string): Promise<any[]> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.message || 'Failed to fetch users.');
   return data.users ?? [];
+}
+
+type SeniorHealthDistribution = { categories: Record<string, Record<string, number>>; illnesses: Record<string, Record<string, number>> };
+async function fetchSeniorHealthDistribution(token: string): Promise<SeniorHealthDistribution> {
+  const res = await fetch(`${API}/api/admin/senior-health-distribution`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.message || 'Could not fetch senior health maps.');
+  return { categories: data.categories ?? {}, illnesses: data.illnesses ?? {} };
 }
 
 async function fetchAnalytics(token?: string): Promise<any> {
@@ -955,6 +963,7 @@ export default function AdminDashboard() {
   const actions = getActions(role);
   const isSuperAdmin = role === 'super admin';
   const canViewSeniorMap = role === 'osca admin';
+  const canViewMedicalMaps = role === 'med admin';
   const canLoadUsers = canViewSeniorMap || isSuperAdmin;
   const sessionToken = user?.token;
   const appVersion = Constants.expoConfig?.version;
@@ -962,6 +971,8 @@ export default function AdminDashboard() {
   const actionCardWidth = width < 380 ? '100%' : '48%';
 
   const [users, setUsers]               = useState<any[]>([]);
+  const [healthDistribution, setHealthDistribution] = useState<SeniorHealthDistribution>({ categories: {}, illnesses: {} });
+  const [loadingHealthDistribution, setLoadingHealthDistribution] = useState(true);
   const [transactions, setTransactions] = useState<any[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loadingTx, setLoadingTx]       = useState(false);
@@ -1122,6 +1133,25 @@ export default function AdminDashboard() {
     return () => { cancelled = true; clearInterval(timer); };
   }, [canLoadUsers, sessionToken]);
 
+  const loadHealthDistribution = useCallback(async () => {
+    if (!sessionToken || !canViewMedicalMaps) return;
+    try {
+      setHealthDistribution(await fetchSeniorHealthDistribution(sessionToken));
+      setLastSynced(new Date());
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not load senior health maps.', 'error');
+    } finally {
+      setLoadingHealthDistribution(false);
+    }
+  }, [canViewMedicalMaps, sessionToken, showToast]);
+
+  useEffect(() => {
+    if (!canViewMedicalMaps || !sessionToken) return;
+    void loadHealthDistribution();
+    const timer = setInterval(() => { void loadHealthDistribution(); }, 60_000);
+    return () => clearInterval(timer);
+  }, [canViewMedicalMaps, sessionToken, loadHealthDistribution]);
+
   useEffect(() => {
     if (!['osca admin', 'super admin'].includes(role) || (role === 'super admin' && activeTab !== 'transactions') || !user?.token) return;
     fetchAnalytics(user?.token)
@@ -1174,9 +1204,9 @@ export default function AdminDashboard() {
   }, [loadPopulation]);
 
   const onRefresh = async () => {
-    if (!canLoadUsers) return;
+    if (!canLoadUsers && !canViewMedicalMaps) return;
     setRefreshing(true);
-    await Promise.all([loadUsers(), loadPopulation()]);
+    await Promise.all([canLoadUsers ? loadUsers() : loadHealthDistribution(), loadPopulation()]);
     setRefreshing(false);
   };
 
@@ -1196,10 +1226,6 @@ export default function AdminDashboard() {
     const category = String(senior.category ?? '').trim().toLowerCase();
     return !category || ['not specified', 'none', 'null', 'n/a'].includes(category);
   }), [seniors]);
-  const pendingVerificationCount = useMemo(
-    () => seniors.filter((senior) => !senior.isVerified).length,
-    [seniors],
-  );
 
   const barangayCounts = useMemo(() => {
     const counts = BARANGAYS.reduce<Record<string, number>>((result, barangay) => {
@@ -1229,6 +1255,7 @@ export default function AdminDashboard() {
   const mappedMemberCount = Object.values(memberBarangayCounts).reduce((total, count) => total + count, 0);
   const memberMapHtml = useMemo(() => buildBarangayMapHtml(memberBarangayCounts, false, 'registered members'), [memberBarangayCounts]);
   const categoryCounts = useMemo(() => {
+    if (canViewMedicalMaps) return healthDistribution.categories[heatCategory] ?? Object.fromEntries(BARANGAYS.map(name => [name, 0]));
     const counts = Object.fromEntries(BARANGAYS.map(name => [name, 0]));
     seniors.forEach(senior => {
       const category = String(senior.category || '').trim() || 'Not Specified';
@@ -1236,10 +1263,11 @@ export default function AdminDashboard() {
       if (barangay && category === heatCategory) counts[barangay] += 1;
     });
     return counts;
-  }, [seniors, heatCategory]);
+  }, [canViewMedicalMaps, healthDistribution, seniors, heatCategory]);
   const categoryMapHtml = useMemo(() => buildBarangayMapHtml(categoryCounts, true), [categoryCounts]);
   const categoryMappedCount = Object.values(categoryCounts).reduce((sum, count) => sum + count, 0);
   const illnessCounts = useMemo(() => {
+    if (canViewMedicalMaps) return healthDistribution.illnesses[heatIllness] ?? Object.fromEntries(BARANGAYS.map(name => [name, 0]));
     const counts = Object.fromEntries(BARANGAYS.map(name => [name, 0]));
     seniors.forEach(senior => {
       const illness = String(senior.illness || '').trim();
@@ -1247,27 +1275,29 @@ export default function AdminDashboard() {
       if (barangay && illness === heatIllness) counts[barangay] += 1;
     });
     return counts;
-  }, [seniors, heatIllness]);
+  }, [canViewMedicalMaps, healthDistribution, seniors, heatIllness]);
   const illnessMapHtml = useMemo(() => buildBarangayMapHtml(illnessCounts, true, heatIllness.toLowerCase()), [illnessCounts, heatIllness]);
   const illnessMappedCount = Object.values(illnessCounts).reduce((sum, count) => sum + count, 0);
   const illnessTotals = useMemo(() => {
+    if (canViewMedicalMaps) return Object.fromEntries(Object.entries(healthDistribution.illnesses).map(([illness, counts]) => [illness, Object.values(counts).reduce((sum, count) => sum + count, 0)]));
     const totals: Record<string, number> = {};
     seniors.forEach(senior => {
       const illness = String(senior.illness || '').trim();
       if (illness) totals[illness] = (totals[illness] ?? 0) + 1;
     });
     return totals;
-  }, [seniors]);
+  }, [canViewMedicalMaps, healthDistribution, seniors]);
 
   // Total seniors per category, shown as a count on each category chip.
   const categoryTotals = useMemo(() => {
+    if (canViewMedicalMaps) return Object.fromEntries(Object.entries(healthDistribution.categories).map(([category, counts]) => [category, Object.values(counts).reduce((sum, count) => sum + count, 0)]));
     const totals: Record<string, number> = {};
     seniors.forEach((senior) => {
       const category = String(senior.category || '').trim() || 'Not Specified';
       totals[category] = (totals[category] ?? 0) + 1;
     });
     return totals;
-  }, [seniors]);
+  }, [canViewMedicalMaps, healthDistribution, seniors]);
 
   const activeMapCounts = isSuperAdmin ? memberBarangayCounts : barangayCounts;
   const activeMapTotal = isSuperAdmin ? mappedMemberCount : mappedSeniorCount;
@@ -1651,9 +1681,9 @@ export default function AdminDashboard() {
         )}
 
         {/* ── SENIOR MAPS ── */}
-        {(canViewSeniorMap || isSuperAdmin) && (
+        {(canViewSeniorMap || canViewMedicalMaps || isSuperAdmin) && (
           <View style={[s.mapsLayout, width >= 1000 && s.mapsLayoutWide]}>
-          <View style={s.mapSection}>
+          {(canViewSeniorMap || isSuperAdmin) && <View style={s.mapSection}>
             <View style={s.mapSectionHeader}>
               <SectionHeader
                 title={isSuperAdmin ? 'Live AUREA members' : 'Where seniors live'}
@@ -1718,8 +1748,8 @@ export default function AdminDashboard() {
                 Approximate barangay centers · © OpenStreetMap contributors
               </Text>
             </View>
-          </View>
-          {canViewSeniorMap && <View style={s.mapSection}>
+          </View>}
+          {(canViewSeniorMap || canViewMedicalMaps) && <View style={s.mapSection}>
             <View style={s.mapSectionHeader}>
               <SectionHeader title="Senior categories" subtitle="Select a health or mobility category to see its distribution by barangay." />
             </View>
@@ -1752,9 +1782,9 @@ export default function AdminDashboard() {
               </Pressable>
               </View>
               <View style={s.mapFrame}>
-                {isUsersLoading ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /></View>
+                {(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /></View>
                   : <BarangayMap html={categoryMapHtml} title={`${heatCategory} senior distribution in Pateros`} />}
-                {!isUsersLoading && (
+                {!(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) && (
                   <View style={s.mapBadge} pointerEvents="none">
                     <Ionicons name="flame" size={12} color={C.danger} />
                     <Text style={s.mapBadgeTxt}>{categoryMappedCount} mapped</Text>
@@ -1772,7 +1802,7 @@ export default function AdminDashboard() {
               </View>
             </View>
           </View>}
-          {canViewSeniorMap && <View style={s.mapSection}>
+          {(canViewSeniorMap || canViewMedicalMaps) && <View style={s.mapSection}>
             <View style={s.mapSectionHeader}>
               <SectionHeader title="Senior illnesses" subtitle="Select a specific illness to see its distribution across barangays." />
             </View>
@@ -1802,9 +1832,9 @@ export default function AdminDashboard() {
                 </Pressable>
               </View>
               <View style={s.mapFrame}>
-                {isUsersLoading ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /></View>
+                {(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /></View>
                   : <BarangayMap html={illnessMapHtml} title={`${heatIllness} senior distribution in Pateros`} />}
-                {!isUsersLoading && (
+                {!(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) && (
                   <View style={s.mapBadge} pointerEvents="none">
                     <Ionicons name="medical" size={12} color={C.primary} />
                     <Text style={s.mapBadgeTxt}>{illnessMappedCount} mapped</Text>
@@ -1831,26 +1861,13 @@ export default function AdminDashboard() {
         {/* ── POPULATION PROFILE ── */}
         {isSuperAdmin && (
           <View style={s.mapSection}>
+            <View style={[s.liveActivityLayout, width >= 1000 && s.liveActivityLayoutWide]}>
+            <View style={s.liveMembersColumn}>
             <SectionHeader
               title="Live AUREA members"
               subtitle="Registered member counts by barangay, refreshed every minute. Addresses are grouped to protect privacy."
             />
-            <Pressable
-              style={({ pressed }) => [s.pendingVerificationCard, pressed && s.pressed]}
-              onPress={() => router.push('/admin-senior-citizens')}
-              accessibilityRole="button"
-              accessibilityLabel={`${pendingVerificationCount} senior profiles awaiting verification. Open the senior registry.`}
-            >
-              <View style={s.pendingVerificationIcon}><Ionicons name="time-outline" size={20} color={C.goldDark} /></View>
-              <View style={{ flex: 1 }}>
-                <Text style={s.pendingVerificationTitle}>Pending verification</Text>
-                <Text style={s.pendingVerificationSub}>Senior profiles awaiting OSCA verification</Text>
-              </View>
-              <Text style={s.pendingVerificationCount}>{pendingVerificationCount}</Text>
-              <Ionicons name="chevron-forward" size={18} color={C.inkFaint} />
-            </Pressable>
-            <View style={[s.liveActivityLayout, width >= 1000 && s.liveActivityLayoutWide]}>
-            <View style={[s.mapCard, s.liveMembersCard]}>
+            <View style={s.mapCard}>
               <View style={s.mapFrame}>
                 {isUsersLoading ? (
                   <View style={s.mapLoading}>
@@ -1889,6 +1906,7 @@ export default function AdminDashboard() {
                 </Pressable>
               </View>
               <Text style={s.mapAttribution}>Approximate barangay centers · © OpenStreetMap contributors</Text>
+            </View>
             </View>
             <View style={s.liveActivitySection}>
               <SectionHeader title="Monthly app activity" subtitle="New member registrations · last 12 months" />
@@ -2006,7 +2024,7 @@ export default function AdminDashboard() {
         {!isSuperAdmin && (
           <>
             {/* Users */}
-            {role !== 'osca admin' && activeTab === 'users' && (
+            {!['osca admin', 'med admin', 'health center'].includes(role) && activeTab === 'users' && (
               <View style={s.listCard}>
                 <View style={s.listHeader}>
                   <Text style={s.listHeaderTxt}>{visibleUsers.length} of {users.length} registered users</Text>
@@ -2071,10 +2089,10 @@ export default function AdminDashboard() {
                     <View style={s.statCard}><Text style={s.statValue}>{analytics?.stats?.pending ?? 0}</Text><Text style={s.statLabel}>Pending</Text></View>
                   </View>
                   <View style={s.chipRow}>
-                    {['all', 'birthday', 'cinema'].map((category) => (
+                    {([['all', 'All'], ['birthday', 'Birthday'], ['checkup', 'Check-ups'], ['cinema', 'Cinema']] as const).map(([category, label]) => (
                       <Pressable key={category} onPress={() => setTransactionCategory(category)}>
                         <View style={[s.filterChip, transactionCategory === category && s.filterChipActive]}>
-                          <Text style={[s.filterChipTxt, transactionCategory === category && s.filterChipTxtActive]}>{category} · {analytics?.stats?.byCategory?.[category] ?? 0}</Text>
+                          <Text style={[s.filterChipTxt, transactionCategory === category && s.filterChipTxtActive]}>{label} · {analytics?.stats?.byCategory?.[category] ?? 0}</Text>
                         </View>
                       </Pressable>
                     ))}
@@ -2103,7 +2121,7 @@ export default function AdminDashboard() {
                           <Ionicons name="swap-horizontal" size={18} color={C.goldDark} />
                         </View>
                         <View style={{ flex: 1 }}>
-                          <Text style={s.listName} numberOfLines={1}>{tx.type ?? 'Transaction'}</Text>
+                          <Text style={s.listName} numberOfLines={1}>{tx.transaction_title ?? tx.type ?? 'Transaction'}</Text>
                           <Text style={s.listSub} numberOfLines={1}>{tx.createdAt ?? tx.created_at ?? ''}</Text>
                         </View>
                         <Chip label={tx.status ?? 'Unknown'} tone={tone as any} />
@@ -2555,9 +2573,9 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   mapSection: { flex: 1, minWidth: 0 },
   liveActivityLayout: { gap: 20 },
   liveActivityLayoutWide: { flexDirection: 'row', alignItems: 'stretch' },
-  liveMembersCard: { flex: 2, minWidth: 0 },
-  liveActivitySection: { flex: 1, minWidth: 0, flexDirection: 'column' },
-  activityCard: { flexGrow: 1, minHeight: 0, paddingHorizontal: sp(4), paddingVertical: sp(4) },
+  liveMembersColumn: { flex: 1, minWidth: 0 },
+  liveActivitySection: { flex: 1, minWidth: 0, flexDirection: 'column', alignSelf: 'stretch' },
+  activityCard: { flex: 1, minHeight: 0, alignSelf: 'stretch', paddingHorizontal: sp(4), paddingVertical: sp(4) },
   activitySummary: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: sp(3), borderBottomWidth: 1, borderBottomColor: C.lineSoft },
   activityIcon: { width: 38, height: 38, borderRadius: R.control, alignItems: 'center', justifyContent: 'center', backgroundColor: C.primarySoft },
   activitySummaryLabel: { fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint },
@@ -2570,11 +2588,6 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   activityBar: { width: '76%', maxWidth: 32, borderRadius: 6 },
   activityMonth: { height: 22, paddingTop: 5, fontFamily: 'InterBody', fontSize: 11, color: C.inkFaint },
   activityFootnote: { fontFamily: 'InterBody', fontSize: 12, color: C.inkFaint, lineHeight: 17, paddingTop: sp(3) },
-  pendingVerificationCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, marginBottom: 12, borderRadius: R.card, backgroundColor: C.goldSoft, borderWidth: 1, borderColor: '#EAD7B0' },
-  pendingVerificationIcon: { width: 40, height: 40, borderRadius: R.control, alignItems: 'center', justifyContent: 'center', backgroundColor: C.white },
-  pendingVerificationTitle: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 14, color: C.ink },
-  pendingVerificationSub: { fontFamily: 'InterBody', fontSize: 12.5, color: C.inkSoft, marginTop: 2 },
-  pendingVerificationCount: { ...NUM, fontFamily: 'FraunTitle', fontSize: 26, color: C.goldDark },
   mapCard: {
     ...surface(C, dark),
     borderRadius: R.card, overflow: 'hidden', marginBottom: sp(6),

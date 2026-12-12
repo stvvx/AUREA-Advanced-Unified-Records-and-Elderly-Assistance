@@ -3,7 +3,7 @@ import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, V
 import { Text, TextInput } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { PhysicalIdButton } from './PhysicalIdControls';
 import { useAuth } from '../context/AuthContext';
 import { oscaDocumentRequest, requestTypeLabel, type OscaDocumentApplication, type OscaDocumentService } from '../services/oscaDocumentApi';
@@ -98,7 +98,6 @@ function SectionHeader({ icon, title, right }: { icon: keyof typeof Ionicons.gly
 }
 
 export default function OscaDocumentQueue({ service, title }: { service: OscaDocumentService; title: string }) {
-  const router = useRouter();
   const { user } = useAuth();
   const token = user?.token;
   const isPhilHealth = service === 'philhealth';
@@ -175,20 +174,13 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
   return (
     <SafeAreaView style={q.screen}>
       <ScrollView contentContainerStyle={q.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        {/* Top bar */}
-        <Pressable
-          onPress={() => { if (selected) { setSelected(null); setError(''); } else router.back(); }}
-          disabled={loading}
-          style={({ pressed }) => [q.backButton, pressed && q.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel={selected ? 'Back to requests' : 'Back'}
-        >
-          <Ionicons name="chevron-back" size={20} color="#1F5C3E" />
-          <Text style={q.backText}>{selected ? 'Back to requests' : 'Back'}</Text>
-        </Pressable>
-
         <View style={q.hero}>
           <View style={q.heroDecor} />
+          {selected && <Pressable onPress={() => { setSelected(null); setError(''); }} disabled={loading}
+            style={({ pressed }) => [q.backButton, q.heroBackButton, pressed && q.pressed]}
+            accessibilityRole="button" accessibilityLabel="Back to requests">
+            <Ionicons name="chevron-back" size={18} color="#FFFFFF" /><Text style={q.heroBackText}>Back to requests</Text>
+          </Pressable>}
           <Text style={q.eyebrow}>OSCA · ADMIN REVIEW</Text>
           <Text style={q.title}>{title}</Text>
           {!selected && loaded && (
@@ -406,17 +398,19 @@ const SHADOW = {
 } as const;
 
 const q = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F6F8F2' },
-  content: { padding: 16, paddingBottom: 56, gap: 14 },
+  screen: { flex: 1, backgroundColor: '#F2F5EF' },
+  content: { padding: 20, paddingBottom: 56, gap: 14, width: '100%', maxWidth: 1480, alignSelf: 'center' },
   pressed: { opacity: 0.85, transform: [{ scale: 0.99 }] },
 
   backButton: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 2, minHeight: 44, paddingRight: 14, paddingLeft: 6, borderRadius: 22, backgroundColor: '#E8F3EC' },
   backText: { color: '#1F5C3E', fontWeight: '700', fontSize: 14 },
 
-  hero: { backgroundColor: '#1F5C3E', borderRadius: 24, padding: 22, overflow: 'hidden' },
+  hero: { backgroundColor: '#0F3323', borderRadius: 24, padding: 22, minHeight: 126, overflow: 'hidden' },
   heroDecor: { position: 'absolute', right: -36, top: -46, width: 150, height: 150, borderRadius: 75, backgroundColor: 'rgba(255,255,255,0.07)' },
-  eyebrow: { color: '#F2CE8B', fontSize: 11, fontWeight: '700', letterSpacing: 1.6 },
-  title: { color: '#FFFFFF', fontSize: 26, fontWeight: '800', marginTop: 4, lineHeight: 32 },
+  eyebrow: { color: '#A8D9B9', fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
+  title: { color: '#FFFFFF', fontSize: 28, fontWeight: '800', marginTop: 4, lineHeight: 34 },
+  heroBackButton: { marginBottom: 10, backgroundColor: 'rgba(255,255,255,0.13)' },
+  heroBackText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
   heroPill: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: '#F6F8F2', borderRadius: 14, paddingHorizontal: 11, paddingVertical: 5, marginTop: 14 },
   heroPillText: { color: '#1F5C3E', fontSize: 12, fontWeight: '700' },
 

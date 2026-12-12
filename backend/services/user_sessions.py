@@ -44,7 +44,6 @@ def authenticated_user_from_token(token, rest_call):
             }) or []
             session_expiry = session.get("token_expires_at")
 
-    try:
     if not users:
         return None, ("Hindi valid ang session mo. Mag-log in ulit.", 401)
 

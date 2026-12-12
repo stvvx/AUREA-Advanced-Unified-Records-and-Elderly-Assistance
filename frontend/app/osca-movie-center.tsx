@@ -4,6 +4,7 @@ import {
   ScrollView,
   StyleSheet,
   StatusBar,
+  Pressable,
   TouchableOpacity,
   ActivityIndicator,
   Alert,
@@ -13,7 +14,6 @@ import {
 import { Text, TextInput } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import Constants from 'expo-constants';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useAuth } from '../context/AuthContext';
@@ -551,24 +551,28 @@ export default function AdminMovieCenter() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
+          <View style={styles.headerIcon}><Ionicons name="film" size={22} color="#F2C879" /></View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.eyebrow}>AUREA ADMINISTRATION</Text>
+            <Text style={styles.eyebrow}>OSCA · ADMIN</Text>
             <Text style={styles.title}>Movie Center</Text>
             <Text style={styles.subtitle}>
               Movies, screenings and reservations
             </Text>
           </View>
+          <Pressable onPress={() => void refresh()} style={styles.headerRefresh} accessibilityRole="button" accessibilityLabel="Refresh movie center">
+            <Ionicons name="refresh" size={19} color="#FFFFFF" />
+          </Pressable>
         </View>
 
-        <LinearGradient colors={[C.primary, C.dark]} style={styles.banner}>
-          <Ionicons name="film" size={30} color="#FFFFFF" />
+        <View style={styles.banner}>
+          <View style={styles.bannerIcon}><Ionicons name="film" size={22} color={C.primary} /></View>
           <View style={{ flex: 1 }}>
             <Text style={styles.bannerTitle}>Community Movie Center</Text>
             <Text style={styles.bannerText}>
               Manage movie schedules and monitor senior citizen reservations.
             </Text>
           </View>
-        </LinearGradient>
+        </View>
 
         <View style={styles.stats}>
           <View style={styles.statCard}>
@@ -1228,23 +1232,30 @@ export default function AdminMovieCenter() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: C.bg },
-  container: { padding: 20, paddingBottom: 50 },
+  safe: { flex: 1, backgroundColor: '#F2F5EF' },
+  container: { padding: 20, paddingBottom: 50, width: '100%', maxWidth: 1480, alignSelf: 'center' },
 
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 13,
-    marginBottom: 22,
+    gap: 14,
+    minHeight: 126,
+    marginTop: 0,
+    marginBottom: 18,
+    padding: 20,
+    borderRadius: 24,
+    backgroundColor: C.dark,
   },
+  headerIcon: { width: 50, height: 50, borderRadius: 16, backgroundColor: 'rgba(242,200,121,0.16)', alignItems: 'center', justifyContent: 'center' },
+  headerRefresh: { width: 44, height: 44, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.13)', alignItems: 'center', justifyContent: 'center' },
   eyebrow: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.2,
-    color: C.gold,
+    color: '#A8D9B9',
   },
-  title: { fontSize: 25, fontWeight: '800', color: C.ink },
-  subtitle: { fontSize: 12, color: C.muted, marginTop: 2 },
+  title: { fontSize: 27, fontWeight: '800', color: '#FFFFFF', marginTop: 3 },
+  subtitle: { fontSize: 13, color: '#D5E6DA', marginTop: 3 },
 
   banner: {
     flexDirection: 'row',
@@ -1252,11 +1263,15 @@ const styles = StyleSheet.create({
     gap: 15,
     padding: 20,
     borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: C.line,
     marginBottom: 18,
   },
-  bannerTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
+  bannerIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C.soft },
+  bannerTitle: { color: C.ink, fontSize: 17, fontWeight: '800' },
   bannerText: {
-    color: '#E4F1E8',
+    color: C.muted,
     fontSize: 12,
     lineHeight: 18,
     marginTop: 4,

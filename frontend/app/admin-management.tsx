@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import Constants from 'expo-constants';
 import { useAuth } from '../context/AuthContext';
 
@@ -88,7 +88,7 @@ const EMPTY_DATA: Data = { users: [], transactions: [], stats: {}, issues: [], f
 
 const SECTIONS = {
   users: { title: 'All users', tab: 'Users', subtitle: 'Manage registered AUREA accounts', icon: 'people' },
-  transactions: { title: 'Transactions', tab: 'Transactions', subtitle: 'Review benefits and cinema activity', icon: 'swap-horizontal' },
+  transactions: { title: 'Transactions', tab: 'Transactions', subtitle: 'Review check-up appointments, benefits, and resident activity', icon: 'swap-horizontal' },
   issues: { title: 'Reports & feedback', tab: 'Reports', subtitle: 'Review resident-submitted concerns', icon: 'flag' },
   audit: { title: 'Audit logs', tab: 'Audit', subtitle: 'Review administrative activity', icon: 'server' },
 } as const satisfies Record<string, { title: string; tab: string; subtitle: string; icon: IconName }>;
@@ -212,7 +212,6 @@ function summarize(details: unknown): string[] {
    Screen
    ====================================================================== */
 export default function AdminManagement() {
-  const router = useRouter();
   const { user } = useAuth();
   const params = useLocalSearchParams<{ section?: string }>();
   const token = user?.token;
@@ -345,7 +344,6 @@ export default function AdminManagement() {
   return (
     <View style={s.page}>
       <View style={s.topbar}>
-        <Pressable onPress={() => router.back()} style={s.iconBtn} accessibilityRole="button" accessibilityLabel="Go back"><Ionicons name="arrow-back" size={20} color="#FFF" /></Pressable>
         <View style={s.headerIcon}><Ionicons name={meta.icon} size={21} color={C.accent} /></View>
         <View style={{ flex: 1 }}>
           <Text style={s.eyebrow}>SUPER ADMIN</Text>
@@ -651,14 +649,14 @@ const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bg },
 
-  topbar: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 18, marginTop: 18, padding: 14, borderRadius: 20, backgroundColor: C.deeper },
-  iconBtn: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
-  headerIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(215,154,53,0.18)' },
-  eyebrow: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: C.accent },
-  title: { fontSize: 20, fontWeight: '700', color: '#FFF' },
-  subtitle: { fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
+  topbar: { minHeight: 126, flexDirection: 'row', alignItems: 'center', gap: 14, marginHorizontal: 18, marginTop: 18, padding: 20, borderRadius: 24, backgroundColor: C.deeper },
+  iconBtn: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.12)' },
+  headerIcon: { width: 50, height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(215,154,53,0.18)' },
+  eyebrow: { fontSize: 11, fontWeight: '800', letterSpacing: 1.1, color: C.accent },
+  title: { fontSize: 27, fontWeight: '800', color: '#FFF', marginTop: 3 },
+  subtitle: { fontSize: 13, color: 'rgba(255,255,255,0.78)', marginTop: 3 },
 
-  content: { width: '100%', maxWidth: 1100, alignSelf: 'center', paddingHorizontal: 18, paddingBottom: 28, gap: 12 },
+  content: { width: '100%', maxWidth: 1480, alignSelf: 'center', paddingHorizontal: 22, paddingBottom: 28, gap: 12 },
   error: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 18, marginBottom: 8, padding: 12, borderRadius: 12, backgroundColor: C.dangerBg },
   errorText: { color: C.danger, fontSize: 13, flex: 1 },
 

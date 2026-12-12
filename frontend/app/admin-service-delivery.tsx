@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
 import * as Location from 'expo-location';
@@ -99,7 +99,6 @@ window.addEventListener('resize',()=>map.invalidateSize());
 export default function AdminServiceDelivery() {
   const { user } = useAuth();
   const token = user?.token;
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const [records, setRecords] = useState<ServiceRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -264,7 +263,6 @@ export default function AdminServiceDelivery() {
     <View style={s.page}>
       <View style={s.hero}>
         <View style={s.heroTop}>
-          <Pressable onPress={() => router.push('/admin-dashboard' as any)} style={s.roundButton} accessibilityRole="button" accessibilityLabel="Back to dashboard"><Ionicons name="arrow-back" size={21} color="#FFFFFF" /></Pressable>
           <View style={s.heroBadge}><Ionicons name="people" size={15} color="#FFFFFF" /><Text style={s.heroBadgeText}>OSCA • Pateros</Text></View>
           <Pressable onPress={() => void load()} style={s.roundButton} accessibilityRole="button" accessibilityLabel="Refresh service delivery"><Ionicons name="refresh" size={19} color="#FFFFFF" /></Pressable>
         </View>
@@ -484,7 +482,7 @@ export default function AdminServiceDelivery() {
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
-  hero: { backgroundColor: C.dark, paddingHorizontal: 24, paddingTop: 20, paddingBottom: 26, gap: 20, overflow: 'visible', zIndex: 5, elevation: 5 },
+  hero: { marginHorizontal: 18, marginTop: 18, borderRadius: 24, backgroundColor: C.dark, paddingHorizontal: 24, paddingTop: 20, paddingBottom: 26, gap: 20, overflow: 'visible', zIndex: 5, elevation: 5 },
   heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   roundButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
   heroBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 12, paddingVertical: 8 }, heroBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
@@ -504,7 +502,7 @@ const s = StyleSheet.create({
   dropdownServiceIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: C.pale, alignItems: 'center', justifyContent: 'center' },
   dropdownServiceName: { flex: 1, color: C.ink, fontSize: 14, fontWeight: '700' },
   dropdownCount: { minWidth: 28, textAlign: 'center', color: C.green, fontSize: 12, fontWeight: '800', backgroundColor: C.pale, borderRadius: 14, paddingHorizontal: 7, paddingVertical: 4, overflow: 'hidden' },
-  content: { padding: 20, gap: 16, maxWidth: 1100, width: '100%', alignSelf: 'center', paddingBottom: 40 },
+  content: { padding: 20, gap: 16, maxWidth: 1480, width: '100%', alignSelf: 'center', paddingBottom: 40 },
   summaryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   summary: { flex: 1, minWidth: 220, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 16, padding: 18, gap: 4 },
   summaryLabel: { color: C.muted, fontSize: 13 }, summaryValue: { color: C.ink, fontSize: 28, fontWeight: '800' }, muted: { color: C.muted, fontSize: 13, lineHeight: 19 },

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
@@ -54,6 +54,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
   const [servicesExpanded, setServicesExpanded] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const hasActiveService = serviceItems.some((item) => item.key === active);
   const servicesOpen = hasActiveService || servicesExpanded;
   useEffect(() => {
@@ -105,12 +106,16 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
     : medicalRole
       ? [
           { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
-          ...(medicalAdmin ? [{ key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' }] : []),
-          { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
+          ...(medicalAdmin ? [
+            { key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
+            { key: 'checkup-records', label: 'Check-up records', icon: 'documents', route: '/admin-checkup-records' },
+            { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
+          ] : []),
         ]
       : [
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
         { key: 'announcements', label: 'Announcements', icon: 'megaphone', route: '/admin-announcements' },
+        { key: 'verification', label: 'Account Verification', icon: 'shield-checkmark', route: '/account-verification' },
         { key: 'seniors', label: 'Senior citizens', icon: 'people', route: '/admin-senior-citizens' },
         { key: 'feedback', label: 'Feedback', icon: 'chatbox-ellipses', route: '/osca-feedback' },
         { key: 'service-delivery', label: 'Service Delivery', icon: 'briefcase', route: '/admin-service-delivery' },
@@ -241,7 +246,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         </View>}
       </View>
       <Pressable
-        onPress={() => void handleLogout()}
+        onPress={() => setLogoutConfirmOpen(true)}
         disabled={loggingOut}
         accessibilityRole="button"
         accessibilityLabel={loggingOut ? 'Logging out' : 'Log out'}
@@ -256,6 +261,40 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         <Ionicons name="log-out-outline" size={19} color="#A32F26" />
         {!compact && <NativeText style={styles.logoutText}>{loggingOut ? 'Logging out…' : 'Log out'}</NativeText>}
       </Pressable>
+      <Modal
+        visible={logoutConfirmOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { if (!loggingOut) setLogoutConfirmOpen(false); }}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.confirmCard}>
+            <View style={styles.confirmIcon}>
+              <Ionicons name="log-out-outline" size={23} color="#A32F26" />
+            </View>
+            <NativeText style={styles.confirmTitle}>Log out?</NativeText>
+            <NativeText style={styles.confirmMessage}>Are you sure you want to log out of AUREA?</NativeText>
+            <View style={styles.confirmActions}>
+              <Pressable
+                onPress={() => setLogoutConfirmOpen(false)}
+                disabled={loggingOut}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed, loggingOut && styles.logoutDisabled]}
+              >
+                <NativeText style={styles.cancelButtonText}>Cancel</NativeText>
+              </Pressable>
+              <Pressable
+                onPress={() => void handleLogout()}
+                disabled={loggingOut}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.confirmButton, pressed && styles.pressed, loggingOut && styles.logoutDisabled]}
+              >
+                {loggingOut ? <ActivityIndicator size="small" color="#FFFFFF" /> : <NativeText style={styles.confirmButtonText}>Log out</NativeText>}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -315,4 +354,14 @@ const styles = StyleSheet.create({
   logoutButtonCompact: { width: 44 },
   logoutText: { color: '#A32F26', fontSize: 13, fontWeight: '700' },
   logoutDisabled: { opacity: 0.55 },
+  modalBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: 'rgba(8, 25, 17, 0.48)' },
+  confirmCard: { width: '100%', maxWidth: 400, alignItems: 'center', padding: 26, borderRadius: 20, backgroundColor: '#FFFFFF', elevation: 12 },
+  confirmIcon: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#FFF1F0', marginBottom: 14 },
+  confirmTitle: { color: '#102F21', fontSize: 22, fontWeight: '800' },
+  confirmMessage: { marginTop: 8, color: '#64756B', fontSize: 14, textAlign: 'center', lineHeight: 21 },
+  confirmActions: { width: '100%', flexDirection: 'row', gap: 10, marginTop: 24 },
+  cancelButton: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#DCE7D8', borderRadius: 12, backgroundColor: '#FFFFFF' },
+  cancelButtonText: { color: '#41564A', fontSize: 14, fontWeight: '700' },
+  confirmButton: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#A32F26' },
+  confirmButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
 });

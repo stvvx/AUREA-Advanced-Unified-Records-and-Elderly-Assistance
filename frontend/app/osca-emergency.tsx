@@ -39,7 +39,7 @@ type DetailSection = { title: string; rows: Row[] };
 
 /* ---------- Constants ---------- */
 const PAGE_SIZE = 25;
-const STAFF_ROLES: ReadonlySet<string> = new Set(['osca admin', 'med admin', 'health center']);
+const STAFF_ROLES: ReadonlySet<string> = new Set(['osca admin', 'med admin']);
 const EMERGENCY_STATUSES = ['Acknowledged', 'In Progress', 'Referred', 'Resolved', 'Closed'] as const satisfies readonly Status[];
 const EMPTY_DRAFT: Draft = { status: 'Acknowledged', referredTo: '', note: '' };
 const FALLBACK_CATEGORY = 'Emergency report';
@@ -66,13 +66,13 @@ function buildRows(report: Detail): Row[] {
     { key: 'ref', label: 'Reference', value: report.id, selectable: true },
     { key: 'time', label: 'Submitted', value: emergencyReportTime(report.created_at) },
     { key: 'reporter', label: 'Nag-report', value: d.reporter },
-    { key: 'location', label: 'Lokasyon', value: d.location, selectable: true },
-    { key: 'contact', label: 'Contact', value: d.contact, selectable: true },
-    { key: 'regContact', label: 'Registered contact', value: d.registered_contact, selectable: true },
-    { key: 'regAddress', label: 'Registered address', value: d.registered_address, selectable: true },
+    { key: 'location', label: 'Lokasyon', value: d.location ?? undefined, selectable: true },
+    { key: 'contact', label: 'Contact', value: d.contact ?? undefined, selectable: true },
+    { key: 'regContact', label: 'Registered contact', value: d.registered_contact ?? undefined, selectable: true },
+    { key: 'regAddress', label: 'Registered address', value: d.registered_address ?? undefined, selectable: true },
     { key: 'gps', label: 'GPS coordinates', value: hasGps ? `${d.latitude!.toFixed(6)}, ${d.longitude!.toFixed(6)}` : undefined, selectable: true },
-    { key: 'referral', label: 'Referral', value: report.referred_to },
-    { key: 'lastNote', label: 'Huling note', value: report.review_note },
+    { key: 'referral', label: 'Referral', value: report.referred_to ?? undefined },
+    { key: 'lastNote', label: 'Huling note', value: report.review_note ?? undefined },
   ];
   return rows.filter((row) => !!row.value);
 }
@@ -192,7 +192,7 @@ function EmergencyQueue({ token }: { token?: string }) {
         </View>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           {selected && <PhysicalIdButton label="Bumalik sa listahan" secondary disabled={busy} onPress={() => { setSelected(null); setError(''); }} />}
-          {!token && <View style={styles.stateCard}><Ionicons name="lock-closed-outline" size={25} color="#71857A" /><Text style={styles.stateText}>Para sa OSCA at Health Center staff ang report queue.</Text></View>}
+          {!token && <View style={styles.stateCard}><Ionicons name="lock-closed-outline" size={25} color="#71857A" /><Text style={styles.stateText}>Para sa OSCA admin at Med Admin ang report queue.</Text></View>}
           {busy && <View style={styles.loading}><ActivityIndicator color="#1F5C3E" /><Text style={styles.stateText}>Kinukuha ang mga report...</Text></View>}
           {!!error && <View style={styles.errorCard} accessibilityRole="alert"><Ionicons name="alert-circle-outline" size={22} color="#B3432E" /><Text style={styles.errorText}>{error}</Text></View>}
 
@@ -278,16 +278,16 @@ function EmergencyQueue({ token }: { token?: string }) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, flexDirection: 'row', backgroundColor: '#F2F6F1' },
+  screen: { flex: 1, flexDirection: 'row', backgroundColor: '#F2F5EF' },
   main: { flex: 1, minWidth: 0 },
-  topbar: { minHeight: 112, backgroundColor: '#123724', paddingHorizontal: 22, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', gap: 14 },
-  headingIcon: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
+  topbar: { minHeight: 126, marginHorizontal: 18, marginTop: 18, marginBottom: 2, borderRadius: 24, backgroundColor: '#0F3323', paddingHorizontal: 22, paddingVertical: 20, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  headingIcon: { width: 50, height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(242,200,121,0.16)' },
   headingText: { flex: 1 },
-  eyebrow: { color: '#AFD0BB', fontSize: 10, fontWeight: '700', letterSpacing: 1.1 },
-  title: { color: '#FFFFFF', fontSize: 23, fontWeight: '700', marginTop: 2 },
-  subtitle: { color: '#D8E8DE', fontSize: 12, marginTop: 3 },
+  eyebrow: { color: '#A8D9B9', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
+  title: { color: '#FFFFFF', fontSize: 27, fontWeight: '800', marginTop: 3 },
+  subtitle: { color: '#D5E6DA', fontSize: 13, marginTop: 3 },
   iconButton: { width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
-  content: { width: '100%', maxWidth: 1050, alignSelf: 'center', padding: 22, gap: 16 },
+  content: { width: '100%', maxWidth: 1480, alignSelf: 'center', padding: 22, gap: 16 },
   alertBanner: { backgroundColor: '#B42318', borderRadius: 14, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
   alertBannerText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700', flex: 1 },
   reportCard: { backgroundColor: '#FFFFFF', borderColor: '#D3DDD6', borderWidth: 1, borderRadius: 16, padding: 18, gap: 12 },
