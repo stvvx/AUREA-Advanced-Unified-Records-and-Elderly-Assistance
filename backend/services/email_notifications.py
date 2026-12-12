@@ -208,10 +208,12 @@ def notify_user(user_id, subject, body, *, email=None, requirements=()):
             if username:
                 connection.login(username, password)
             connection.send_message(message, to_addrs=[recipient.addresses[0].addr_spec])
+            logger.info("Email notification accepted by SMTP.")
         finally:
             connection.close()
-    except (OSError, ValueError, MessageError) as error:
-        logger.warning("Could not send email notification (%s)", type(error).__name__)
+    except (OSError, ValueError, MessageError, smtplib.SMTPException) as error:
+        logger.warning("Could not send email notification (error=%s, smtp_code=%s)",
+                       type(error).__name__, getattr(error, "smtp_code", None))
 
 
 def notify_profile(user_id, *, email=None):
@@ -222,14 +224,14 @@ def notify_profile(user_id, *, email=None):
 
 
 def notify_push_and_sms(user_id, subject, body):
-    """Send optional SMS and Expo push notifications according to user preferences."""
+    """Send automatic profile-number SMS and optional Expo push notifications."""
     if not user_id:
         return
     try:
         response = requests.get(
             f"{Config.SUPABASE_URL}/rest/v1/notification_preferences",
             headers=Config.supabase_headers(),
-            params={"user_id": f"eq.{user_id}", "select": "sms_enabled,sms_number,push_enabled,push_token", "limit": 1},
+            params={"user_id": f"eq.{user_id}", "select": "push_enabled,push_token", "limit": 1},
             timeout=(3, 5),
         )
         response.raise_for_status()
@@ -237,20 +239,55 @@ def notify_push_and_sms(user_id, subject, body):
     except requests.RequestException:
         preferences = {}
 
-    if preferences.get("sms_enabled") and preferences.get("sms_number"):
-        account_sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
-        auth_token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
-        from_number = os.getenv("TWILIO_FROM_NUMBER", "").strip()
-        if account_sid and auth_token and from_number:
-            try:
-                requests.post(
-                    f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json",
-                    auth=(account_sid, auth_token),
-                    data={"To": preferences["sms_number"], "From": from_number, "Body": f"{subject}\n{body}"},
-                    timeout=10,
+    api_key = os.getenv("UNISMS_API_KEY", "").strip()
+    sender_id = os.getenv("UNISMS_SENDER_ID", "").strip()
+    phone_number = None
+    try:
+        profile_response = requests.get(
+            f"{Config.SUPABASE_URL}/rest/v1/{Config.SUPABASE_USERS_TABLE}",
+            headers=Config.supabase_headers(),
+            params={"id": f"eq.{user_id}", "select": "contact", "limit": 1},
+            timeout=(3, 5),
+        )
+        profile_response.raise_for_status()
+        profiles = profile_response.json() or []
+        phone_number = _normalize_ph_phone(profiles[0].get("contact")) if profiles else None
+    except (requests.RequestException, ValueError, TypeError):
+        logger.warning("Could not load the profile phone number for SMS notification.")
+
+    if not api_key or not sender_id:
+        logger.warning("UniSMS notification skipped: API key or sender ID is not configured.")
+    elif not phone_number:
+        logger.warning("UniSMS notification skipped: profile contact is missing or is not a valid Philippine mobile number.")
+    else:
+        try:
+            response = requests.post(
+                "https://unismsapi.com/api/sms",
+                auth=(api_key, ""),
+                json={
+                    "recipient": phone_number,
+                    "content": f"{subject}\n{body}",
+                    "sender_id": sender_id,
+                },
+                timeout=10,
+            )
+            response.raise_for_status()
+            result = response.json()
+            if isinstance(result, dict) and (result.get("error") or result.get("errors")):
+                logger.warning("UniSMS rejected an SMS notification.")
+            else:
+                message_result = result.get("message", result) if isinstance(result, dict) else {}
+                logger.info(
+                    "UniSMS accepted an SMS notification (status=%s, reference_id=%s).",
+                    message_result.get("status", "accepted") if isinstance(message_result, dict) else "accepted",
+                    message_result.get("reference_id") if isinstance(message_result, dict) else None,
                 )
-            except requests.RequestException:
-                logger.warning("Could not send SMS notification.")
+        except requests.RequestException as error:
+            status_code = error.response.status_code if error.response is not None else None
+            logger.warning("Could not queue UniSMS notification (error=%s, http_status=%s)",
+                           type(error).__name__, status_code)
+        except ValueError:
+            logger.warning("UniSMS returned an unreadable SMS response.")
 
     if preferences.get("push_enabled") and preferences.get("push_token"):
         try:
@@ -261,6 +298,20 @@ def notify_push_and_sms(user_id, subject, body):
             )
         except requests.RequestException:
             logger.warning("Could not send push notification.")
+
+
+def _normalize_ph_phone(value):
+    """Return a profile contact number in +63 E.164 form for UniSMS."""
+    if not isinstance(value, str):
+        return None
+    digits = re.sub(r"\D", "", value)
+    if digits.startswith("63") and len(digits) == 12:
+        return f"+{digits}"
+    if digits.startswith("0") and len(digits) == 11:
+        return f"+63{digits[1:]}"
+    if len(digits) == 10 and digits.startswith("9"):
+        return f"+63{digits}"
+    return None
 
 
 def notify_emergency_push(user_ids, subject, body):
@@ -492,7 +543,7 @@ def transaction_update(row, changes, previous):
 def notify_activity(method, table, rows, *, owner_id=None, changes=None, previous=None):
     label = ACTIVITY_LABELS.get(table)
     action = ACTIVITY_ACTIONS.get(method)
-    if not label or not action or not os.getenv("SMTP_HOST", "").strip():
+    if not label or not action:
         return
     if isinstance(rows, dict):
         rows = [rows]
