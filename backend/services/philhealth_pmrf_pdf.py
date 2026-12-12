@@ -16,6 +16,7 @@ from reportlab.graphics.shapes import Drawing
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.colors import HexColor
 from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import canvas
 
 from services.senior_ids import format_senior_id
@@ -59,6 +60,48 @@ def _mark(pdf, x, y, selected):
     if selected:
         pdf.setFont("Helvetica-Bold", 8)
         pdf.drawString(x, y, "X")
+
+
+def _mark_checkbox(pdf, bounds, selected):
+    """Center an X in a template checkbox using its top-origin PDF bounds."""
+    if not selected:
+        return
+    left, top, right, bottom = bounds
+    font, size = "Helvetica-Bold", 8
+    text_width = pdfmetrics.stringWidth("X", font, size)
+    ascent, descent = pdfmetrics.getAscentDescent(font, size)
+    center_x = (left + right) / 2
+    center_y = A4[1] - ((top + bottom) / 2)
+    baseline_y = center_y - ((ascent + descent) / 2)
+    pdf.setFont(font, size)
+    pdf.drawString(center_x - text_width / 2, baseline_y, "X")
+
+
+_PERSONAL_CHECKBOXES = {
+    "male": (21.4, 327.1, 29.2, 336.1),
+    "female": (21.4, 339.9, 29.2, 348.9),
+    "single": (66.6, 325.0, 74.4, 334.1),
+    "married": (66.8, 336.1, 74.7, 345.2),
+    "legally separated": (66.6, 347.8, 74.5, 356.9),
+    "annulled": (113.8, 325.0, 121.7, 334.1),
+    "widow/er": (113.8, 336.2, 121.7, 345.3),
+    "filipino": (178.5, 327.1, 186.4, 337.4),
+    "dual citizen": (178.5, 342.3, 186.4, 352.6),
+    "foreign national": (265.5, 326.8, 273.4, 337.2),
+}
+
+
+def _draw_tin_digits(pdf, value, y):
+    """Fit the nine printed TIN boxes and show an optional branch suffix beside them."""
+    digits = re.sub(r"\D", "", str(value or ""))[:12]
+    # The printed PMRF has three groups of three TIN boxes.
+    centers = (388.5, 403.5, 418.5, 437.75, 452.5, 467.5, 486.5, 501.5, 516.5)
+    for center, digit in zip(centers, digits[:9]):
+        pdf.setFont("Helvetica", 8)
+        pdf.drawCentredString(center, y, digit)
+    if len(digits) > 9:
+        pdf.setFont("Helvetica", 7)
+        pdf.drawString(530, y, f"-{digits[9:12]}")
 
 
 def _draw_signature(pdf, value, x, y, width, height):
@@ -730,18 +773,17 @@ def generate_pmrf_pdf(form, signature=None, submitted_at=None, applicant_name=No
         pdf.drawCentredString(x, 553, digit)
     _fit_text(pdf, form.get("placeOfBirth"), 164, 543, 205, 7.0)
     _draw_boxed_digits(pdf, form.get("philSysId"), 381, 543, 190, 12)
-    _draw_boxed_digits(pdf, form.get("tin"), 381, 509, 145, 12)
+    _draw_tin_digits(pdf, form.get("tin"), 509)
 
-    _mark(pdf, 21, 506, _value(form, "sex").lower() == "male")
-    _mark(pdf, 21, 493, _value(form, "sex").lower() == "female")
-    civil_checks = {
-        "Single": (64, 508), "Married": (64, 496), "Legally Separated": (64, 484),
-        "Annulled": (113, 508), "Widow/er": (113, 496),
-    }
-    for choice, (x, y) in civil_checks.items():
-        _mark(pdf, x, y, _value(form, "civilStatus").lower() == choice.lower())
-    for choice, (x, y) in {"Filipino": (179, 505), "Dual Citizen": (179, 490), "Foreign National": (265, 505)}.items():
-        _mark(pdf, x, y, _value(form, "citizenship").lower() == choice.lower())
+    sex = _value(form, "sex").lower()
+    _mark_checkbox(pdf, _PERSONAL_CHECKBOXES["male"], sex == "male")
+    _mark_checkbox(pdf, _PERSONAL_CHECKBOXES["female"], sex == "female")
+    civil_status = _value(form, "civilStatus").lower()
+    for choice in ("single", "married", "legally separated", "annulled", "widow/er"):
+        _mark_checkbox(pdf, _PERSONAL_CHECKBOXES[choice], civil_status == choice)
+    citizenship = _value(form, "citizenship").lower()
+    for choice in ("filipino", "dual citizen", "foreign national"):
+        _mark_checkbox(pdf, _PERSONAL_CHECKBOXES[choice], citizenship == choice)
 
     # II. Address and contacts. Addresses are kept intact in the first address
     # cell because the digital PMRF stores each address as a single value.
@@ -881,7 +923,10 @@ def generate_pmrf_pdf(form, signature=None, submitted_at=None, applicant_name=No
         for page in PdfReader(extra_buffer).pages:
             writer.add_page(page)
 
-    _draw_requirement_pages(writer, attachments, applicant or {}, form)
+    _draw_requirement_pages(
+        writer, attachments, applicant or {}, form,
+        signature=signature, submitted_at=submitted_at,
+    )
 
     result = BytesIO()
     writer.write(result)
