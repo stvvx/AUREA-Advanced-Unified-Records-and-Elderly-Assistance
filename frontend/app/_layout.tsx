@@ -105,8 +105,10 @@ export default function RootLayout() {
 
 function StaffAppearanceGate({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const pathname = usePathname();
   const staffRole = user?.role?.trim().toLowerCase();
-  const forceLight = staffRole === 'osca admin' || staffRole === 'super admin' || staffRole === 'med admin';
+  const forceLight = staffRole === 'osca admin' || staffRole === 'super admin' || staffRole === 'med admin'
+    || pathname === '/login';
   const { theme, colorScheme } = useSettings();
 
   useEffect(() => {
