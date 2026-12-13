@@ -27,6 +27,7 @@ const FALLBACK_SETTINGS: SettingsContextValue = {
 };
 const SettingsContext = createContext<SettingsContextValue>(FALLBACK_SETTINGS);
 const ColorSchemeOverrideContext = createContext<'light' | 'dark' | null>(null);
+const FontScaleOverrideContext = createContext<number | null>(null);
 
 export function ColorSchemeOverrideProvider({
   colorScheme,
@@ -39,6 +40,20 @@ export function ColorSchemeOverrideProvider({
     <ColorSchemeOverrideContext.Provider value={colorScheme}>
       {children}
     </ColorSchemeOverrideContext.Provider>
+  );
+}
+
+export function FontScaleOverrideProvider({
+  scale,
+  children,
+}: {
+  scale: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <FontScaleOverrideContext.Provider value={scale}>
+      {children}
+    </FontScaleOverrideContext.Provider>
   );
 }
 
@@ -100,7 +115,8 @@ export function useSettings() {
 
 export function useAppFontScale() {
   const settings = useContext(SettingsContext);
-  return FONT_SCALES[settings?.fontSize ?? 'large'];
+  const scaleOverride = useContext(FontScaleOverrideContext);
+  return scaleOverride ?? FONT_SCALES[settings?.fontSize ?? 'large'];
 }
 
 export type { LanguagePreference, ThemePreference };

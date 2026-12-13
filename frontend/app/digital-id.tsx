@@ -29,7 +29,7 @@ import Svg, {
 } from 'react-native-svg';
 import { useAuth } from '../context/AuthContext';
 import { getUser, saveSignature } from '../lib/authApi';
-import { useSettings } from '../context/SettingsContext';
+import { FontScaleOverrideProvider, useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
 
 // Color palette
@@ -163,6 +163,14 @@ function getAge(dob?: string): number | null {
 }
 
 export default function DigitalIdScreen() {
+  return (
+    <FontScaleOverrideProvider scale={1}>
+      <DigitalIdContent />
+    </FontScaleOverrideProvider>
+  );
+}
+
+function DigitalIdContent() {
   const router = useRouter();
   const { width: screenWidth } = useWindowDimensions();
   const { user } = useAuth();
