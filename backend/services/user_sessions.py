@@ -1,3 +1,4 @@
+
 from datetime import datetime, timezone
 
 from config import Config
@@ -49,7 +50,9 @@ def authenticated_user_from_token(token, rest_call):
 
     user = users[0]
     try:
-        expires = datetime.fromisoformat(str(session_expiry or user.get("token_expires_at") or "").replace("Z", "+00:00"))
+        expires = datetime.fromisoformat(
+            str(session_expiry or user.get("token_expires_at") or "").replace("Z", "+00:00")
+        )
         if expires.tzinfo is None:
             expires = expires.replace(tzinfo=timezone.utc)
         if expires <= datetime.now(timezone.utc):
