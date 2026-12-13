@@ -18,6 +18,8 @@ import { useFocusEffect } from 'expo-router';
 import { API_BASE_URL } from '../services/loloApi';
 import { useAuth } from '../context/AuthContext';
 import { exportBirthdayBenefitsFormPdf } from '../services/birthdayBenefitsPdf';
+import { useSettings } from '../context/SettingsContext';
+import { DARK_SURFACES } from '../lib/appTheme';
 
 const C = {
   bg: '#F2F5EF',
@@ -93,7 +95,13 @@ type Application = {
 const VALIDATION_STATUSES = ['Pending', 'Eligible', 'Ineligible', 'Rejected'];
 const BENEFIT_STATUSES = ['Pending', 'For Processing', 'Approved', 'Released', 'Cancelled'];
 
-function statusColor(status: string) {
+function statusColor(status: string, dark = false) {
+  if (dark) {
+    if (status === 'Approved' || status === 'Eligible' || status === 'Released') return DARK_SURFACES.accent;
+    if (status === 'Rejected' || status === 'Ineligible' || status === 'Cancelled') return '#FFAB9C';
+    if (status === 'Under Review' || status === 'For Processing') return DARK_SURFACES.goldDark;
+    return DARK_SURFACES.inkFaint;
+  }
   if (status === 'Approved' || status === 'Eligible' || status === 'Released') return C.good;
   if (status === 'Rejected' || status === 'Ineligible' || status === 'Cancelled') return C.danger;
   if (status === 'Under Review' || status === 'For Processing') return C.gold;
@@ -105,6 +113,18 @@ function statusIcon(status: string): keyof typeof Ionicons.glyphMap {
   if (status === 'Rejected' || status === 'Ineligible' || status === 'Cancelled') return 'close-circle';
   if (status === 'Under Review' || status === 'For Processing') return 'time';
   return 'ellipse-outline';
+}
+
+function getThemeColors(dark: boolean) {
+  return dark
+    ? { ...C, bg: DARK_SURFACES.bg, card: DARK_SURFACES.card, ink: DARK_SURFACES.ink,
+        inkSoft: DARK_SURFACES.inkSoft, inkFaint: DARK_SURFACES.inkFaint,
+        primary: DARK_SURFACES.accent, primaryDark: DARK_SURFACES.accent,
+        primarySoft: DARK_SURFACES.primarySoft, gold: DARK_SURFACES.goldDark,
+        goldSoft: DARK_SURFACES.goldSoft, line: DARK_SURFACES.line,
+        danger: '#FFAB9C', dangerSoft: '#4B2724', good: DARK_SURFACES.accent,
+        goodSoft: '#203B2B' }
+    : C;
 }
 
 async function fetchApplications(signal: AbortSignal, token: string): Promise<Application[]> {
@@ -139,6 +159,9 @@ function requirementList(a: Application) {
 
 export default function AdminBenefitsScreen() {
   const { user } = useAuth();
+  const dark = useSettings().colorScheme === 'dark';
+  const styles = dark ? darkStyles : lightStyles;
+  const colors = getThemeColors(dark);
   const [applications, setApplications] = useState<Application[]>([]);
   const [filter, setFilter] = useState('All');
   const [loading, setLoading] = useState(true);
@@ -261,7 +284,7 @@ export default function AdminBenefitsScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
           <View style={styles.headerIcon}><Ionicons name="gift" size={22} color="#F2C879" /></View>
@@ -282,7 +305,7 @@ export default function AdminBenefitsScreen() {
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryItem}>
-            <Text style={[styles.summaryValue, { color: C.gold }]}>{counts.Pending}</Text>
+            <Text style={[styles.summaryValue, { color: colors.gold }]}>{counts.Pending}</Text>
             <Text style={styles.summaryLabel}>Need a decision</Text>
           </View>
           <View style={styles.summaryDivider} />
@@ -290,7 +313,7 @@ export default function AdminBenefitsScreen() {
             <Text style={styles.summaryValue}>{counts.Eligible}</Text>
             <Text style={styles.summaryLabel}>Eligible</Text>
           </View>
-          <Ionicons name="gift-outline" size={30} color={C.primary} style={styles.summaryIcon} />
+          <Ionicons name="gift-outline" size={30} color={colors.primary} style={styles.summaryIcon} />
         </View>
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
@@ -300,7 +323,7 @@ export default function AdminBenefitsScreen() {
               <TouchableOpacity key={item} style={[styles.filter, active && styles.filterActive]} onPress={() => setFilter(item)} accessibilityRole="button" accessibilityState={{ selected: active }}>
                 <Text style={[styles.filterText, active && styles.filterTextActive]}>{item}</Text>
                 <View style={[styles.filterCount, active && styles.filterCountActive]}>
-                  <Text style={[styles.filterCountText, active && { color: C.primaryDark }]}>{counts[item] ?? 0}</Text>
+                  <Text style={[styles.filterCountText, active && { color: dark ? DARK_SURFACES.bg : colors.primaryDark }]}>{counts[item] ?? 0}</Text>
                 </View>
               </TouchableOpacity>
             );
@@ -309,7 +332,7 @@ export default function AdminBenefitsScreen() {
 
         {loadError && (
           <View style={styles.errorCard}>
-            <Ionicons name="cloud-offline-outline" size={26} color={C.danger} />
+            <Ionicons name="cloud-offline-outline" size={26} color={colors.danger} />
             <Text style={styles.errorText}>{loadError}</Text>
             <TouchableOpacity style={styles.retryButton} onPress={loadApplications} accessibilityRole="button">
               <Text style={styles.retryText}>Try again</Text>
@@ -317,9 +340,9 @@ export default function AdminBenefitsScreen() {
           </View>
         )}
 
-        {loading ? <CenteredLoading message="Loading birthday benefit requests…" color={C.primary} /> : loadError ? null : filteredApplications.length === 0 ? (
+        {loading ? <CenteredLoading message="Loading birthday benefit requests…" color={colors.primary} /> : loadError ? null : filteredApplications.length === 0 ? (
           <View style={styles.emptyCard}>
-            <View style={styles.emptyIcon}><Ionicons name="gift-outline" size={28} color={C.primary} /></View>
+            <View style={styles.emptyIcon}><Ionicons name="gift-outline" size={28} color={colors.primary} /></View>
             <Text style={styles.emptyTitle}>{filter === 'All' ? 'No applications to validate' : `No ${filter.toLowerCase()} applications`}</Text>
             <Text style={styles.emptyText}>
               {filter === 'All' ? 'Birthday Benefits submissions will appear here for eligibility review.' : 'Choose another filter to see the rest of the queue.'}
@@ -333,7 +356,7 @@ export default function AdminBenefitsScreen() {
           const complete = submittedCount === requirements.length;
           const isOpen = !!expanded[application.id];
           const busy = updatingId === application.id;
-          const accent = statusColor(application.validation_status);
+          const accent = statusColor(application.validation_status, dark);
           const hasDocs = application.birth_certificate_url || application.valid_id_url || application.id_picture_url || application.full_body_picture_url || application.endorsed_list_url;
 
           return (
@@ -351,21 +374,21 @@ export default function AdminBenefitsScreen() {
                     <Ionicons name={statusIcon(application.validation_status)} size={12} color={accent} />
                     <Text style={[styles.statusPillText, { color: accent }]}>{application.validation_status}</Text>
                   </View>
-                  <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.inkFaint} />
+                  <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={18} color={colors.inkFaint} />
                 </View>
               </TouchableOpacity>
 
               <View style={styles.chipRow}>
                 <View style={styles.categoryBadge}><Text style={styles.categoryText}>{application.benefit_type}</Text></View>
-                <View style={[styles.categoryBadge, { backgroundColor: complete ? C.goodSoft : C.goldSoft }]}>
-                  <Text style={[styles.categoryText, { color: complete ? C.good : '#8A5A12' }]}>{submittedCount}/{requirements.length} requirements</Text>
+                <View style={[styles.categoryBadge, { backgroundColor: complete ? colors.goodSoft : colors.goldSoft }]}>
+                  <Text style={[styles.categoryText, { color: complete ? colors.good : colors.gold }]}>{submittedCount}/{requirements.length} requirements</Text>
                 </View>
-                <View style={[styles.categoryBadge, { backgroundColor: '#EEF2EB' }]}>
-                  <Text style={[styles.categoryText, { color: C.inkSoft }]}>{application.benefit_status}</Text>
+                <View style={[styles.categoryBadge, { backgroundColor: colors.primarySoft }]}>
+                  <Text style={[styles.categoryText, { color: colors.inkSoft }]}>{application.benefit_status}</Text>
                 </View>
               </View>
               <View style={styles.progressTrack}>
-                <View style={[styles.progressFill, { width: `${(submittedCount / requirements.length) * 100}%`, backgroundColor: complete ? C.good : C.gold }]} />
+                <View style={[styles.progressFill, { width: `${(submittedCount / requirements.length) * 100}%`, backgroundColor: complete ? colors.good : colors.gold }]} />
               </View>
 
               {isOpen && (
@@ -399,7 +422,7 @@ export default function AdminBenefitsScreen() {
                     <View style={styles.statusOptions}>
                       {VALIDATION_STATUSES.map((status) => {
                         const active = application.validation_status === status;
-                        const color = statusColor(status);
+                        const color = statusColor(status, dark);
                         return (
                           <TouchableOpacity key={status} style={[styles.statusOption, active && { borderColor: color, backgroundColor: `${color}18` }]} onPress={() => changeStatus(application, 'validation_status', status)} disabled={busy} accessibilityRole="button" accessibilityState={{ selected: active }}>
                             <Ionicons name={statusIcon(status)} size={14} color={color} />
@@ -413,7 +436,7 @@ export default function AdminBenefitsScreen() {
                     <View style={styles.statusOptions}>
                       {BENEFIT_STATUSES.map((status) => {
                         const active = application.benefit_status === status;
-                        const color = statusColor(status);
+                        const color = statusColor(status, dark);
                         return (
                           <TouchableOpacity key={status} style={[styles.statusOption, active && { borderColor: color, backgroundColor: `${color}18` }]} onPress={() => changeStatus(application, 'benefit_status', status)} disabled={busy} accessibilityRole="button" accessibilityState={{ selected: active }}>
                             <Ionicons name={statusIcon(status)} size={14} color={color} />
@@ -431,7 +454,7 @@ export default function AdminBenefitsScreen() {
                         value={amounts[application.id] ?? (application.benefit_amount == null ? '' : String(application.benefit_amount))}
                         onChangeText={(value) => setAmounts((current) => ({ ...current, [application.id]: value.replace(/[^0-9.]/g, '') }))}
                         placeholder="e.g. 1000"
-                        placeholderTextColor={C.inkFaint}
+                        placeholderTextColor={colors.inkFaint}
                         keyboardType="decimal-pad"
                       />
                     </View>
@@ -443,7 +466,7 @@ export default function AdminBenefitsScreen() {
                       value={findings[application.id] ?? application.findings_concerns_recommendations ?? ''}
                       onChangeText={(value) => setFindings((current) => ({ ...current, [application.id]: value }))}
                       placeholder="Record the validation result or concerns"
-                      placeholderTextColor={C.inkFaint}
+                      placeholderTextColor={colors.inkFaint}
                       multiline
                       textAlignVertical="top"
                     />
@@ -455,7 +478,7 @@ export default function AdminBenefitsScreen() {
 
                   <View style={styles.actionsRow}>
                     <TouchableOpacity style={styles.exportButton} onPress={() => exportApplication(application)} disabled={busy}>
-                      <Ionicons name="print-outline" size={16} color={C.primaryDark} />
+                      <Ionicons name="print-outline" size={16} color={colors.primaryDark} />
                       <Text style={styles.exportButtonText}>Print / export PDF</Text>
                     </TouchableOpacity>
                   </View>
@@ -464,7 +487,7 @@ export default function AdminBenefitsScreen() {
 
               {busy && (
                 <View style={styles.busyOverlay} pointerEvents="auto">
-                  <ActivityIndicator color={C.primary} />
+                  <ActivityIndicator color={colors.primary} />
                   <Text style={styles.busyText}>Saving…</Text>
                 </View>
               )}
@@ -479,6 +502,7 @@ export default function AdminBenefitsScreen() {
 }
 
 function Detail({ label, value, wide }: { label: string; value: string; wide?: boolean }) {
+  const styles = useSettings().colorScheme === 'dark' ? darkStyles : lightStyles;
   return (
     <View style={[styles.detail, wide && { width: '100%' }]}>
       <Text style={styles.detailLabel}>{label}</Text>
@@ -488,21 +512,26 @@ function Detail({ label, value, wide }: { label: string; value: string; wide?: b
 }
 
 function Requirement({ label, submitted }: { label: string; submitted?: boolean }) {
+  const dark = useSettings().colorScheme === 'dark';
+  const styles = dark ? darkStyles : lightStyles;
+  const colors = getThemeColors(dark);
   return (
     <View style={styles.requirementRow}>
-      <Ionicons name={submitted ? 'checkmark-circle' : 'close-circle-outline'} size={18} color={submitted ? C.good : C.danger} />
+      <Ionicons name={submitted ? 'checkmark-circle' : 'close-circle-outline'} size={18} color={submitted ? colors.good : colors.danger} />
       <Text style={[styles.requirementText, !submitted && styles.requirementMissing]}>{label}</Text>
-      <View style={[styles.reqBadge, { backgroundColor: submitted ? C.goodSoft : C.dangerSoft }]}>
-        <Text style={[styles.requirementState, { color: submitted ? C.good : C.danger }]}>{submitted ? 'Submitted' : 'Missing'}</Text>
+      <View style={[styles.reqBadge, { backgroundColor: submitted ? colors.goodSoft : colors.dangerSoft }]}>
+        <Text style={[styles.requirementState, { color: submitted ? colors.good : colors.danger }]}>{submitted ? 'Submitted' : 'Missing'}</Text>
       </View>
     </View>
   );
 }
 
 function DocumentLink({ label, url }: { label: string; url: string }) {
+  const dark = useSettings().colorScheme === 'dark';
+  const styles = dark ? darkStyles : lightStyles;
   return (
     <TouchableOpacity style={styles.documentLink} onPress={() => Linking.openURL(url)} accessibilityRole="link" accessibilityLabel={`Open ${label}`}>
-      <Ionicons name="document-text-outline" size={15} color={C.primaryDark} />
+      <Ionicons name="document-text-outline" size={15} color={dark ? DARK_SURFACES.accent : C.primaryDark} />
       <Text style={styles.documentLinkText}>{label}</Text>
     </TouchableOpacity>
   );
@@ -513,7 +542,7 @@ const cardShadow = Platform.select({
   default: { shadowColor: '#13201A', shadowOpacity: 0.07, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
 });
 
-const styles = StyleSheet.create({
+const lightStyles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
   container: { padding: 20, paddingBottom: 44, maxWidth: 1480, width: '100%', alignSelf: 'center' },
 
@@ -606,4 +635,55 @@ const styles = StyleSheet.create({
   busyText: { fontFamily: 'InterBody', fontSize: 12, fontWeight: '600', color: C.inkSoft },
 
   footer: { textAlign: 'center', fontFamily: 'InterBody', fontSize: 11, color: C.inkFaint, marginTop: 18 },
+});
+
+const darkStyles = StyleSheet.create({
+  ...lightStyles,
+  safe: { ...lightStyles.safe, backgroundColor: DARK_SURFACES.bg },
+  summaryCard: { ...lightStyles.summaryCard, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  summaryLabel: { ...lightStyles.summaryLabel, color: DARK_SURFACES.inkFaint },
+  summaryValue: { ...lightStyles.summaryValue, color: DARK_SURFACES.ink },
+  summaryDivider: { ...lightStyles.summaryDivider, backgroundColor: DARK_SURFACES.line },
+  filter: { ...lightStyles.filter, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  filterActive: { ...lightStyles.filterActive, backgroundColor: DARK_SURFACES.accent, borderColor: DARK_SURFACES.accent },
+  filterText: { ...lightStyles.filterText, color: DARK_SURFACES.inkSoft },
+  filterTextActive: { ...lightStyles.filterTextActive, color: DARK_SURFACES.bg },
+  filterCount: { ...lightStyles.filterCount, backgroundColor: DARK_SURFACES.bg },
+  filterCountActive: { ...lightStyles.filterCountActive, backgroundColor: DARK_SURFACES.primarySoft },
+  filterCountText: { ...lightStyles.filterCountText, color: DARK_SURFACES.inkSoft },
+  errorCard: { ...lightStyles.errorCard, backgroundColor: '#4B2724' },
+  errorText: { ...lightStyles.errorText, color: '#FFAB9C' },
+  retryButton: { ...lightStyles.retryButton, backgroundColor: '#8E2F1D' },
+  emptyCard: { ...lightStyles.emptyCard, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  emptyIcon: { ...lightStyles.emptyIcon, backgroundColor: DARK_SURFACES.primarySoft },
+  emptyTitle: { ...lightStyles.emptyTitle, color: DARK_SURFACES.ink },
+  emptyText: { ...lightStyles.emptyText, color: DARK_SURFACES.inkFaint },
+  applicationCard: { ...lightStyles.applicationCard, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  avatar: { ...lightStyles.avatar, backgroundColor: DARK_SURFACES.primarySoft },
+  avatarText: { ...lightStyles.avatarText, color: DARK_SURFACES.accent },
+  applicantName: { ...lightStyles.applicantName, color: DARK_SURFACES.ink },
+  applicantMeta: { ...lightStyles.applicantMeta, color: DARK_SURFACES.inkFaint },
+  categoryBadge: { ...lightStyles.categoryBadge, backgroundColor: DARK_SURFACES.primarySoft },
+  categoryText: { ...lightStyles.categoryText, color: DARK_SURFACES.accent },
+  progressTrack: { ...lightStyles.progressTrack, backgroundColor: DARK_SURFACES.lineSoft },
+  detailGrid: { ...lightStyles.detailGrid, backgroundColor: DARK_SURFACES.bg },
+  detailLabel: { ...lightStyles.detailLabel, color: DARK_SURFACES.inkFaint },
+  detailValue: { ...lightStyles.detailValue, color: DARK_SURFACES.ink },
+  section: { ...lightStyles.section, borderTopColor: DARK_SURFACES.line },
+  sectionTitle: { ...lightStyles.sectionTitle, color: DARK_SURFACES.ink },
+  requirementText: { ...lightStyles.requirementText, color: DARK_SURFACES.inkSoft },
+  requirementMissing: { ...lightStyles.requirementMissing, color: '#FFAB9C' },
+  documentLink: { ...lightStyles.documentLink, borderColor: DARK_SURFACES.accent, backgroundColor: DARK_SURFACES.card },
+  documentLinkText: { ...lightStyles.documentLinkText, color: DARK_SURFACES.accent },
+  statusOption: { ...lightStyles.statusOption, borderColor: DARK_SURFACES.line, backgroundColor: DARK_SURFACES.bg },
+  amountWrap: { ...lightStyles.amountWrap, borderColor: DARK_SURFACES.line, backgroundColor: DARK_SURFACES.bg },
+  currency: { ...lightStyles.currency, color: DARK_SURFACES.inkSoft },
+  amountInput: { ...lightStyles.amountInput, color: DARK_SURFACES.ink },
+  hint: { ...lightStyles.hint, color: DARK_SURFACES.inkFaint },
+  findingsInput: { ...lightStyles.findingsInput, borderColor: DARK_SURFACES.line, backgroundColor: DARK_SURFACES.bg, color: DARK_SURFACES.ink },
+  exportButton: { ...lightStyles.exportButton, backgroundColor: DARK_SURFACES.primarySoft },
+  exportButtonText: { ...lightStyles.exportButtonText, color: DARK_SURFACES.accent },
+  busyOverlay: { ...lightStyles.busyOverlay, backgroundColor: 'rgba(16,23,19,0.78)' },
+  busyText: { ...lightStyles.busyText, color: DARK_SURFACES.inkSoft },
+  footer: { ...lightStyles.footer, color: DARK_SURFACES.inkFaint },
 });

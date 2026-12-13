@@ -213,7 +213,11 @@ function AppNavigator() {
       : activeRoute?.replace(/[-_]/g, ' ');
   return (
     <ThemeProvider value={colorScheme === 'dark' ? appDarkTheme : DefaultTheme}>
-      <View style={{ flex: 1, flexDirection: 'row' }}>
+      <View style={{
+        flex: 1,
+        flexDirection: 'row',
+        backgroundColor: colorScheme === 'dark' ? DARK_SURFACES.bg : DefaultTheme.colors.background,
+      }}>
         {hasAdminNavigation && !showMobileAdminNavigation && sidebarRole && (
           <AdminSidebar
             role={sidebarRole}

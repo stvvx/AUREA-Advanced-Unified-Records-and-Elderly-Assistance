@@ -4,9 +4,9 @@
  */
 
 import { Platform } from 'react-native';
+import { DARK_SURFACES } from '../lib/appTheme';
 
 const tintColorLight = '#0a7ea4';
-const tintColorDark = '#fff';
 
 export const Colors = {
   light: {
@@ -18,12 +18,12 @@ export const Colors = {
     tabIconSelected: tintColorLight,
   },
   dark: {
-    text: '#ECEDEE',
-    background: '#151718',
-    tint: tintColorDark,
-    icon: '#9BA1A6',
-    tabIconDefault: '#9BA1A6',
-    tabIconSelected: tintColorDark,
+    text: DARK_SURFACES.ink,
+    background: DARK_SURFACES.bg,
+    tint: DARK_SURFACES.accent,
+    icon: DARK_SURFACES.inkSoft,
+    tabIconDefault: DARK_SURFACES.inkSoft,
+    tabIconSelected: DARK_SURFACES.accent,
   },
 };
 

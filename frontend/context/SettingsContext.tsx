@@ -24,6 +24,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const [preferences, setPreferences] = useState(DEFAULTS);
   const [ready, setReady] = useState(false);
+  const colorScheme = preferences.theme === 'system'
+    ? (systemScheme === 'dark' ? 'dark' : 'light')
+    : preferences.theme;
 
   useEffect(() => {
     let active = true;
@@ -38,7 +41,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         const fontSize = parsed?.fontSize === 'standard' || parsed?.fontSize === 'large' || parsed?.fontSize === 'extraLarge'
           ? parsed.fontSize : DEFAULTS.fontSize;
         setPreferences({ theme, language, fontSize });
-        if (Platform.OS !== 'web') Appearance.setColorScheme(theme === 'system' ? 'unspecified' : theme);
       })
       .catch(() => undefined)
       .finally(() => { if (active) setReady(true); });
@@ -46,20 +48,32 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const applySettings = useCallback(async (next: Preferences) => {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const previous = preferences;
     setPreferences(next);
-    if (Platform.OS !== 'web') Appearance.setColorScheme(next.theme === 'system' ? 'unspecified' : next.theme);
-  }, []);
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch (error) {
+      setPreferences(previous);
+      throw error;
+    }
+  }, [preferences]);
 
   const restoreDefaults = useCallback(() => applySettings(DEFAULTS), [applySettings]);
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      if (typeof document !== 'undefined') document.documentElement.style.colorScheme = colorScheme;
+    } else {
+      Appearance.setColorScheme(preferences.theme === 'system' ? 'unspecified' : preferences.theme);
+    }
+  }, [colorScheme, preferences.theme]);
+
   const value = useMemo<SettingsContextValue>(() => ({
     ...preferences,
     ready,
-    colorScheme: Platform.OS === 'web' ? 'light'
-      : preferences.theme === 'system' ? (systemScheme === 'dark' ? 'dark' : 'light') : preferences.theme,
+    colorScheme,
     applySettings,
     restoreDefaults,
-  }), [preferences, ready, systemScheme, applySettings, restoreDefaults]);
+  }), [preferences, ready, colorScheme, applySettings, restoreDefaults]);
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }

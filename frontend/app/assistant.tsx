@@ -7,6 +7,7 @@ import {
   ScrollView,
   Platform,
   Linking,
+  StatusBar,
   useWindowDimensions,
 } from 'react-native';
 import { Text } from '../components/AppText';
@@ -18,6 +19,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import BlenderElder3D from '../components/assistant/BlenderElder3D';
 import { speechEngine } from '../lib/speechEngine';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
+import { DARK_SURFACES } from '../lib/appTheme';
 import { Emotion } from '../types/lolo';
 import {
   requestLoloTTS,
@@ -104,7 +107,8 @@ const VOICE_TOPICS: SpeechTopic[] = [
 ];
 
 // Audio bars respond to the actual microphone input level (0..1).
-function AudioVisualizer({ level, active }: { level: number; active: boolean }) {
+function AudioVisualizer({ level, active, dark }: { level: number; active: boolean; dark: boolean }) {
+  const styles = dark ? darkStyles : lightStyles;
   const barFactors = [0.55, 0.82, 1, 0.68, 0.92, 0.62, 0.88, 0.7, 0.5];
 
   return (
@@ -119,6 +123,7 @@ function AudioVisualizer({ level, active }: { level: number; active: boolean }) 
             key={index}
             style={[
               styles.visualizerBar,
+              dark && { backgroundColor: DARK_SURFACES.accent },
               {
                 height: active ? voiceHeight : 7,
                 opacity: active ? 0.55 + Math.min(1, level) * 0.45 : 0.35,
@@ -166,6 +171,8 @@ function takeSpeechUnit(
 export default function AssistantScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const dark = useSettings().colorScheme === 'dark';
+  const styles = dark ? darkStyles : lightStyles;
   const { width } = useWindowDimensions();
 
   const isWebDesktop =
@@ -693,6 +700,7 @@ export default function AssistantScreen() {
       style={styles.safeArea}
       edges={['top', 'left', 'right']}
     >
+        <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
         <ScrollView
           style={styles.scrollBody}
           contentContainerStyle={styles.scrollContent}
@@ -710,7 +718,7 @@ export default function AssistantScreen() {
                 onPress={() => router.back()}
                 accessibilityLabel="Bumalik"
               >
-                <Ionicons name="arrow-back" size={18} color="#1F5C3E" />
+                <Ionicons name="arrow-back" size={18} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} />
                 <Text style={styles.backButtonText}>Bumalik</Text>
               </TouchableOpacity>
 
@@ -725,7 +733,7 @@ export default function AssistantScreen() {
                 <Ionicons
                   name="book-outline"
                   size={20}
-                  color="#1F5C3E"
+                  color={dark ? DARK_SURFACES.accent : '#1F5C3E'}
                 />
                 <Text style={styles.memoriesBtnText}>
                   Alaala
@@ -767,11 +775,11 @@ export default function AssistantScreen() {
             <View style={styles.avatarStage}>
 
               <LinearGradient
-                colors={[
-                  '#F1F7F1',
-                  '#FAF8F1',
-                  '#EAF3EC',
-                ]}
+                colors={
+                  dark
+                    ? [DARK_SURFACES.bg, DARK_SURFACES.card, DARK_SURFACES.bg] as const
+                    : ['#F1F7F1', '#FAF8F1', '#EAF3EC'] as const
+                }
                 style={styles.avatarBackground}
               >
 
@@ -802,7 +810,7 @@ export default function AssistantScreen() {
                     <Ionicons
                       name="volume-high"
                       size={16}
-                      color="#1F5C3E"
+                      color={dark ? DARK_SURFACES.accent : '#1F5C3E'}
                     />
 
                     <Text
@@ -832,7 +840,7 @@ export default function AssistantScreen() {
                     <Ionicons
                       name="mic"
                       size={16}
-                      color="#1F5C3E"
+                      color={dark ? DARK_SURFACES.accent : '#1F5C3E'}
                     />
 
                     <Text
@@ -865,7 +873,7 @@ export default function AssistantScreen() {
                   <Ionicons
                     name="sparkles"
                     size={16}
-                    color="#C4892E"
+                    color={dark ? DARK_SURFACES.goldDark : '#C4892E'}
                   />
                 </View>
 
@@ -918,7 +926,7 @@ export default function AssistantScreen() {
 
                             isActive && {
                               backgroundColor:
-                                '#1F5C3E',
+                                dark ? DARK_SURFACES.accent : '#1F5C3E',
                             },
                           ]}
                         >
@@ -930,8 +938,8 @@ export default function AssistantScreen() {
                             size={24}
                             color={
                               isActive
-                                ? '#FFFFFF'
-                                : '#1F5C3E'
+                                ? dark ? DARK_SURFACES.bg : '#FFFFFF'
+                                : dark ? DARK_SURFACES.accent : '#1F5C3E'
                             }
                           />
 
@@ -949,7 +957,7 @@ export default function AssistantScreen() {
 
                               isActive && {
                                 color:
-                                  '#1F5C3E',
+                                  dark ? DARK_SURFACES.accent : '#1F5C3E',
                                 fontWeight:
                                   '800',
                               },
@@ -974,7 +982,7 @@ export default function AssistantScreen() {
 
                             isActive && {
                               backgroundColor:
-                                '#C4892E',
+                                dark ? DARK_SURFACES.goldDark : '#C4892E',
                             },
                           ]}
                         >
@@ -985,7 +993,7 @@ export default function AssistantScreen() {
                             color={
                               isActive
                                 ? '#FFFFFF'
-                                : '#C4892E'
+                                : dark ? DARK_SURFACES.goldDark : '#C4892E'
                             }
                           />
 
@@ -1027,7 +1035,7 @@ export default function AssistantScreen() {
           </TouchableOpacity>
 
           <View style={styles.visualizerContent}>
-            <AudioVisualizer level={micLevel} active={isListening && handsFree} />
+            <AudioVisualizer level={micLevel} active={isListening && handsFree} dark={dark} />
           </View>
         </View>
     </SafeAreaView>
@@ -1038,7 +1046,7 @@ export default function AssistantScreen() {
 // STYLES
 // ─────────────────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
+const lightStyles = StyleSheet.create({
 
   safeArea: {
     flex: 1,
@@ -1490,4 +1498,44 @@ const styles = StyleSheet.create({
     backgroundColor: '#DC2626',
   },
 
+});
+
+const darkStyles = StyleSheet.create({
+  ...lightStyles,
+  safeArea: { ...lightStyles.safeArea, backgroundColor: DARK_SURFACES.bg },
+  backButton: { ...lightStyles.backButton, backgroundColor: DARK_SURFACES.primarySoft },
+  backButtonText: { ...lightStyles.backButtonText, color: DARK_SURFACES.accent },
+  memoriesBtn: { ...lightStyles.memoriesBtn, backgroundColor: DARK_SURFACES.primarySoft },
+  memoriesBtnText: { ...lightStyles.memoriesBtnText, color: DARK_SURFACES.accent },
+  avatarStage: { ...lightStyles.avatarStage, borderColor: DARK_SURFACES.line },
+  avatarGlow: { ...lightStyles.avatarGlow, backgroundColor: 'rgba(139,211,166,0.12)' },
+  speakingPill: {
+    ...lightStyles.speakingPill,
+    backgroundColor: 'rgba(25,35,29,0.96)',
+    borderColor: DARK_SURFACES.line,
+  },
+  listeningPill: { ...lightStyles.listeningPill, backgroundColor: '#20352A', borderColor: DARK_SURFACES.line },
+  speakingDot: { ...lightStyles.speakingDot, backgroundColor: DARK_SURFACES.accent },
+  listeningDot: { ...lightStyles.listeningDot, backgroundColor: DARK_SURFACES.goldDark },
+  speakingPillText: { ...lightStyles.speakingPillText, color: DARK_SURFACES.ink },
+  sectionIconPill: { ...lightStyles.sectionIconPill, backgroundColor: DARK_SURFACES.goldSoft },
+  sectionTitle: { ...lightStyles.sectionTitle, color: DARK_SURFACES.ink },
+  sectionSubtitle: { ...lightStyles.sectionSubtitle, color: DARK_SURFACES.inkSoft },
+  topicCard: { ...lightStyles.topicCard, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  topicCardActive: {
+    ...lightStyles.topicCardActive,
+    borderColor: DARK_SURFACES.accent,
+    backgroundColor: DARK_SURFACES.primarySoft,
+  },
+  topicIconCircle: { ...lightStyles.topicIconCircle, backgroundColor: DARK_SURFACES.primarySoft },
+  topicTitle: { ...lightStyles.topicTitle, color: DARK_SURFACES.ink },
+  topicDesc: { ...lightStyles.topicDesc, color: DARK_SURFACES.inkSoft },
+  speakerMiniIcon: { ...lightStyles.speakerMiniIcon, backgroundColor: DARK_SURFACES.goldSoft },
+  voiceDock: {
+    ...lightStyles.voiceDock,
+    backgroundColor: DARK_SURFACES.card,
+    borderTopColor: DARK_SURFACES.line,
+  },
+  visualizerBar: { ...lightStyles.visualizerBar, backgroundColor: DARK_SURFACES.accent },
+  micButton: { ...lightStyles.micButton, backgroundColor: DARK_SURFACES.accent },
 });

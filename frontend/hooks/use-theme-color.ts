@@ -4,13 +4,13 @@
  */
 
 import { Colors } from '@/constants/theme';
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import { useSettings } from '../context/SettingsContext';
 
 export function useThemeColor(
   props: { light?: string; dark?: string },
   colorName: keyof typeof Colors.light & keyof typeof Colors.dark
 ) {
-  const theme = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const theme = useSettings().colorScheme;
   const colorFromProps = props[theme];
 
   if (colorFromProps) {

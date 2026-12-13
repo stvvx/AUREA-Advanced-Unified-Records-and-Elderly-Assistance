@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Platform, ScrollView, StatusBar, StyleSheet, Text as PreviewText, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StatusBar, StyleSheet, Text as PreviewText, TouchableOpacity, View } from 'react-native';
 import { Text } from '../components/AppText';
 import { FONT_SCALES, useSettings, type FontSizePreference, type LanguagePreference, type ThemePreference } from '../context/SettingsContext';
 
@@ -71,28 +71,25 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {Platform.OS !== 'web' && <>
-          <Text style={[s.sectionLabel, { color: colors.faint }]}>{words('APPEARANCE', 'HITSURA')}</Text>
-          <View style={[s.card, { backgroundColor: colors.card, borderColor: colors.line }]}>
-            <Text style={[s.cardTitle, { color: colors.ink }]}>Theme</Text>
-            <View style={[s.optionRow, { marginTop: 12 }]} accessibilityRole="radiogroup" accessibilityLabel="Theme">
-              {themeOptions.map((option) => {
-                const selected = theme === option.value;
-                return (
-                  <TouchableOpacity key={option.value}
-                    style={[s.option, { borderColor: selected ? colors.primary : colors.line, backgroundColor: selected ? `${colors.primary}22` : colors.card }]}
-                    onPress={() => { if (!selected) void save({ theme: option.value }); }}
-                    disabled={locked} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: locked }}>
-                    <Ionicons name={option.icon} size={20} color={selected ? colors.primary : colors.soft} />
-                    <Text style={[s.optionText, { color: selected ? colors.primary : colors.soft }]}>{words(option.label, option.filipino)}</Text>
-                    {selected && <Ionicons name="checkmark-circle" size={17} color={colors.primary} />}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+        <Text style={[s.sectionLabel, { color: colors.faint }]}>{words('APPEARANCE', 'HITSURA')}</Text>
+        <View style={[s.card, { backgroundColor: colors.card, borderColor: colors.line }]}>
+          <Text style={[s.cardTitle, { color: colors.ink }]}>Theme</Text>
+          <View style={[s.optionRow, { marginTop: 12 }]} accessibilityRole="radiogroup" accessibilityLabel="Theme">
+            {themeOptions.map((option) => {
+              const selected = theme === option.value;
+              return (
+                <TouchableOpacity key={option.value}
+                  style={[s.option, { borderColor: selected ? colors.primary : colors.line, backgroundColor: selected ? `${colors.primary}22` : colors.card }]}
+                  onPress={() => { if (!selected) void save({ theme: option.value }); }}
+                  disabled={locked} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: locked }}>
+                  <Ionicons name={option.icon} size={20} color={selected ? colors.primary : colors.soft} />
+                  <Text style={[s.optionText, { color: selected ? colors.primary : colors.soft }]}>{words(option.label, option.filipino)}</Text>
+                  {selected && <Ionicons name="checkmark-circle" size={17} color={colors.primary} />}
+                </TouchableOpacity>
+              );
+            })}
           </View>
-
-        </>}
+        </View>
 
         <Text style={[s.sectionLabel, { color: colors.faint }]}>ACCESSIBILITY</Text>
         <View style={[s.card, { backgroundColor: colors.card, borderColor: colors.line }]}>

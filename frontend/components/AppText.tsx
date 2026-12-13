@@ -1,6 +1,7 @@
 import React, { createContext, forwardRef, useContext } from 'react';
 import { StyleSheet, Text as NativeText, TextInput as NativeTextInput, type TextProps, type TextInputProps } from 'react-native';
-import { useAppFontScale } from '../context/SettingsContext';
+import { useAppFontScale, useSettings } from '../context/SettingsContext';
+import { DARK_SURFACES } from '../lib/appTheme';
 
 const NestedText = createContext(false);
 
@@ -19,17 +20,34 @@ export const Text = forwardRef<React.ComponentRef<typeof NativeText>, TextProps>
   { style, children, ...props }, ref,
 ) {
   const scale = useAppFontScale();
+  const { colorScheme } = useSettings();
   const nested = useContext(NestedText);
+  const themedStyle = colorScheme === 'dark' ? [{ color: DARK_SURFACES.ink }, style] : style;
   return (
-    <NativeText ref={ref} {...props} style={scaledStyle(style, scale, nested ? undefined : 14)}>
+    <NativeText ref={ref} {...props} style={scaledStyle(themedStyle, scale, nested ? undefined : 14)}>
       <NestedText.Provider value>{children}</NestedText.Provider>
     </NativeText>
   );
 });
 
 export const TextInput = forwardRef<React.ComponentRef<typeof NativeTextInput>, TextInputProps>(function TextInput(
-  { style, ...props }, ref,
+  { style, placeholderTextColor, ...props }, ref,
 ) {
   const scale = useAppFontScale();
-  return <NativeTextInput ref={ref} {...props} style={scaledStyle(style, scale, 14)} />;
+  const { colorScheme } = useSettings();
+  const themedStyle = colorScheme === 'dark'
+    ? [style, {
+        color: DARK_SURFACES.ink,
+        backgroundColor: DARK_SURFACES.card,
+        borderColor: DARK_SURFACES.line,
+      }]
+    : style;
+  return (
+    <NativeTextInput
+      ref={ref}
+      {...props}
+      placeholderTextColor={colorScheme === 'dark' ? DARK_SURFACES.inkFaint : placeholderTextColor}
+      style={scaledStyle(themedStyle, scale, 14)}
+    />
+  );
 });

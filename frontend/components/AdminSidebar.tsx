@@ -5,6 +5,8 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSettings } from '../context/SettingsContext';
+import { DARK_SURFACES } from '../lib/appTheme';
 
 type QueueRecord = {
   category?: string;
@@ -34,6 +36,15 @@ type Props = {
 export default function AdminSidebar({ role, userName, active, mobileDrawer = false, onClose }: Props) {
   const router = useRouter();
   const { user, logout } = useAuth();
+  const dark = useSettings().colorScheme === 'dark';
+  const theme = dark
+    ? { bg: DARK_SURFACES.card, surface: DARK_SURFACES.bg, line: DARK_SURFACES.line, ink: DARK_SURFACES.ink,
+        soft: DARK_SURFACES.inkSoft, faint: DARK_SURFACES.inkFaint,
+        primary: DARK_SURFACES.accent, primarySoft: DARK_SURFACES.primarySoft,
+        danger: '#FFAB9C', dangerSoft: '#3E2925' }
+    : { bg: '#FFFFFF', surface: '#FFFFFF', line: '#DCE7D8', ink: '#0F3323', soft: '#41564A',
+        faint: '#71857A', primary: '#1F5C3E', primarySoft: '#E7F1EB',
+        danger: '#A32F26', dangerSoft: '#FFF1F0' };
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 900 && !mobileDrawer;
@@ -197,12 +208,12 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         accessibilityRole="button"
         accessibilityLabel="Services menu"
         accessibilityState={{ expanded: servicesOpen, selected: hasActiveService }}
-        style={({ pressed }) => [styles.navItem, compact && styles.navItemCompact, servicesOpen && styles.navGroupOpen, pressed && styles.pressed]}
+        style={({ pressed }) => [styles.navItem, compact && styles.navItemCompact, servicesOpen && styles.navGroupOpen, servicesOpen && dark && { backgroundColor: theme.primarySoft }, pressed && styles.pressed]}
       >
-        <Ionicons name="briefcase-outline" size={18} color={hasActiveService ? '#1F5C3E' : '#41564A'} />
+        <Ionicons name="briefcase-outline" size={18} color={hasActiveService ? theme.primary : theme.soft} />
         {!compact && <>
-          <NativeText style={[styles.navText, styles.navGroupText]}>Services</NativeText>
-          <Ionicons name={servicesOpen ? 'chevron-up' : 'chevron-down'} size={16} color="#71857A" />
+          <NativeText style={[styles.navText, styles.navGroupText, dark && { color: theme.primary }]}>Services</NativeText>
+          <Ionicons name={servicesOpen ? 'chevron-up' : 'chevron-down'} size={16} color={theme.faint} />
         </>}
       </Pressable>
       {servicesOpen && serviceItems.map((item) => {
@@ -217,11 +228,11 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
             accessibilityState={{ selected }}
             style={({ pressed }) => [styles.navItem, styles.navSubItem, compact && styles.navItemCompact, selected && styles.navItemActive, pressed && styles.pressed]}
           >
-            <View style={[styles.pendingCount, compact && styles.pendingCountCompact, pendingCount > 0 && styles.pendingCountPending, selected && pendingCount === 0 && styles.pendingCountActive]}>
-              <NativeText style={[styles.pendingCountText, (pendingCount > 0 || selected) && styles.pendingCountTextActive]}>{pendingCount}</NativeText>
+            <View style={[styles.pendingCount, compact && styles.pendingCountCompact, pendingCount > 0 && styles.pendingCountPending, selected && pendingCount === 0 && styles.pendingCountActive, dark && pendingCount === 0 && !selected && { backgroundColor: theme.primarySoft }]}>
+              <NativeText style={[styles.pendingCountText, (pendingCount > 0 || selected) && styles.pendingCountTextActive, dark && pendingCount === 0 && !selected && { color: theme.primary }]}>{pendingCount}</NativeText>
             </View>
-            <Ionicons name={item.icon as any} size={18} color={selected ? '#FFFFFF' : '#41564A'} />
-            {!compact && <NativeText style={[styles.navText, selected && styles.navTextActive]} numberOfLines={1}>{item.label}</NativeText>}
+            <Ionicons name={item.icon as any} size={18} color={selected ? '#FFFFFF' : theme.soft} />
+            {!compact && <NativeText style={[styles.navText, selected && styles.navTextActive, dark && !selected && { color: theme.soft }]} numberOfLines={1}>{item.label}</NativeText>}
           </Pressable>
         );
       })}
@@ -232,6 +243,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
     <View style={[
       styles.sidebar,
       compact && styles.sidebarCompact,
+      dark && { backgroundColor: theme.bg, borderRightColor: theme.line },
       mobileDrawer && [styles.sidebarMobile, { width: Math.min(width * 0.86, 320), paddingTop: Math.max(insets.top, 24) }],
     ]}>
       <View style={styles.brandRow}>
@@ -240,8 +252,8 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         </View>
         {!compact && (
           <View style={{ flex: 1 }}>
-            <NativeText style={styles.brandName}>AUREA</NativeText>
-            <NativeText style={styles.brandRole}>{superAdmin ? 'Super admin' : healthCenter ? 'Health Center' : medicalAdmin ? 'Medical admin' : 'OSCA admin'}</NativeText>
+            <NativeText style={[styles.brandName, dark && { color: theme.ink }]}>AUREA</NativeText>
+            <NativeText style={[styles.brandRole, dark && { color: theme.faint }]}>{superAdmin ? 'Super admin' : healthCenter ? 'Health Center' : medicalAdmin ? 'Medical admin' : 'OSCA admin'}</NativeText>
           </View>
         )}
         {mobileDrawer && (
@@ -251,7 +263,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
             accessibilityRole="button"
             accessibilityLabel="Close staff navigation"
           >
-            <Ionicons name="close" size={22} color="#41564A" />
+            <Ionicons name="close" size={22} color={theme.soft} />
           </Pressable>
         )}
       </View>
@@ -271,19 +283,19 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
                 {pendingCount !== undefined && <View style={[styles.pendingCount, compact && styles.pendingCountCompact, pendingCount > 0 && styles.pendingCountPending, selected && pendingCount === 0 && styles.pendingCountActive]}>
                   <NativeText style={[styles.pendingCountText, ((pendingCount ?? 0) > 0 || selected) && styles.pendingCountTextActive]}>{pendingCount ?? 0}</NativeText>
                 </View>}
-                <Ionicons name={item.icon as any} size={18} color={selected ? '#FFFFFF' : '#41564A'} />
-                {!compact && <NativeText style={[styles.navText, selected && styles.navTextActive]} numberOfLines={1}>{item.label}</NativeText>}
+                <Ionicons name={item.icon as any} size={18} color={selected ? '#FFFFFF' : theme.soft} />
+                {!compact && <NativeText style={[styles.navText, selected && styles.navTextActive, dark && !selected && { color: theme.soft }]} numberOfLines={1}>{item.label}</NativeText>}
               </Pressable>
               {!superAdmin && item.key === 'seniors' && renderServicesMenu()}
             </React.Fragment>
           );
         })}
       </ScrollView>
-      <View style={[styles.profile, compact && styles.profileCompact]}>
+      <View style={[styles.profile, compact && styles.profileCompact, dark && { borderTopColor: theme.line }]}>
         <View style={styles.avatar}><NativeText style={styles.avatarText}>{(userName || 'A').charAt(0).toUpperCase()}</NativeText></View>
         {!compact && <View style={{ flex: 1 }}>
-          <NativeText style={styles.profileName} numberOfLines={1}>{userName || 'Administrator'}</NativeText>
-          <NativeText style={styles.profileRole}>{superAdmin ? 'System Administrator' : healthCenter ? 'Health Center staff' : medicalAdmin ? 'Medical Administrator' : 'OSCA Administrator'}</NativeText>
+          <NativeText style={[styles.profileName, dark && { color: theme.ink }]} numberOfLines={1}>{userName || 'Administrator'}</NativeText>
+          <NativeText style={[styles.profileRole, dark && { color: theme.faint }]}>{superAdmin ? 'System Administrator' : healthCenter ? 'Health Center staff' : medicalAdmin ? 'Medical Administrator' : 'OSCA Administrator'}</NativeText>
         </View>}
       </View>
       <Pressable
@@ -309,12 +321,13 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         style={({ pressed }) => [
           styles.logoutButton,
           compact && styles.logoutButtonCompact,
+          dark && { backgroundColor: theme.dangerSoft },
           pressed && styles.pressed,
           loggingOut && styles.logoutDisabled,
         ]}
       >
-        <Ionicons name="log-out-outline" size={19} color="#A32F26" />
-        {!compact && <NativeText style={styles.logoutText}>{loggingOut ? 'Logging out…' : 'Log out'}</NativeText>}
+        <Ionicons name="log-out-outline" size={19} color={theme.danger} />
+        {!compact && <NativeText style={[styles.logoutText, dark && { color: theme.danger }]}>{loggingOut ? 'Logging out…' : 'Log out'}</NativeText>}
       </Pressable>
       <Modal
         visible={logoutConfirmOpen}
@@ -323,20 +336,20 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         onRequestClose={() => { if (!loggingOut) setLogoutConfirmOpen(false); }}
       >
         <View style={styles.modalBackdrop}>
-          <View style={styles.confirmCard}>
-            <View style={styles.confirmIcon}>
-              <Ionicons name="log-out-outline" size={23} color="#A32F26" />
+          <View style={[styles.confirmCard, dark && { backgroundColor: theme.bg }]}>
+            <View style={[styles.confirmIcon, dark && { backgroundColor: theme.dangerSoft }]}>
+              <Ionicons name="log-out-outline" size={23} color={theme.danger} />
             </View>
-            <NativeText style={styles.confirmTitle}>Log out?</NativeText>
-            <NativeText style={styles.confirmMessage}>Are you sure you want to log out of AUREA?</NativeText>
+            <NativeText style={[styles.confirmTitle, dark && { color: theme.ink }]}>Log out?</NativeText>
+            <NativeText style={[styles.confirmMessage, dark && { color: theme.soft }]}>Are you sure you want to log out of AUREA?</NativeText>
             <View style={styles.confirmActions}>
               <Pressable
                 onPress={() => setLogoutConfirmOpen(false)}
                 disabled={loggingOut}
                 accessibilityRole="button"
-                style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed, loggingOut && styles.logoutDisabled]}
+                style={({ pressed }) => [styles.cancelButton, dark && { borderColor: theme.line, backgroundColor: theme.surface }, pressed && styles.pressed, loggingOut && styles.logoutDisabled]}
               >
-                <NativeText style={styles.cancelButtonText}>Cancel</NativeText>
+                <NativeText style={[styles.cancelButtonText, dark && { color: theme.soft }]}>Cancel</NativeText>
               </Pressable>
               <Pressable
                 onPress={() => void handleLogout()}
