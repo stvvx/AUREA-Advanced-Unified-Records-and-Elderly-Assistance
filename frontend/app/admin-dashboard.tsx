@@ -1012,7 +1012,7 @@ export default function AdminDashboard() {
     setToast({ visible: true, message, type }), []);
 
   const refreshEmergencyAlerts = useCallback(async (signal: AbortSignal) => {
-    if (user?.role?.trim().toLowerCase() !== 'osca admin' || !user.token) return;
+    if (!['osca admin', 'med admin'].includes(user?.role?.trim().toLowerCase() || '') || !user?.token) return;
     try {
       const reports = await fetchEmergencyAlerts(user.token, signal);
       if (!signal.aborted) {
@@ -1029,7 +1029,7 @@ export default function AdminDashboard() {
   }, [user]);
 
   useFocusEffect(useCallback(() => {
-    if (user?.role?.trim().toLowerCase() !== 'osca admin' || !user.token) return;
+    if (!['osca admin', 'med admin'].includes(user?.role?.trim().toLowerCase() || '') || !user?.token) return;
     const controller = new AbortController();
     void refreshEmergencyAlerts(controller.signal);
     return () => controller.abort();
@@ -1491,7 +1491,7 @@ export default function AdminDashboard() {
           </LinearGradient>
         </View>
 
-        {role === 'osca admin' && (
+        {(role === 'osca admin' || role === 'med admin') && (
           <View style={[s.urgentEmergencyCard, emergencyAlerts.length > 0 && s.urgentEmergencyCardActive]}>
             <View style={s.urgentEmergencyHeader}>
               <View style={[s.urgentEmergencyIcon, emergencyAlerts.length === 0 && s.urgentEmergencyIconQuiet]}>

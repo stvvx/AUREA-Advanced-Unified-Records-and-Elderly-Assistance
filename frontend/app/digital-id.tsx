@@ -290,7 +290,7 @@ export default function DigitalIdScreen() {
   const rawAddress = profile?.address || '8-B Panday Paltok St. Sta. Ana, Pateros, Metro Manila';
   const addressParts = rawAddress.split(',').map((p) => p.trim());
   const addrLine1 = addressParts.length > 1 ? addressParts.slice(0, -1).join(', ') : rawAddress;
-  const addrLine2 = addressParts.length > 1 ? addressParts[addressParts.length - 1] : 'Pateros, Metro Manila';
+  const addrLine2 = addressParts.length > 1 ? addressParts[addressParts.length - 1] : '';
 
   const dobDisplay = formatDobLong(profile?.dob || '');
   const genderDisplay = profile?.gender ? profile.gender.charAt(0).toUpperCase() + profile.gender.slice(1) : 'Female';
@@ -542,24 +542,21 @@ export default function DigitalIdScreen() {
                     <View style={s.detailsColumn}>
                       <Text
                         style={s.detailFullName}
-                        numberOfLines={1}
-                        ellipsizeMode="tail"
+                        numberOfLines={2}
                       >
                         {fullNameUpper}
                       </Text>
 
                       <Text
                         style={s.detailAddressLine}
-                        numberOfLines={1}
-                        ellipsizeMode="tail"
+                        numberOfLines={2}
                       >
                         {addrLine1}
                       </Text>
                       {addrLine2 ? (
                         <Text
                           style={s.detailAddressLine}
-                          numberOfLines={1}
-                          ellipsizeMode="tail"
+                          numberOfLines={2}
                         >
                           {addrLine2}
                         </Text>
@@ -805,9 +802,34 @@ export default function DigitalIdScreen() {
                   <Text style={[s.qrScanNote, dark && { color: DARK_SURFACES.inkSoft }]}>
                     Scan to view cardholder details, ID status, and a summary of all AUREA services. See Service History in AUREA for full records.
                   </Text>
-                  <Text style={[s.qrDetailsIdLabel, { marginTop: 12 }, dark && { color: DARK_SURFACES.inkFaint }]}>ALL AUREA SERVICES</Text>
-                  {serviceLines.map((line, index) => <Text key={index} style={[s.qrScanNote, dark && { color: DARK_SURFACES.inkSoft }]}>{line}</Text>)}
-                  {serviceSnapshot && <Text style={[s.qrScanNote, dark && { color: DARK_SURFACES.inkSoft }]}>Updated {serviceSnapshot.checkedAt} (PHT)</Text>}
+                  <View style={s.serviceSummarySection}>
+                    <Text style={[s.qrDetailsIdLabel, dark && { color: DARK_SURFACES.inkFaint }]}>ALL AUREA SERVICES</Text>
+                    {serviceLines.map((line, index) => {
+                      const separator = line.indexOf(':');
+                      const serviceName = separator >= 0 ? line.slice(0, separator).trim() : line;
+                      const serviceSummary = separator >= 0 ? line.slice(separator + 1).trim() : '';
+                      const match = serviceSummary.match(/^(\d+)\s+records?;\s*latest status\s+(.+)$/i);
+                      return (
+                        <View key={`${serviceName}-${index}`} style={[s.serviceSummaryRow, dark && { backgroundColor: DARK_SURFACES.bg, borderColor: DARK_SURFACES.line }]}>
+                          <View style={s.serviceSummaryTopRow}>
+                            <Text style={[s.serviceSummaryName, dark && { color: DARK_SURFACES.ink }]}>{serviceName}</Text>
+                            {match ? (
+                              <View style={[s.serviceCountBadge, dark && { backgroundColor: DARK_SURFACES.card }]}>
+                                <Text style={[s.serviceCountText, dark && { color: DARK_SURFACES.inkSoft }]}>{match[1]} {Number(match[1]) === 1 ? 'record' : 'records'}</Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          {match ? (
+                            <View style={s.serviceStatusRow}>
+                              <View style={[s.serviceStatusDot, dark && { backgroundColor: DARK_SURFACES.inkFaint }]} />
+                              <Text style={[s.serviceSummaryValue, dark && { color: DARK_SURFACES.inkSoft }]}>Latest status: {match[2]}</Text>
+                            </View>
+                          ) : serviceSummary ? <Text style={[s.serviceSummaryValue, dark && { color: DARK_SURFACES.inkSoft }]}>{serviceSummary}</Text> : null}
+                        </View>
+                      );
+                    })}
+                    {serviceSnapshot && <Text style={[s.serviceSummaryUpdated, dark && { color: DARK_SURFACES.inkFaint }]}>Updated {serviceSnapshot.checkedAt} (PHT)</Text>}
+                  </View>
                 </View>
               </View>
             </View>
@@ -1562,21 +1584,21 @@ const s = StyleSheet.create({
   },
   detailFullName: {
     fontFamily: 'Poppins_700Bold',
-    fontSize: 13.5,
+    fontSize: 12.5,
     color: '#0F172A',
-    lineHeight: 16,
+    lineHeight: 14.5,
     marginBottom: 2,
     letterSpacing: 0.1,
   },
   detailAddressLine: {
     fontFamily: 'Poppins_600SemiBold',
-    fontSize: 9.8,
+    fontSize: 10,
     color: '#1E293B',
-    lineHeight: 12.5,
+    lineHeight: 12,
   },
   detailMetaLine: {
     fontFamily: 'Poppins_500Medium',
-    fontSize: 9.2,
+    fontSize: 9.5,
     color: '#1E293B',
     lineHeight: 12,
     marginTop: 1,
@@ -1899,6 +1921,66 @@ const s = StyleSheet.create({
   qrDetailsCol: {
     width: '100%',
     alignItems: 'center',
+  },
+  serviceSummarySection: {
+    width: '100%',
+    marginTop: 16,
+  },
+  serviceSummaryRow: {
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    marginTop: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E8EEE9',
+    backgroundColor: '#F8FAF8',
+  },
+  serviceSummaryTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  serviceSummaryName: {
+    fontFamily: 'Poppins_600SemiBold',
+    fontSize: 11,
+    color: C.ink,
+    flex: 1,
+  },
+  serviceSummaryValue: {
+    fontFamily: 'Poppins_400Regular',
+    fontSize: 9.5,
+    color: C.inkSoft,
+    lineHeight: 13,
+  },
+  serviceCountBadge: {
+    backgroundColor: '#EAF3EC',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  serviceCountText: {
+    fontFamily: 'Poppins_500Medium',
+    fontSize: 8.5,
+    color: C.oscaGreen,
+  },
+  serviceStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  serviceStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: C.inkFaint,
+  },
+  serviceSummaryUpdated: {
+    fontFamily: 'Poppins_400Regular',
+    fontSize: 9,
+    color: C.inkFaint,
+    marginTop: 8,
   },
   qrDetailsIdLabel: {
     fontFamily: 'Poppins_600SemiBold',

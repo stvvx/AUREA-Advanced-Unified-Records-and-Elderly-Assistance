@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { LogBox, Modal, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Stack, useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
@@ -17,7 +17,7 @@ import {
 } from '@expo-google-fonts/poppins';
 
 import { AuthProvider, useAuth } from '../context/AuthContext';
-import { SettingsProvider, useSettings } from '../context/SettingsContext';
+import { ColorSchemeOverrideProvider, SettingsProvider, useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
 import AdminSidebar from '../components/AdminSidebar';
 import { preloadBlenderElder3D } from '../components/assistant/BlenderElder3D';
@@ -95,9 +95,32 @@ export default function RootLayout() {
   return (
     <SettingsProvider>
       <AuthProvider>
-        <AppNavigator />
+        <StaffAppearanceGate>
+          <AppNavigator />
+        </StaffAppearanceGate>
       </AuthProvider>
     </SettingsProvider>
+  );
+}
+
+function StaffAppearanceGate({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const staffRole = user?.role?.trim().toLowerCase();
+  const forceLight = staffRole === 'osca admin' || staffRole === 'super admin' || staffRole === 'med admin';
+  const { theme, colorScheme } = useSettings();
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      if (typeof document !== 'undefined') document.documentElement.style.colorScheme = forceLight ? 'light' : colorScheme;
+      return;
+    }
+    Appearance.setColorScheme(forceLight ? 'light' : theme === 'system' ? 'unspecified' : theme);
+  }, [forceLight, theme, colorScheme]);
+
+  return (
+    <ColorSchemeOverrideProvider colorScheme={forceLight ? 'light' : null}>
+      {children}
+    </ColorSchemeOverrideProvider>
   );
 }
 

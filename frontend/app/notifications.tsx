@@ -24,6 +24,14 @@ type AppNotification = {
   created_at?: string;
 };
 
+function visibleNotificationLines(body: string): string[] {
+  return body.split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => line
+      && !/^Reference:/i.test(line)
+      && !/^Buksan ang AUREA para makita ang buong details\.?$/i.test(line));
+}
+
 export default function NotificationsScreen() {
   const router = useRouter();
   const { user } = useAuth();
@@ -107,7 +115,34 @@ export default function NotificationsScreen() {
                     <Text style={[s.cardTitle, { color: colors.ink }]}>{item.title}</Text>
                     {!item.read_at && <View style={[s.unreadDot, { backgroundColor: colors.primary }]} />}
                   </View>
-                  <Text style={[s.body, { color: colors.soft }]}>{item.body}</Text>
+                  <View style={s.details}>
+                    {visibleNotificationLines(item.body).map((line, index) => {
+                      const status = line.match(/^Status:\s*(.+)$/i);
+                      const schedule = line.match(/^Schedule:\s*(.+)$/i);
+                      if (status) {
+                        return (
+                          <View key={`${index}-${line}`} style={s.statusRow}>
+                            <Text style={[s.detailLabel, { color: colors.faint }]}>Status</Text>
+                            <View style={[s.statusBadge, { backgroundColor: colorScheme === 'dark' ? '#243B2C' : '#E8F4EB' }]}>
+                              <Text style={[s.statusText, { color: colors.primary }]}>{status[1]}</Text>
+                            </View>
+                          </View>
+                        );
+                      }
+                      if (schedule) {
+                        return (
+                          <View key={`${index}-${line}`} style={s.scheduleRow}>
+                            <Ionicons name="calendar-outline" size={16} color={colors.primary} />
+                            <View style={s.scheduleCopy}>
+                              <Text style={[s.detailLabel, { color: colors.faint }]}>Schedule</Text>
+                              <Text style={[s.body, { color: colors.soft }]}>{schedule[1]}</Text>
+                            </View>
+                          </View>
+                        );
+                      }
+                      return <Text key={`${index}-${line}`} style={[s.body, { color: colors.soft }]}>{line}</Text>;
+                    })}
+                  </View>
                   {!!item.created_at && <Text style={[s.date, { color: colors.faint }]}>{new Date(item.created_at).toLocaleString()}</Text>}
                 </View>
               </TouchableOpacity>
@@ -145,10 +180,17 @@ const s = StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 14, padding: 15, flexDirection: 'row', alignItems: 'flex-start' },
   icon: { marginRight: 12, marginTop: 2 },
   copy: { flex: 1 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   cardTitle: { flex: 1, fontSize: 16, fontWeight: '700' },
-  unreadDot: { width: 8, height: 8, borderRadius: 4 },
-  body: { fontSize: 14, lineHeight: 20, marginTop: 5 },
+  unreadDot: { width: 8, height: 8, borderRadius: 4, marginTop: 7 },
+  details: { gap: 8, marginTop: 7 },
+  body: { fontSize: 14, lineHeight: 20 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  detailLabel: { fontSize: 12, fontWeight: '600' },
+  statusBadge: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
+  statusText: { fontSize: 12, fontWeight: '700' },
+  scheduleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  scheduleCopy: { flex: 1, gap: 2 },
   date: { fontSize: 12, marginTop: 9 },
   empty: { borderWidth: 1, borderRadius: 14, padding: 28, alignItems: 'center', gap: 10 },
   message: { fontSize: 15, lineHeight: 22 },

@@ -8,7 +8,6 @@ import { useAuth } from '../../context/AuthContext';
 import { getUser } from '../../lib/authApi';
 import Toast from '../Toast';
 import { ServiceHero } from '../ServiceApplicationUI';
-import { PhysicalIdBackButton } from '../PhysicalIdControls';
 import { useSettings } from '../../context/SettingsContext';
 import { DARK_SURFACES } from '../../lib/appTheme';
 
@@ -164,8 +163,7 @@ export default function ApplicationLayout({
       <Toast visible={toast.visible} message={toast.message} type={toast.type} onHide={hideToast} />
 
       <ScrollView style={[s.scroll, dark && { backgroundColor: DARK_SURFACES.bg }]} contentContainerStyle={s.container} showsVerticalScrollIndicator={false}>
-        <PhysicalIdBackButton onPress={() => router.back()} />
-        <ServiceHero eyebrow="SERVICE APPLICATION" title={label} description="Ilagay ang mga detalye sa form at isumite ito sa OSCA." />
+        <ServiceHero title={label} description="Ilagay ang mga detalye sa form at isumite ito sa OSCA." onBack={() => router.back()} />
 
         {!user ? (
           <View style={[s.lockCard, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]}>

@@ -5,7 +5,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { API_BASE_URL } from '../services/loloApi';
 import { ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
-import { PhysicalIdBackButton } from './PhysicalIdControls';
 
 type Application = {
   id: string; benefit_milestone?: number; benefit_type?: string; validation_status?: string; benefit_status?: string;
@@ -127,8 +126,7 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
       <ScrollView contentContainerStyle={s.content}>
-        <PhysicalIdBackButton onPress={() => router.back()} />
-        <ServiceHero title="Birthday Benefits" description={submittedId !== null && application?.id === submittedId ? 'Na-submit na ang application mo. Dito mo makikita ang status at mga detalye ng request.' : 'Status at mga detalye ng iyong Birthday Benefits application.'} />
+        <ServiceHero title="Birthday Benefits" onBack={() => router.back()} description={submittedId !== null && application?.id === submittedId ? 'Na-submit na ang application mo. Dito mo makikita ang status at mga detalye ng request.' : 'Status at mga detalye ng iyong Birthday Benefits application.'} />
         {error ? <View style={s.card}><Text style={s.error}>{error}</Text><TouchableOpacity onPress={() => setRefresh(v => v + 1)}><Text style={s.link}>Subukan ulit</Text></TouchableOpacity></View> : null}
         {!checked && !error ? <ActivityIndicator color="#1F5C3E" /> : null}
         {application && <>

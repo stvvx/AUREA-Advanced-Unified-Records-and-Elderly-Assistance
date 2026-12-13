@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { Appearance, Platform, useColorScheme } from 'react-native';
+import { useColorScheme } from 'react-native';
 
 type ThemePreference = 'system' | 'light' | 'dark';
 type LanguagePreference = 'english' | 'filipino';
@@ -18,7 +18,29 @@ type SettingsContextValue = Preferences & {
 };
 
 const STORAGE_KEY = '@aurea_settings';
-const SettingsContext = createContext<SettingsContextValue | null>(null);
+const FALLBACK_SETTINGS: SettingsContextValue = {
+  ...DEFAULTS,
+  ready: false,
+  colorScheme: 'light',
+  applySettings: async () => undefined,
+  restoreDefaults: async () => undefined,
+};
+const SettingsContext = createContext<SettingsContextValue>(FALLBACK_SETTINGS);
+const ColorSchemeOverrideContext = createContext<'light' | 'dark' | null>(null);
+
+export function ColorSchemeOverrideProvider({
+  colorScheme,
+  children,
+}: {
+  colorScheme: 'light' | 'dark' | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <ColorSchemeOverrideContext.Provider value={colorScheme}>
+      {children}
+    </ColorSchemeOverrideContext.Provider>
+  );
+}
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
@@ -59,14 +81,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, [preferences]);
 
   const restoreDefaults = useCallback(() => applySettings(DEFAULTS), [applySettings]);
-  useEffect(() => {
-    if (Platform.OS === 'web') {
-      if (typeof document !== 'undefined') document.documentElement.style.colorScheme = colorScheme;
-    } else {
-      Appearance.setColorScheme(preferences.theme === 'system' ? 'unspecified' : preferences.theme);
-    }
-  }, [colorScheme, preferences.theme]);
-
   const value = useMemo<SettingsContextValue>(() => ({
     ...preferences,
     ready,
@@ -80,8 +94,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
 
 export function useSettings() {
   const context = useContext(SettingsContext);
-  if (!context) throw new Error('useSettings must be used inside SettingsProvider');
-  return context;
+  const colorSchemeOverride = useContext(ColorSchemeOverrideContext);
+  return colorSchemeOverride ? { ...context, colorScheme: colorSchemeOverride } : context;
 }
 
 export function useAppFontScale() {

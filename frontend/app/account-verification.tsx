@@ -7,6 +7,7 @@ import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
+import { publishAccountVerificationCount } from '../lib/accountVerificationCount';
 
 type Account = {
   id: number | string;
@@ -101,7 +102,11 @@ export default function AccountVerificationScreen() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Could not update verification.');
-      setAccounts(current => current.map(item => String(item.id) === id ? { ...item, isVerified: verified } : item));
+      setAccounts(current => {
+        const next = current.map(item => String(item.id) === id ? { ...item, isVerified: verified } : item);
+        publishAccountVerificationCount(next.filter(account => !account.isVerified).length);
+        return next;
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not update verification.');
     } finally {

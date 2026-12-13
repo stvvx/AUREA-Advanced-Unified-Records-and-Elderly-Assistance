@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ScrollView, StatusBar, StyleSheet, Text as PreviewText, TouchableOpacity, View } from 'react-native';
 import { Text } from '../components/AppText';
 import { FONT_SCALES, useSettings, type FontSizePreference, type LanguagePreference, type ThemePreference } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
 
 const C = {
   light: { bg: '#F6F8F2', card: '#FFFFFF', ink: '#132018', soft: '#3E5246', faint: '#71857A', primary: '#1F5C3E', line: '#DCE7D8' },
@@ -30,6 +31,9 @@ const fontOptions: { value: FontSizePreference; label: string; filipino: string 
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const { user } = useAuth();
+  const role = user?.role?.trim().toLowerCase();
+  const staffLightOnly = role === 'osca admin' || role === 'super admin' || role === 'med admin';
   const { theme, language, fontSize, ready, colorScheme, applySettings, restoreDefaults } = useSettings();
   const savingRef = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -71,25 +75,27 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        <Text style={[s.sectionLabel, { color: colors.faint }]}>{words('APPEARANCE', 'HITSURA')}</Text>
-        <View style={[s.card, { backgroundColor: colors.card, borderColor: colors.line }]}>
-          <Text style={[s.cardTitle, { color: colors.ink }]}>Theme</Text>
-          <View style={[s.optionRow, { marginTop: 12 }]} accessibilityRole="radiogroup" accessibilityLabel="Theme">
-            {themeOptions.map((option) => {
-              const selected = theme === option.value;
-              return (
-                <TouchableOpacity key={option.value}
-                  style={[s.option, { borderColor: selected ? colors.primary : colors.line, backgroundColor: selected ? `${colors.primary}22` : colors.card }]}
-                  onPress={() => { if (!selected) void save({ theme: option.value }); }}
-                  disabled={locked} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: locked }}>
-                  <Ionicons name={option.icon} size={20} color={selected ? colors.primary : colors.soft} />
-                  <Text style={[s.optionText, { color: selected ? colors.primary : colors.soft }]}>{words(option.label, option.filipino)}</Text>
-                  {selected && <Ionicons name="checkmark-circle" size={17} color={colors.primary} />}
-                </TouchableOpacity>
-              );
-            })}
+        {!staffLightOnly && <>
+          <Text style={[s.sectionLabel, { color: colors.faint }]}>{words('APPEARANCE', 'HITSURA')}</Text>
+          <View style={[s.card, { backgroundColor: colors.card, borderColor: colors.line }]}>
+            <Text style={[s.cardTitle, { color: colors.ink }]}>Theme</Text>
+            <View style={[s.optionRow, { marginTop: 12 }]} accessibilityRole="radiogroup" accessibilityLabel="Theme">
+              {themeOptions.map((option) => {
+                const selected = theme === option.value;
+                return (
+                  <TouchableOpacity key={option.value}
+                    style={[s.option, { borderColor: selected ? colors.primary : colors.line, backgroundColor: selected ? `${colors.primary}22` : colors.card }]}
+                    onPress={() => { if (!selected) void save({ theme: option.value }); }}
+                    disabled={locked} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: locked }}>
+                    <Ionicons name={option.icon} size={20} color={selected ? colors.primary : colors.soft} />
+                    <Text style={[s.optionText, { color: selected ? colors.primary : colors.soft }]}>{words(option.label, option.filipino)}</Text>
+                    {selected && <Ionicons name="checkmark-circle" size={17} color={colors.primary} />}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
-        </View>
+        </>}
 
         <Text style={[s.sectionLabel, { color: colors.faint }]}>ACCESSIBILITY</Text>
         <View style={[s.card, { backgroundColor: colors.card, borderColor: colors.line }]}>

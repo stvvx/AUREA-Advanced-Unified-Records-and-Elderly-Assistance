@@ -1,21 +1,28 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Text } from './AppText';
 import { useSettings } from '../context/SettingsContext';
 
 type Detail = { label: string; value?: string | number | null };
 
 export function ServiceHero({
-  eyebrow = 'SERVICE APPLICATION', title, description,
-}: { eyebrow?: string; title: string; description?: string }) {
+  title, description, onBack,
+}: { title: string; description?: string; onBack?: () => void }) {
   const dark = useSettings().colorScheme === 'dark';
   const colors = dark
-    ? { bg: '#123724', title: '#FFFFFF', body: '#D8E8DE', eyebrow: '#AFD0BB' }
-    : { bg: '#1F5C3E', title: '#FFFFFF', body: '#D8E8DE', eyebrow: '#AFD0BB' };
+    ? { bg: '#123724', title: '#FFFFFF', body: '#D8E8DE' }
+    : { bg: '#1F5C3E', title: '#FFFFFF', body: '#D8E8DE' };
   return (
     <View style={[s.hero, { backgroundColor: colors.bg }]}>
-      <Text style={[s.heroEyebrow, { color: colors.eyebrow }]}>{eyebrow}</Text>
-      <Text accessibilityRole="header" style={[s.heroTitle, { color: colors.title }]}>{title}</Text>
+      <View style={s.heroTitleRow}>
+        {onBack && (
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Go back" onPress={onBack} style={s.heroBackButton}>
+            <Ionicons name="arrow-back" size={22} color={colors.title} />
+          </TouchableOpacity>
+        )}
+        <Text accessibilityRole="header" style={[s.heroTitle, { color: colors.title }]}>{title}</Text>
+      </View>
       {!!description && <Text style={[s.heroBody, { color: colors.body }]}>{description}</Text>}
     </View>
   );
@@ -100,8 +107,9 @@ function formatDate(value: string, showTime = false) {
 
 const s = StyleSheet.create({
   hero: { borderRadius: 18, padding: 20, gap: 7 },
-  heroEyebrow: { fontSize: 11, lineHeight: 16, fontWeight: '700', letterSpacing: 1 },
-  heroTitle: { fontSize: 24, lineHeight: 30, fontWeight: '700' },
+  heroTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  heroBackButton: { width: 42, height: 42, flexShrink: 0, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.14)' },
+  heroTitle: { flex: 1, flexShrink: 1, minWidth: 0, fontSize: 24, lineHeight: 30, fontWeight: '700' },
   heroBody: { fontSize: 14, lineHeight: 21 },
   receipt: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 14 },
   receiptHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },

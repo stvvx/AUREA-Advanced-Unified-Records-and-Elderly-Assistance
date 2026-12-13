@@ -3,7 +3,7 @@ import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-nat
 import { Text, TextInput } from '../AppText';
 import { useAuth } from '../../context/AuthContext';
 import { getUser } from '../../lib/authApi';
-import ApplicationLayout, { calculateAgeFromDob, FIELD_STYLE, s, type ApplicationToast } from './ApplicationLayout';
+import ApplicationLayout, { calculateAgeFromDob, FIELD_STYLE as APPLICATION_FIELD_STYLE, s, type ApplicationToast } from './ApplicationLayout';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { formatSeniorId } from '../../lib/seniorId';
@@ -14,6 +14,16 @@ type BenefitAttachment = {
   uri: string;
   base64: string;
   mimeType: string;
+};
+
+// Match the Profile page's input sizing and shape while keeping this form's
+// field styling local to Birthday Benefits.
+const FIELD_STYLE = {
+  ...APPLICATION_FIELD_STYLE,
+  borderRadius: 14,
+  paddingHorizontal: 14,
+  paddingVertical: 12,
+  fontSize: 14.5,
 };
 
 function classifySeniorBenefit(dob?: string): 'Octogenarian' | 'Nonagenarian' | 'Centenarian' | null {
@@ -329,8 +339,8 @@ export default function BirthdayBenefitApplication({
         </Text>
 
         <Text style={s.formCaption}>A. Personal na impormasyon</Text>
-        <View style={s.doubleRow}>
-          <View style={s.doubleCol}>
+        <View style={[s.doubleRow, styles.singleColumnRow]}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>OSCA ID number mula sa Digital ID</Text>
             <TextInput
               style={[FIELD_STYLE, styles.readOnlyField]}
@@ -345,8 +355,8 @@ export default function BirthdayBenefitApplication({
           </View>
         </View>
 
-        <View style={s.doubleRow}>
-          <View style={s.doubleCol}>
+        <View style={[s.doubleRow, styles.singleColumnRow]}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Apelyido *</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -356,7 +366,7 @@ export default function BirthdayBenefitApplication({
               placeholderTextColor="#71857A"
             />
           </View>
-          <View style={s.doubleCol}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Unang pangalan *</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -368,8 +378,8 @@ export default function BirthdayBenefitApplication({
           </View>
         </View>
 
-        <View style={s.doubleRow}>
-          <View style={s.doubleCol}>
+        <View style={[s.doubleRow, styles.singleColumnRow]}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Gitnang pangalan</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -379,7 +389,7 @@ export default function BirthdayBenefitApplication({
               placeholderTextColor="#71857A"
             />
           </View>
-          <View style={s.doubleCol}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Petsa ng kapanganakan *</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -437,8 +447,8 @@ export default function BirthdayBenefitApplication({
           />
         </View>
 
-        <View style={s.doubleRow}>
-          <View style={s.doubleCol}>
+        <View style={[s.doubleRow, styles.singleColumnRow]}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Kasarian</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -448,7 +458,7 @@ export default function BirthdayBenefitApplication({
               placeholderTextColor="#71857A"
             />
           </View>
-          <View style={s.doubleCol}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Civil status</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -514,8 +524,8 @@ export default function BirthdayBenefitApplication({
         <AttachmentStatus label="Full-body picture" attached={fullBodyPictureSubmitted} />
 
         <Text style={s.formCaption}>B. Impormasyon ng pamilya</Text>
-        <View style={s.doubleRow}>
-          <View style={s.doubleCol}>
+        <View style={[s.doubleRow, styles.singleColumnRow]}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Pangalan ng asawa</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -525,7 +535,7 @@ export default function BirthdayBenefitApplication({
               placeholderTextColor="#71857A"
             />
           </View>
-          <View style={s.doubleCol}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Pagkamamamayan ng asawa</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -557,8 +567,8 @@ export default function BirthdayBenefitApplication({
         )}
 
         <Text style={s.formCaption}>Awtorisadong representative</Text>
-        <View style={s.doubleRow}>
-          <View style={s.doubleCol}>
+        <View style={[s.doubleRow, styles.singleColumnRow]}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Pangalan ng representative</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -568,7 +578,7 @@ export default function BirthdayBenefitApplication({
               placeholderTextColor="#71857A"
             />
           </View>
-          <View style={s.doubleCol}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Relasyon sa applicant</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -581,8 +591,8 @@ export default function BirthdayBenefitApplication({
         </View>
 
         <Text style={s.formCaption}>C. Detalye ng contact</Text>
-        <View style={s.doubleRow}>
-          <View style={s.doubleCol}>
+        <View style={[s.doubleRow, styles.singleColumnRow]}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Contact number *</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -593,7 +603,7 @@ export default function BirthdayBenefitApplication({
               placeholderTextColor="#71857A"
             />
           </View>
-          <View style={s.doubleCol}>
+          <View style={styles.singleColumn}>
             <Text style={s.label}>Email address *</Text>
             <TextInput
               style={FIELD_STYLE}
@@ -644,6 +654,14 @@ export default function BirthdayBenefitApplication({
 }
 
 const styles = StyleSheet.create({
+  singleColumnRow: {
+    flexDirection: 'column',
+    gap: 12,
+  },
+  singleColumn: {
+    width: '100%',
+    flex: 0,
+  },
   eligibilityNotice: { fontFamily: 'InterBody', color: '#8A5A12', backgroundColor: '#FCF1DB', borderRadius: 12, padding: 12, fontSize: 14, lineHeight: 20 },
   helperText: {
     fontFamily: 'InterBody',
@@ -801,20 +819,27 @@ const styles = StyleSheet.create({
   },
   exportPdfButton: {
     marginTop: 10,
+    marginBottom: 12,
     backgroundColor: '#DCEFE3',
     borderRadius: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    minHeight: 58,
     borderWidth: 1,
     borderColor: '#B7DEC7',
   },
   exportPdfButtonText: {
+    flex: 1,
+    flexShrink: 1,
     fontFamily: 'InterBody',
     fontSize: 14,
+    lineHeight: 20,
     fontWeight: '700',
     color: '#0F3323',
+    textAlign: 'center',
   },
 });

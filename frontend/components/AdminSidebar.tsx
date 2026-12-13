@@ -7,6 +7,7 @@ import { API_BASE_URL } from '../services/loloApi';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
+import { publishAccountVerificationCount, subscribeAccountVerificationCount } from '../lib/accountVerificationCount';
 
 type QueueRecord = {
   category?: string;
@@ -14,6 +15,29 @@ type QueueRecord = {
   benefit_status?: string;
   validation_status?: string;
 };
+
+type VerificationAccount = {
+  role?: string;
+  dob?: string;
+  isVerified?: boolean;
+};
+
+function needsAccountVerification(account: VerificationAccount): boolean {
+  const accountRole = String(account.role || 'user').trim().toLowerCase();
+  const rawDob = String(account.dob || '');
+  const match = rawDob.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/) || rawDob.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!match || !['user', 'senior', 'senior citizen'].includes(accountRole) || account.isVerified) return false;
+  const year = Number(match[1].length === 4 ? match[1] : match[3]);
+  const month = Number(match[1].length === 4 ? match[2] : match[1]);
+  const day = Number(match[1].length === 4 ? match[3] : match[2]);
+  const birthDate = new Date(year, month - 1, day);
+  if (birthDate.getFullYear() !== year || birthDate.getMonth() !== month - 1 || birthDate.getDate() !== day) return false;
+  const today = new Date();
+  const age = today.getFullYear() - year - Number(
+    today.getMonth() < month - 1 || (today.getMonth() === month - 1 && today.getDate() < day),
+  );
+  return age >= 60;
+}
 
 const queueCategoryByService: Record<string, string> = {
   birthday: 'birthday', physical: 'physical_id', philhealth: 'philhealth',
@@ -65,10 +89,12 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
   const [servicesExpanded, setServicesExpanded] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
   const [medicalPendingCounts, setMedicalPendingCounts] = useState<Record<string, number>>({});
+  const [verificationPendingCount, setVerificationPendingCount] = useState<number | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const hasActiveService = serviceItems.some((item) => item.key === active);
   const servicesOpen = hasActiveService || servicesExpanded;
+  useEffect(() => subscribeAccountVerificationCount(setVerificationPendingCount), []);
   useEffect(() => {
     if (superAdmin || !user?.token) return;
     const controller = new AbortController();
@@ -111,6 +137,23 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
       return () => controller.abort();
     }
     if (medicalRole) return () => controller.abort();
+    if (!superAdmin) {
+      fetch(`${API_BASE_URL}/api/admin/users`, {
+        headers: { Authorization: `Bearer ${user.token}` },
+        signal: controller.signal,
+      })
+        .then(async (response) => {
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.message || 'Could not load verification counts.');
+          return Array.isArray(data.users) ? data.users as VerificationAccount[] : [];
+        })
+        .then((accounts) => {
+          if (!controller.signal.aborted) publishAccountVerificationCount(accounts.filter(needsAccountVerification).length);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setVerificationPendingCount(null);
+        });
+    }
     fetch(`${API_BASE_URL}/api/admin/transactions?category=all`, {
       headers: { Authorization: `Bearer ${user.token}` },
       signal: controller.signal,
@@ -270,7 +313,9 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
       <ScrollView contentContainerStyle={styles.nav} showsVerticalScrollIndicator={false}>
         {items.map((item) => {
           const selected = active === item.key || (!active && item.key === 'Home');
-          const pendingCount = medicalAdmin ? medicalPendingCounts[item.key] : undefined;
+          const pendingCount = medicalAdmin
+            ? medicalPendingCounts[item.key]
+            : item.key === 'verification' ? verificationPendingCount ?? undefined : undefined;
           return (
             <React.Fragment key={item.key}>
               <Pressable
