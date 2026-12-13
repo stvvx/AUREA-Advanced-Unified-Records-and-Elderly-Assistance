@@ -1,17 +1,3 @@
-/**
- * frontend/app/assistant.tsx
- * ─────────────────────────────────────────────────────────────────────────────
- * Lolo Aurea — 3D AI Senior Citizen Voice & Visual Companion for Pateros.
- *
- * Features:
- *   - Interactive 3D Barong Tagalog Senior Character
- *   - Synchronized Lip-Sync
- *   - Voice Input / Text Chat
- *   - Senior Citizen Accessible UI
- *   - Quick-Access Pateros Benefit Topics
- *   - Long-Term Memory System
- * ─────────────────────────────────────────────────────────────────────────────
- */
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
@@ -21,11 +7,9 @@ import {
   ScrollView,
   Platform,
   Linking,
-  ActivityIndicator,
   useWindowDimensions,
-  KeyboardAvoidingView,
 } from 'react-native';
-import { Text, TextInput } from '../components/AppText';
+import { Text } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -119,6 +103,34 @@ const VOICE_TOPICS: SpeechTopic[] = [
   },
 ];
 
+// Audio bars respond to the actual microphone input level (0..1).
+function AudioVisualizer({ level, active }: { level: number; active: boolean }) {
+  const barFactors = [0.55, 0.82, 1, 0.68, 0.92, 0.62, 0.88, 0.7, 0.5];
+
+  return (
+    <View
+      style={styles.visualizerBars}
+      accessibilityLabel={active ? 'Live microphone audio level' : 'Microphone idle'}
+    >
+      {barFactors.map((factor, index) => {
+        const voiceHeight = 7 + Math.max(0, Math.min(1, level)) * factor * 36;
+        return (
+          <View
+            key={index}
+            style={[
+              styles.visualizerBar,
+              {
+                height: active ? voiceHeight : 7,
+                opacity: active ? 0.55 + Math.min(1, level) * 0.45 : 0.35,
+              },
+            ]}
+          />
+        );
+      })}
+    </View>
+  );
+}
+
 function takeSpeechUnit(
   buffer: string,
   flush = false
@@ -159,8 +171,6 @@ export default function AssistantScreen() {
   const isWebDesktop =
     Platform.OS === 'web' && width > 768;
 
-  const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
-
   const handsFreeRef = useRef(true);   // false when the user mutes the mic
   const busyRef = useRef(false);       // true while waiting for an AI answer
   const responseAbortRef = useRef<AbortController | null>(null);
@@ -184,14 +194,16 @@ export default function AssistantScreen() {
       speechEngine.startHandsFree(
         (text) => {
           setIsListening(false);
-          handleSendCustomQuery(text);
+          setMicLevel(0);
+          handleVoiceQuestion(text);
         },
         (err) => {
           console.warn('[Assistant] hands-free error:', err);
           setIsListening(false);
+          setMicLevel(0);
           if (err?.message === 'quota_exceeded') {
             speechEngine.speak(
-              'Pasensya na po, naubos na ang aming AI quota ngayon. Subukan po bukas o mag-type na lamang.',
+              'Pasensya na po, naubos na ang aming AI quota ngayon. Subukan po ulit mamaya.',
               () => setIsSpeaking(true),
               () => { setIsSpeaking(false); }
             );
@@ -199,7 +211,8 @@ export default function AssistantScreen() {
           }
           // retry after a short pause so a mic error doesn't permanently kill listening
           setTimeout(() => resumeListening(), 1500);
-        }
+        },
+        (level) => setMicLevel(Math.max(0, Math.min(1, level)))
       );
     }, 150);
   };
@@ -236,17 +249,82 @@ export default function AssistantScreen() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+
+  // Browser SpeechRecognition does not expose mic amplitude, so use a parallel
+  // Web Audio analyser while recognition is active. Native uses recorder metering.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !isListening || !handsFree) {
+      if (!isListening) setMicLevel(0);
+      return;
+    }
+
+    let stream: MediaStream | null = null;
+    let audioContext: AudioContext | null = null;
+    let animationFrame = 0;
+    let cancelled = false;
+
+    const startMeter = async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) return;
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+
+        const AudioContextConstructor =
+          window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioContextConstructor) return;
+
+        audioContext = new AudioContextConstructor();
+        const source = audioContext.createMediaStreamSource(stream);
+        const analyser = audioContext.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        const samples = new Uint8Array(analyser.fftSize);
+
+        const updateLevel = () => {
+          if (cancelled) return;
+          analyser.getByteTimeDomainData(samples);
+          let sum = 0;
+          for (let i = 0; i < samples.length; i += 1) {
+            const normalized = (samples[i] - 128) / 128;
+            sum += normalized * normalized;
+          }
+          const rms = Math.sqrt(sum / samples.length);
+          // Noise gate + gain make normal speaking visibly move the bars.
+          const level = Math.max(0, Math.min(1, (rms - 0.008) * 18));
+          setMicLevel(level);
+          animationFrame = requestAnimationFrame(updateLevel);
+        };
+        updateLevel();
+      } catch (error) {
+        console.warn('[Assistant] Web microphone visualizer unavailable:', error);
+      }
+    };
+
+    void startMeter();
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(animationFrame);
+      stream?.getTracks().forEach((track) => track.stop());
+      if (audioContext && audioContext.state !== 'closed') {
+        void audioContext.close();
+      }
+      setMicLevel(0);
+    };
+  }, [isListening, handsFree]);
 
   const [currentEmotion, setCurrentEmotion] =
     useState<Emotion>('happy');
-
-  const [inputText, setInputText] = useState('');
 
   // In-session conversation history sent to the AI for context
   const conversationHistoryRef = useRef<{ role: string; content: string }[]>([]);
 
   const [currentSpeech, setCurrentSpeech] = useState(
-    'Magandang araw po! Ako si Lolo Aurea. Pindutin lamang po ang mikropono o magtanong sa akin.'
+    'Magandang araw po! Ako si Lolo Pat. Magsalita lamang po upang magtanong.'
   );
 
   const [activeTopicIndex, setActiveTopicIndex] =
@@ -343,10 +421,10 @@ export default function AssistantScreen() {
     handleSystemAction(topic.action);
   };
   // ───────────────────────────────────────────────────────────────────────────
-  // CUSTOM QUERY
+  // VOICE QUESTION HANDLER
   // ───────────────────────────────────────────────────────────────────────────
 
-  const handleSendCustomQuery = async (queryText: string) => {
+  const handleVoiceQuestion = async (queryText: string) => {
     const textToSend = queryText.trim();
     if (!textToSend) return;
 
@@ -359,7 +437,6 @@ export default function AssistantScreen() {
     speechEngine.stopHandsFree();
     speechEngine.stop();
 
-    setInputText('');
     setIsListening(false);
     setIsSpeaking(false);
     setIsLoading(true);
@@ -575,6 +652,7 @@ export default function AssistantScreen() {
       handsFreeRef.current = false;
       setHandsFree(false);
       setIsListening(false);
+      setMicLevel(0);
       speechEngine.stopHandsFree();
     } else {
       // unmute
@@ -615,17 +693,7 @@ export default function AssistantScreen() {
       style={styles.safeArea}
       edges={['top', 'left', 'right']}
     >
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={
-          Platform.OS === 'ios'
-            ? 'padding'
-            : undefined
-        }
-      >
-
         <ScrollView
-          ref={scrollViewRef}
           style={styles.scrollBody}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
@@ -782,25 +850,6 @@ export default function AssistantScreen() {
             </View>
 
             {/* ═══════════════════════════════════════════════════════════════ */}
-            {/* SMALL CURRENT RESPONSE                                        */}
-            {/* ═══════════════════════════════════════════════════════════════ */}
-
-            {isLoading && (
-              <View style={styles.loadingIndicatorCard}>
-
-                <ActivityIndicator
-                  size="small"
-                  color="#1F5C3E"
-                />
-
-                <Text style={styles.loadingText}>
-                  Iniisip ni Lolo Aurea ang sagot...
-                </Text>
-
-              </View>
-            )}
-
-            {/* ═══════════════════════════════════════════════════════════════ */}
             {/* TOPICS                                                           */}
             {/* ═══════════════════════════════════════════════════════════════ */}
 
@@ -955,81 +1004,32 @@ export default function AssistantScreen() {
 
         </ScrollView>
 
-        {/* ═══════════════════════════════════════════════════════════════════ */}
-        {/* INPUT DOCK                                                          */}
-        {/* ═══════════════════════════════════════════════════════════════════ */}
-
-        <View style={styles.inputDock}>
-
+        {/* VOICE-ONLY CONTROLS: no text input or send/chat controls. */}
+        <View style={styles.voiceDock}>
           <TouchableOpacity
             style={[
               styles.micButton,
               !handsFree && styles.micButtonActive,
             ]}
             onPress={handleToggleListening}
+            accessibilityRole="button"
             accessibilityLabel={
               handsFree
                 ? 'I-mute ang mikropono'
                 : 'I-unmute ang mikropono'
             }
           >
-
             <Ionicons
               name={handsFree ? 'mic' : 'mic-off'}
               size={26}
               color="#FFFFFF"
             />
-
           </TouchableOpacity>
 
-          <TextInput
-            style={styles.textInputField}
-                        placeholder={
-              !handsFree
-                ? 'Naka-mute ang mikropono. Mag-type dito...'
-                : 'Nakikinig po ako, o mag-type dito...'
-            }
-            placeholderTextColor="#8C9E94"
-            value={inputText}
-            onChangeText={setInputText}
-            onSubmitEditing={() =>
-              handleSendCustomQuery(
-                inputText
-              )
-            }
-            returnKeyType="send"
-          />
-
-          <TouchableOpacity
-            style={[
-              styles.sendButton,
-
-              !inputText.trim() &&
-                styles.sendButtonDisabled,
-            ]}
-            onPress={() =>
-              handleSendCustomQuery(
-                inputText
-              )
-            }
-            disabled={
-              !inputText.trim() ||
-              isLoading
-            }
-            accessibilityLabel="Ipadala ang tanong"
-          >
-
-            <Ionicons
-              name="send"
-              size={18}
-              color="#FFFFFF"
-            />
-
-          </TouchableOpacity>
-
+          <View style={styles.visualizerContent}>
+            <AudioVisualizer level={micLevel} active={isListening && handsFree} />
+          </View>
         </View>
-
-      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -1295,33 +1295,6 @@ const styles = StyleSheet.create({
   // LOADING
   // ─────────────────────────────────────────────────────────────────────────
 
-  loadingIndicatorCard: {
-    marginTop: 12,
-
-    flexDirection: 'row',
-    alignItems: 'center',
-
-    justifyContent: 'center',
-
-    gap: 9,
-
-    backgroundColor: '#FFFFFF',
-
-    borderRadius: 18,
-
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-
-    borderWidth: 1,
-    borderColor: '#E2EEE5',
-  },
-
-  loadingText: {
-    fontSize: 14,
-    color: '#55695E',
-    fontStyle: 'italic',
-  },
-
   // ─────────────────────────────────────────────────────────────────────────
   // TOPICS
   // ─────────────────────────────────────────────────────────────────────────
@@ -1444,39 +1417,45 @@ const styles = StyleSheet.create({
   },
 
   // ─────────────────────────────────────────────────────────────────────────
-  // INPUT
+  // VOICE-ONLY DOCK
   // ─────────────────────────────────────────────────────────────────────────
 
-  inputDock: {
+  voiceDock: {
     flexDirection: 'row',
     alignItems: 'center',
-
     backgroundColor: '#FFFFFF',
-
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-
+    paddingHorizontal: 18,
+    paddingVertical: 14,
     borderTopWidth: 1,
     borderTopColor: '#E4EAE0',
-
-    gap: 10,
-
+    gap: 16,
     ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOpacity: 0.08,
-        shadowRadius: 10,
-      },
-
-      android: {
-        elevation: 8,
-      },
-
-      web: {
-        boxShadow:
-          '0 -4px 20px rgba(0,0,0,0.06)',
-      },
+      ios: { shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 10 },
+      android: { elevation: 8 },
+      web: { boxShadow: '0 -4px 20px rgba(0,0,0,0.06)' },
     }),
+  },
+
+  visualizerContent: {
+    flex: 1,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  visualizerBars: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+
+  visualizerBar: {
+    width: 5,
+    minHeight: 7,
+    borderRadius: 5,
+    backgroundColor: '#1F5C3E',
   },
 
   micButton: {
@@ -1509,40 +1488,6 @@ const styles = StyleSheet.create({
 
   micButtonActive: {
     backgroundColor: '#DC2626',
-  },
-
-  textInputField: {
-    flex: 1,
-
-    height: 48,
-
-    backgroundColor: '#F3F6F1',
-
-    borderRadius: 24,
-
-    paddingHorizontal: 18,
-
-    fontSize: 15,
-
-    color: '#132018',
-
-    borderWidth: 1,
-    borderColor: '#E2E8DE',
-  },
-
-  sendButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-
-    backgroundColor: '#C4892E',
-
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  sendButtonDisabled: {
-    backgroundColor: '#D6DDD8',
   },
 
 });

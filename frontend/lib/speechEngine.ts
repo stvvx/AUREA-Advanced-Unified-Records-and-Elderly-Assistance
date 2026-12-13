@@ -1347,7 +1347,8 @@ if (!sound.isLoaded) {
   // ===========================================================================
   public async startHandsFree(
     onTranscript: (text: string) => void,
-    onError?: (e: any) => void
+    onError?: (e: any) => void,
+    onVolume?: (level: number) => void
   ): Promise<boolean> {
     this.stop();            // never listen while speaking
     this.stopHandsFree();   // close any earlier recorder/timer first
@@ -1356,7 +1357,7 @@ if (!sound.isLoaded) {
 
     return this.isWeb
       ? this.handsFreeWeb(onTranscript, onError, session)
-      : this.handsFreeNative(onTranscript, onError, session);
+      : this.handsFreeNative(onTranscript, onError, session, onVolume);
   }
 
   public stopHandsFree(): void {
@@ -1506,7 +1507,8 @@ if (!sound.isLoaded) {
    private async handsFreeNative(
     onTranscript: (t: string) => void,
     onError: ((e: any) => void) | undefined,
-    session: number
+    session: number,
+    onVolume?: (level: number) => void
   ): Promise<boolean> {
     const perm = await requestRecordingPermissionsAsync();
     if (!perm.granted) {
@@ -1577,6 +1579,7 @@ if (!sound.isLoaded) {
           if (finished) return;
           finished = true;
           cleanup();
+          onVolume?.(0);
           if (this.handsFreeRecorder === rec) this.handsFreeRecorder = null;
 
           try { await rec.stop(); } catch {}
@@ -1655,8 +1658,17 @@ if (!sound.isLoaded) {
           if (!this.handsFreeActive || session !== this.handsFreeSession) {
             finished = true;
             cleanup();
+            onVolume?.(0);
             return;
           }
+
+          // Send the real microphone level to the voice visualizer.
+          // expo-audio metering is in dB; normalize it to the 0..1 range.
+          const micLevel =
+            db === null || db <= -55
+              ? 0
+              : Math.max(0, Math.min(1, (db + 60) / 60));
+          onVolume?.(micLevel);
 
           const now = Date.now();
           const dt = Math.min(now - lastTickAt, 250);
