@@ -18,8 +18,7 @@ import {
   sendLoloAudioSTT,
 } from '../services/loloApi';
 
-// expo-audio exposes its recorder constructor on the module instance, not as a named value export.
-// eslint-disable-next-line import/namespace
+
 const NativeAudioRecorder = AudioModule.AudioRecorder;
 
 export type VisemeCallback = (
