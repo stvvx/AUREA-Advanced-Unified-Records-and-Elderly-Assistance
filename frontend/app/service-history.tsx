@@ -4,7 +4,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../components/AppText';
-import { PhysicalIdBackButton } from '../components/PhysicalIdControls';
 import { ServiceHero, ServiceReceiptCard } from '../components/ServiceApplicationUI';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
@@ -60,9 +59,9 @@ export default function ServiceHistoryScreen() {
     <SafeAreaView style={s.screen} edges={['top']}>
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-        <PhysicalIdBackButton onPress={() => router.back()} />
         <ServiceHero
           title="Service History"
+          onBack={() => router.back()}
           description="Tingnan ang mga application at request na naisumite mo sa AUREA."
         />
 

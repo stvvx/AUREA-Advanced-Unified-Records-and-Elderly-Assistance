@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSettings } from '../context/SettingsContext';
+import { DARK_SURFACES } from '../lib/appTheme';
+import { publishAccountVerificationCount, subscribeAccountVerificationCount } from '../lib/accountVerificationCount';
 
 type QueueRecord = {
   category?: string;
@@ -13,14 +16,38 @@ type QueueRecord = {
   validation_status?: string;
 };
 
+type VerificationAccount = {
+  role?: string;
+  dob?: string;
+  isVerified?: boolean;
+};
+
+function needsAccountVerification(account: VerificationAccount): boolean {
+  const accountRole = String(account.role || 'user').trim().toLowerCase();
+  const rawDob = String(account.dob || '');
+  const match = rawDob.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/) || rawDob.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!match || !['user', 'senior', 'senior citizen'].includes(accountRole) || account.isVerified) return false;
+  const year = Number(match[1].length === 4 ? match[1] : match[3]);
+  const month = Number(match[1].length === 4 ? match[2] : match[1]);
+  const day = Number(match[1].length === 4 ? match[3] : match[2]);
+  const birthDate = new Date(year, month - 1, day);
+  if (birthDate.getFullYear() !== year || birthDate.getMonth() !== month - 1 || birthDate.getDate() !== day) return false;
+  const today = new Date();
+  const age = today.getFullYear() - year - Number(
+    today.getMonth() < month - 1 || (today.getMonth() === month - 1 && today.getDate() < day),
+  );
+  return age >= 60;
+}
+
 const queueCategoryByService: Record<string, string> = {
   birthday: 'birthday', physical: 'physical_id', philhealth: 'philhealth',
-  social_pension: 'social_pension', financial_assistance: 'financial_assistance',
-  purchase_booklet: 'purchase_booklet', transfer: 'osca_transfer', checkups: 'checkup',
+  financial_assistance: 'financial_assistance',
+  purchase_booklet: 'purchase_booklet', transfer: 'osca_transfer',
   emergency: 'emergency', cinema: 'cinema',
 };
 
 const pendingStatuses = new Set(['pending', 'for processing', 'under review', 'submitted', 'open', 'acknowledged']);
+const pendingEmergencyStatuses = new Set(['submitted', 'acknowledged', 'in progress', 'referred']);
 
 type Props = {
   role: 'osca admin' | 'super admin' | 'med admin' | 'health center';
@@ -33,6 +60,15 @@ type Props = {
 export default function AdminSidebar({ role, userName, active, mobileDrawer = false, onClose }: Props) {
   const router = useRouter();
   const { user, logout } = useAuth();
+  const dark = useSettings().colorScheme === 'dark';
+  const theme = dark
+    ? { bg: DARK_SURFACES.card, surface: DARK_SURFACES.bg, line: DARK_SURFACES.line, ink: DARK_SURFACES.ink,
+        soft: DARK_SURFACES.inkSoft, faint: DARK_SURFACES.inkFaint,
+        primary: DARK_SURFACES.accent, primarySoft: DARK_SURFACES.primarySoft,
+        danger: '#FFAB9C', dangerSoft: '#3E2925' }
+    : { bg: '#FFFFFF', surface: '#FFFFFF', line: '#DCE7D8', ink: '#0F3323', soft: '#41564A',
+        faint: '#71857A', primary: '#1F5C3E', primarySoft: '#E7F1EB',
+        danger: '#A32F26', dangerSoft: '#FFF1F0' };
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 900 && !mobileDrawer;
@@ -44,22 +80,80 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
     { key: 'birthday', label: 'Birthday benefits', icon: 'gift', route: '/osca-birthday-benefits' },
     { key: 'physical', label: 'ID requests', icon: 'card', route: '/osca-physical-id' },
     { key: 'philhealth', label: 'PhilHealth', icon: 'shield-checkmark', route: '/osca-philhealth' },
-    { key: 'social_pension', label: 'Social pension', icon: 'wallet', route: '/osca-social-pension' },
     { key: 'financial_assistance', label: 'Financial assistance', icon: 'cash', route: '/osca-financial-assistance' },
     { key: 'purchase_booklet', label: 'Purchase booklet', icon: 'book', route: '/osca-purchase-booklet' },
     { key: 'transfer', label: 'OSCA transfer', icon: 'swap-horizontal', route: '/osca-transfer' },
-    { key: 'checkups', label: 'Checkup appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
     { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
     { key: 'cinema', label: 'Movie center', icon: 'film', route: '/osca-movie-center' },
   ];
   const [servicesExpanded, setServicesExpanded] = useState(false);
   const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
+  const [medicalPendingCounts, setMedicalPendingCounts] = useState<Record<string, number>>({});
+  const [verificationPendingCount, setVerificationPendingCount] = useState<number | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const hasActiveService = serviceItems.some((item) => item.key === active);
   const servicesOpen = hasActiveService || servicesExpanded;
+  useEffect(() => subscribeAccountVerificationCount(setVerificationPendingCount), []);
   useEffect(() => {
-    if (superAdmin || medicalRole || !user?.token) return;
+    if (superAdmin || !user?.token) return;
     const controller = new AbortController();
+    if (medicalAdmin) {
+      const request = async (path: string) => {
+        const response = await fetch(`${API_BASE_URL}${path}`, {
+          headers: { Authorization: `Bearer ${user.token}` },
+          signal: controller.signal,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || 'Could not load medical queue counts.');
+        return data;
+      };
+      const fetchAllPages = async (path: string, field: string) => {
+        const records: Record<string, unknown>[] = [];
+        let offset = 0;
+        let hasMore = true;
+        while (hasMore) {
+          const data = await request(`${path}?offset=${offset}`);
+          records.push(...(Array.isArray(data[field]) ? data[field] as Record<string, unknown>[] : []));
+          hasMore = Boolean(data.hasMore);
+          offset += 25;
+        }
+        return records;
+      };
+      Promise.all([
+        fetchAllPages('/api/checkup-appointments/staff', 'appointments'),
+        fetchAllPages('/api/emergency-reports/staff', 'reports'),
+      ])
+        .then(([appointments, emergencies]) => {
+          if (controller.signal.aborted) return;
+          setMedicalPendingCounts({
+            checkups: appointments.filter((record) => pendingStatuses.has(String(record.status || '').trim().toLowerCase())).length,
+            emergency: emergencies.filter((report) => pendingEmergencyStatuses.has(String(report.status || '').trim().toLowerCase())).length,
+          });
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setMedicalPendingCounts({});
+        });
+      return () => controller.abort();
+    }
+    if (medicalRole) return () => controller.abort();
+    if (!superAdmin) {
+      fetch(`${API_BASE_URL}/api/admin/users`, {
+        headers: { Authorization: `Bearer ${user.token}` },
+        signal: controller.signal,
+      })
+        .then(async (response) => {
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.message || 'Could not load verification counts.');
+          return Array.isArray(data.users) ? data.users as VerificationAccount[] : [];
+        })
+        .then((accounts) => {
+          if (!controller.signal.aborted) publishAccountVerificationCount(accounts.filter(needsAccountVerification).length);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setVerificationPendingCount(null);
+        });
+    }
     fetch(`${API_BASE_URL}/api/admin/transactions?category=all`, {
       headers: { Authorization: `Bearer ${user.token}` },
       signal: controller.signal,
@@ -91,7 +185,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
     return () => controller.abort();
     // Queue counts refresh as the administrator moves between service screens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [superAdmin, medicalRole, user?.token, active]);
+  }, [superAdmin, medicalAdmin, medicalRole, user?.token, active]);
   const items = superAdmin
     ? [
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
@@ -99,21 +193,24 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         { key: 'transactions', label: 'Transactions', icon: 'swap-horizontal', route: '/admin-management', params: { section: 'transactions' } },
         { key: 'seniors', label: 'Seniors', icon: 'person', route: '/admin-senior-citizens' },
         { key: 'issues', label: 'Reports & feedback', icon: 'flag', route: '/admin-management', params: { section: 'issues' } },
-        { key: 'community-reports', label: 'Community reports', icon: 'flag-outline', route: '/admin-community-reports' },
         { key: 'services', label: 'Service records', icon: 'documents', route: '/admin-records' },
         { key: 'blockchain', label: 'Polygon blockchain', icon: 'cube', route: '/admin-blockchain' },
-        { key: 'roles', label: 'Roles & access', icon: 'shield-checkmark', route: '/admin-management', params: { section: 'roles' } },
         { key: 'audit', label: 'Audit logs', icon: 'server', route: '/admin-management', params: { section: 'audit' } },
       ]
     : medicalRole
       ? [
           { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
-          ...(medicalAdmin ? [{ key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' }] : []),
-          { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
+          ...(medicalAdmin ? [
+            { key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
+            { key: 'checkup-records', label: 'Check-up records', icon: 'documents', route: '/admin-checkup-records' },
+            { key: 'checkup-feedback', label: 'Check-up feedback', icon: 'chatbox-ellipses', route: '/admin-checkup-feedback' },
+            { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
+          ] : []),
         ]
       : [
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
         { key: 'announcements', label: 'Announcements', icon: 'megaphone', route: '/admin-announcements' },
+        { key: 'verification', label: 'Account Verification', icon: 'shield-checkmark', route: '/account-verification' },
         { key: 'seniors', label: 'Senior citizens', icon: 'people', route: '/admin-senior-citizens' },
         { key: 'feedback', label: 'Feedback', icon: 'chatbox-ellipses', route: '/osca-feedback' },
         { key: 'service-delivery', label: 'Service Delivery', icon: 'briefcase', route: '/admin-service-delivery' },
@@ -154,12 +251,12 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         accessibilityRole="button"
         accessibilityLabel="Services menu"
         accessibilityState={{ expanded: servicesOpen, selected: hasActiveService }}
-        style={({ pressed }) => [styles.navItem, compact && styles.navItemCompact, servicesOpen && styles.navGroupOpen, pressed && styles.pressed]}
+        style={({ pressed }) => [styles.navItem, compact && styles.navItemCompact, servicesOpen && styles.navGroupOpen, servicesOpen && dark && { backgroundColor: theme.primarySoft }, pressed && styles.pressed]}
       >
-        <Ionicons name="briefcase-outline" size={18} color={hasActiveService ? '#1F5C3E' : '#41564A'} />
+        <Ionicons name="briefcase-outline" size={18} color={hasActiveService ? theme.primary : theme.soft} />
         {!compact && <>
-          <NativeText style={[styles.navText, styles.navGroupText]}>Services</NativeText>
-          <Ionicons name={servicesOpen ? 'chevron-up' : 'chevron-down'} size={16} color="#71857A" />
+          <NativeText style={[styles.navText, styles.navGroupText, dark && { color: theme.primary }]}>Services</NativeText>
+          <Ionicons name={servicesOpen ? 'chevron-up' : 'chevron-down'} size={16} color={theme.faint} />
         </>}
       </Pressable>
       {servicesOpen && serviceItems.map((item) => {
@@ -174,11 +271,11 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
             accessibilityState={{ selected }}
             style={({ pressed }) => [styles.navItem, styles.navSubItem, compact && styles.navItemCompact, selected && styles.navItemActive, pressed && styles.pressed]}
           >
-            <View style={[styles.pendingCount, compact && styles.pendingCountCompact, pendingCount > 0 && styles.pendingCountPending, selected && pendingCount === 0 && styles.pendingCountActive]}>
-              <NativeText style={[styles.pendingCountText, (pendingCount > 0 || selected) && styles.pendingCountTextActive]}>{pendingCount}</NativeText>
+            <View style={[styles.pendingCount, compact && styles.pendingCountCompact, pendingCount > 0 && styles.pendingCountPending, selected && pendingCount === 0 && styles.pendingCountActive, dark && pendingCount === 0 && !selected && { backgroundColor: theme.primarySoft }]}>
+              <NativeText style={[styles.pendingCountText, (pendingCount > 0 || selected) && styles.pendingCountTextActive, dark && pendingCount === 0 && !selected && { color: theme.primary }]}>{pendingCount}</NativeText>
             </View>
-            <Ionicons name={item.icon as any} size={18} color={selected ? '#FFFFFF' : '#41564A'} />
-            {!compact && <NativeText style={[styles.navText, selected && styles.navTextActive]} numberOfLines={1}>{item.label}</NativeText>}
+            <Ionicons name={item.icon as any} size={18} color={selected ? '#FFFFFF' : theme.soft} />
+            {!compact && <NativeText style={[styles.navText, selected && styles.navTextActive, dark && !selected && { color: theme.soft }]} numberOfLines={1}>{item.label}</NativeText>}
           </Pressable>
         );
       })}
@@ -189,6 +286,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
     <View style={[
       styles.sidebar,
       compact && styles.sidebarCompact,
+      dark && { backgroundColor: theme.bg, borderRightColor: theme.line },
       mobileDrawer && [styles.sidebarMobile, { width: Math.min(width * 0.86, 320), paddingTop: Math.max(insets.top, 24) }],
     ]}>
       <View style={styles.brandRow}>
@@ -197,8 +295,8 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         </View>
         {!compact && (
           <View style={{ flex: 1 }}>
-            <NativeText style={styles.brandName}>AUREA</NativeText>
-            <NativeText style={styles.brandRole}>{superAdmin ? 'Super admin' : healthCenter ? 'Health Center' : medicalAdmin ? 'Medical admin' : 'OSCA admin'}</NativeText>
+            <NativeText style={[styles.brandName, dark && { color: theme.ink }]}>AUREA</NativeText>
+            <NativeText style={[styles.brandRole, dark && { color: theme.faint }]}>{superAdmin ? 'Super admin' : healthCenter ? 'Health Center' : medicalAdmin ? 'Medical admin' : 'OSCA admin'}</NativeText>
           </View>
         )}
         {mobileDrawer && (
@@ -208,17 +306,16 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
             accessibilityRole="button"
             accessibilityLabel="Close staff navigation"
           >
-            <Ionicons name="close" size={22} color="#41564A" />
+            <Ionicons name="close" size={22} color={theme.soft} />
           </Pressable>
         )}
       </View>
-      {!compact && <View style={styles.search}>
-        <Ionicons name="search" size={15} color="#7A8E83" />
-        <NativeText style={styles.searchText}>Search menu</NativeText>
-      </View>}
       <ScrollView contentContainerStyle={styles.nav} showsVerticalScrollIndicator={false}>
         {items.map((item) => {
           const selected = active === item.key || (!active && item.key === 'Home');
+          const pendingCount = medicalAdmin
+            ? medicalPendingCounts[item.key]
+            : item.key === 'verification' ? verificationPendingCount ?? undefined : undefined;
           return (
             <React.Fragment key={item.key}>
               <Pressable
@@ -228,23 +325,40 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
                 accessibilityState={{ selected }}
                 style={({ pressed }) => [styles.navItem, compact && styles.navItemCompact, selected && styles.navItemActive, pressed && styles.pressed]}
               >
-                <Ionicons name={item.icon as any} size={18} color={selected ? '#FFFFFF' : '#41564A'} />
-                {!compact && <NativeText style={[styles.navText, selected && styles.navTextActive]} numberOfLines={1}>{item.label}</NativeText>}
+                {pendingCount !== undefined && <View style={[styles.pendingCount, compact && styles.pendingCountCompact, pendingCount > 0 && styles.pendingCountPending, selected && pendingCount === 0 && styles.pendingCountActive]}>
+                  <NativeText style={[styles.pendingCountText, ((pendingCount ?? 0) > 0 || selected) && styles.pendingCountTextActive]}>{pendingCount ?? 0}</NativeText>
+                </View>}
+                <Ionicons name={item.icon as any} size={18} color={selected ? '#FFFFFF' : theme.soft} />
+                {!compact && <NativeText style={[styles.navText, selected && styles.navTextActive, dark && !selected && { color: theme.soft }]} numberOfLines={1}>{item.label}</NativeText>}
               </Pressable>
               {!superAdmin && item.key === 'seniors' && renderServicesMenu()}
             </React.Fragment>
           );
         })}
       </ScrollView>
-      <View style={[styles.profile, compact && styles.profileCompact]}>
+      <View style={[styles.profile, compact && styles.profileCompact, dark && { borderTopColor: theme.line }]}>
         <View style={styles.avatar}><NativeText style={styles.avatarText}>{(userName || 'A').charAt(0).toUpperCase()}</NativeText></View>
         {!compact && <View style={{ flex: 1 }}>
-          <NativeText style={styles.profileName} numberOfLines={1}>{userName || 'Administrator'}</NativeText>
-          <NativeText style={styles.profileRole}>{superAdmin ? 'System Administrator' : healthCenter ? 'Health Center staff' : medicalAdmin ? 'Medical Administrator' : 'OSCA Administrator'}</NativeText>
+          <NativeText style={[styles.profileName, dark && { color: theme.ink }]} numberOfLines={1}>{userName || 'Administrator'}</NativeText>
+          <NativeText style={[styles.profileRole, dark && { color: theme.faint }]}>{superAdmin ? 'System Administrator' : healthCenter ? 'Health Center staff' : medicalAdmin ? 'Medical Administrator' : 'OSCA Administrator'}</NativeText>
         </View>}
       </View>
       <Pressable
-        onPress={() => void handleLogout()}
+        onPress={() => {
+          if (mobileDrawer && Platform.OS !== 'web') {
+            Alert.alert(
+              'Log out?',
+              'Are you sure you want to log out of AUREA?',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Log out', style: 'destructive', onPress: () => { void handleLogout(); } },
+              ],
+              { cancelable: true },
+            );
+            return;
+          }
+          setLogoutConfirmOpen(true);
+        }}
         disabled={loggingOut}
         accessibilityRole="button"
         accessibilityLabel={loggingOut ? 'Logging out' : 'Log out'}
@@ -252,13 +366,48 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         style={({ pressed }) => [
           styles.logoutButton,
           compact && styles.logoutButtonCompact,
+          dark && { backgroundColor: theme.dangerSoft },
           pressed && styles.pressed,
           loggingOut && styles.logoutDisabled,
         ]}
       >
-        <Ionicons name="log-out-outline" size={19} color="#A32F26" />
-        {!compact && <NativeText style={styles.logoutText}>{loggingOut ? 'Logging out…' : 'Log out'}</NativeText>}
+        <Ionicons name="log-out-outline" size={19} color={theme.danger} />
+        {!compact && <NativeText style={[styles.logoutText, dark && { color: theme.danger }]}>{loggingOut ? 'Logging out…' : 'Log out'}</NativeText>}
       </Pressable>
+      <Modal
+        visible={logoutConfirmOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { if (!loggingOut) setLogoutConfirmOpen(false); }}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.confirmCard, dark && { backgroundColor: theme.bg }]}>
+            <View style={[styles.confirmIcon, dark && { backgroundColor: theme.dangerSoft }]}>
+              <Ionicons name="log-out-outline" size={23} color={theme.danger} />
+            </View>
+            <NativeText style={[styles.confirmTitle, dark && { color: theme.ink }]}>Log out?</NativeText>
+            <NativeText style={[styles.confirmMessage, dark && { color: theme.soft }]}>Are you sure you want to log out of AUREA?</NativeText>
+            <View style={styles.confirmActions}>
+              <Pressable
+                onPress={() => setLogoutConfirmOpen(false)}
+                disabled={loggingOut}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.cancelButton, dark && { borderColor: theme.line, backgroundColor: theme.surface }, pressed && styles.pressed, loggingOut && styles.logoutDisabled]}
+              >
+                <NativeText style={[styles.cancelButtonText, dark && { color: theme.soft }]}>Cancel</NativeText>
+              </Pressable>
+              <Pressable
+                onPress={() => void handleLogout()}
+                disabled={loggingOut}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.confirmButton, pressed && styles.pressed, loggingOut && styles.logoutDisabled]}
+              >
+                {loggingOut ? <ActivityIndicator size="small" color="#FFFFFF" /> : <NativeText style={styles.confirmButtonText}>Log out</NativeText>}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -281,8 +430,6 @@ const styles = StyleSheet.create({
   brandMark: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1F5C3E' },
   brandName: { color: '#0F3323', fontSize: 16, fontWeight: '800', letterSpacing: 1 },
   brandRole: { color: '#71857A', fontSize: 10, marginTop: 1, textTransform: 'uppercase' },
-  search: { height: 38, borderRadius: 10, borderWidth: 1, borderColor: '#E1EADF', alignItems: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 10, marginBottom: 12 },
-  searchText: { color: '#7A8E83', fontSize: 12 },
   nav: { gap: 5, paddingBottom: 12 },
   navItem: { minHeight: 44, borderRadius: 11, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 11 },
   navItemCompact: { width: 44, justifyContent: 'center', paddingHorizontal: 0 },
@@ -318,4 +465,14 @@ const styles = StyleSheet.create({
   logoutButtonCompact: { width: 44 },
   logoutText: { color: '#A32F26', fontSize: 13, fontWeight: '700' },
   logoutDisabled: { opacity: 0.55 },
+  modalBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: 'rgba(8, 25, 17, 0.48)' },
+  confirmCard: { width: '100%', maxWidth: 400, alignItems: 'center', padding: 26, borderRadius: 20, backgroundColor: '#FFFFFF', elevation: 12 },
+  confirmIcon: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#FFF1F0', marginBottom: 14 },
+  confirmTitle: { color: '#102F21', fontSize: 22, fontWeight: '800' },
+  confirmMessage: { marginTop: 8, color: '#64756B', fontSize: 14, textAlign: 'center', lineHeight: 21 },
+  confirmActions: { width: '100%', flexDirection: 'row', gap: 10, marginTop: 24 },
+  cancelButton: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#DCE7D8', borderRadius: 12, backgroundColor: '#FFFFFF' },
+  cancelButtonText: { color: '#41564A', fontSize: 14, fontWeight: '700' },
+  confirmButton: { flex: 1, minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#A32F26' },
+  confirmButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
 });

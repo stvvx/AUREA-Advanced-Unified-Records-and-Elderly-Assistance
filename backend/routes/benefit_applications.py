@@ -447,6 +447,7 @@ def list_admin_benefit_applications():
                 "gender": user.get("gender") or "",
                 "civilStatus": user.get("civil_status") or user.get("civilStatus") or "",
                 "address": user.get("address") or "",
+                "createdAt": user.get("created_at") or "",
                 "children": user.get("children") or [],
                 "avatarUrl": id_picture_url,
                 "oscaIdNumber": user.get("osca_id_number") or "",

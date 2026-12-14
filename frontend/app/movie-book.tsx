@@ -21,7 +21,7 @@ import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 import { getUser } from '../lib/authApi';
 import { calculateAgeFromDob } from '../components/applications/ApplicationLayout';
-import { PhysicalIdBackButton, PhysicalIdButton } from '../components/PhysicalIdControls';
+import { PhysicalIdButton } from '../components/PhysicalIdControls';
 import { ServiceHero, ServiceReceiptCard } from '../components/ServiceApplicationUI';
 
 type Movie = {
@@ -688,9 +688,8 @@ export default function MovieBookScreen() {
     return (
       <SafeAreaView style={styles.container}>
         <StatusBar barStyle="dark-content" />
-        <PhysicalIdBackButton onPress={() => router.back()} />
         <ScrollView contentContainerStyle={styles.scrollContent}>
-          <ServiceHero eyebrow="SERVICE APPLICATION" title="Movie Center" description="Tingnan at pamahalaan ang detalye ng iyong movie screening reservation." />
+          <ServiceHero title="Movie Center" onBack={() => router.back()} description="Tingnan at pamahalaan ang detalye ng iyong movie screening reservation." />
           {checkingReservation ? <ActivityIndicator size="large" color="#1F5C3E" /> : reservationError && !existingReservation ? (
             <View style={styles.confirmationDetails}>
               <Text style={styles.confirmationValue}>{reservationError}</Text>
@@ -756,10 +755,9 @@ export default function MovieBookScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        <PhysicalIdBackButton onPress={() => router.back()} />
         <ServiceHero
-          eyebrow="SERVICE APPLICATION"
           title="Movie Center"
+          onBack={() => router.back()}
           description="Mag-book ng libreng upuan para sa movie screening ng OSCA. Pumili ng pelikula, schedule, at available na seat."
         />
         {serviceEligibility ? (

@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
@@ -123,17 +124,16 @@ export default function AdminCommunityReportsScreen() {
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.header}>
-          <View style={styles.headerIcon}><Ionicons name="flag" size={23} color="#FFFFFF" /></View>
+          <View style={styles.headerIcon}><Ionicons name="flag" size={23} color="#F2C879" /></View>
           <View style={styles.headerCopy}>
-            <Text style={styles.eyebrow}>COMMUNITY MODERATION</Text>
+            <Text style={styles.eyebrow}>AUREA · ADMIN</Text>
             <Text style={styles.title}>Community reports</Text>
+            <Text style={styles.headerSubtitle}>Review resident reports and record the action taken.</Text>
           </View>
           <Pressable onPress={() => void load()} style={styles.refresh} accessibilityRole="button" accessibilityLabel="Refresh reports">
             <Ionicons name="refresh" size={20} color="#1F5C3E" />
           </Pressable>
         </View>
-        <Text style={styles.subtitle}>Review posts reported by residents and record the action taken.</Text>
-
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
           {statuses.map(item => (
             <Pressable
@@ -151,7 +151,7 @@ export default function AdminCommunityReportsScreen() {
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
         {error ? <View style={styles.errorBox}><Ionicons name="alert-circle-outline" size={19} color="#B3432E" /><Text style={styles.errorText}>{error}</Text></View> : null}
         {loading ? (
-          <View style={styles.state}><ActivityIndicator size="large" color="#1F5C3E" /><Text style={styles.stateText}>Loading reports…</Text></View>
+          <CenteredLoading message="Loading reports…" />
         ) : reports.length === 0 ? (
           <View style={styles.state}>
             <View style={styles.emptyIcon}><Ionicons name="checkmark-done-outline" size={30} color="#1F5C3E" /></View>
@@ -213,14 +213,14 @@ function Info({ label, value }: { label: string; value: string }) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F2F5EF' },
-  container: { width: '100%', maxWidth: 1050, alignSelf: 'center', padding: 22, paddingBottom: 48 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  headerIcon: { width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1F5C3E' },
+  container: { width: '100%', maxWidth: 1480, alignSelf: 'center', padding: 22, paddingBottom: 48 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 16, padding: 20, minHeight: 126, borderRadius: 24, backgroundColor: '#0F3323' },
+  headerIcon: { width: 50, height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(242,200,121,0.16)' },
   headerCopy: { flex: 1 },
-  eyebrow: { color: '#A8620B', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
-  title: { color: '#132018', fontSize: 27, fontWeight: '800' },
-  refresh: { width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DCE7D8' },
-  subtitle: { color: '#52675B', fontSize: 15, lineHeight: 22, marginTop: 10, marginBottom: 18 },
+  eyebrow: { color: '#A8D9B9', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
+  title: { color: '#FFFFFF', fontSize: 27, fontWeight: '800', marginTop: 3 },
+  headerSubtitle: { color: '#D5E6DA', fontSize: 14, lineHeight: 20, marginTop: 3 },
+  refresh: { width: 44, height: 44, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.13)' },
   filters: { gap: 8, paddingBottom: 16 },
   filterButton: { minHeight: 42, borderRadius: 22, borderWidth: 1, borderColor: '#DCE7D8', backgroundColor: '#FFFFFF', paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
   filterButtonActive: { backgroundColor: '#1F5C3E', borderColor: '#1F5C3E' },

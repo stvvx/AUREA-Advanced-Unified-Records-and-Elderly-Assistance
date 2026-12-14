@@ -5,7 +5,7 @@ import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import type { DevicePushToken } from 'expo-notifications';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { getUserSessionProfile, revokeUserSession, type ChildProfile } from '../lib/authApi';
 import { API_BASE_URL } from '../services/loloApi';
 
@@ -22,6 +22,7 @@ type User = {
   gender?: string;
   civilStatus?: string;
   category?: string;
+  illness?: string | null;
   sourceOfIncome?: 'Pension' | 'Allowance' | 'Working' | null;
   occupation?: string | null;
   spouse?: string;
@@ -61,11 +62,62 @@ const AuthContext = createContext<AuthContextType>({
 
 const STORAGE_KEY = '@aurea_user';
 const PUSH_PERMISSION_REQUESTED_KEY = '@aurea_push_permission_requested';
+const PENDING_LOGOUTS_KEY = '@aurea_pending_logouts';
+let pendingLogoutSync: Promise<void> | null = null;
+
+async function syncPendingLogouts(): Promise<void> {
+  if (pendingLogoutSync) return pendingLogoutSync;
+  const sync = (async () => {
+    let pending: string[];
+    try {
+      const raw = await AsyncStorage.getItem(PENDING_LOGOUTS_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      pending = Array.isArray(parsed)
+        ? parsed.filter((token): token is string => typeof token === 'string' && token.length > 0)
+        : [];
+    } catch {
+      return;
+    }
+
+    for (const token of pending) {
+      try {
+        const pushResponse = await fetch(`${API_BASE_URL}/api/notifications/push-token`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!pushResponse.ok && pushResponse.status !== 401) {
+          throw new Error('Could not remove the device notification token.');
+        }
+        await revokeUserSession(token);
+        pending = pending.filter((item) => item !== token);
+        if (pending.length) {
+          await AsyncStorage.setItem(PENDING_LOGOUTS_KEY, JSON.stringify(pending));
+        } else {
+          await AsyncStorage.removeItem(PENDING_LOGOUTS_KEY);
+        }
+      } catch {
+        // Keep the token queued and retry the next time the app becomes active.
+      }
+    }
+  })().finally(() => {
+    pendingLogoutSync = null;
+  });
+  pendingLogoutSync = sync;
+  return sync;
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const isAuthenticated = !!user;
+
+  useEffect(() => {
+    void syncPendingLogouts();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void syncPendingLogouts();
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     if (!user?.token || Platform.OS === 'web' || !Device.isDevice) return;
@@ -142,15 +194,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void registerPushToken().catch((error) => {
       if (__DEV__) console.warn('[Notifications] Push registration unavailable:', error);
     });
-    const tokenListener = Notifications.addPushTokenListener((devicePushToken) => {
-      void registerPushToken(devicePushToken).catch((error) => {
-        if (__DEV__) console.warn('[Notifications] Push token refresh failed:', error);
+    let removeTokenListener: (() => void) | undefined;
+    try {
+      const tokenListener = Notifications.addPushTokenListener((devicePushToken) => {
+        void registerPushToken(devicePushToken).catch((error) => {
+          if (__DEV__) console.warn('[Notifications] Push token refresh failed:', error);
+        });
       });
-    });
+      removeTokenListener = () => tokenListener.remove();
+    } catch (error) {
+      if (__DEV__) console.warn('[Notifications] Push token refresh listener unavailable:', error);
+    }
 
     return () => {
       active = false;
-      tokenListener.remove();
+      removeTokenListener?.();
     };
   }, [user?.token]);
 
@@ -216,6 +274,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       gender: userData.gender ?? '',
       civilStatus: userData.civilStatus ?? '',
       category: userData.category ?? 'Not Specified',
+      illness: userData.illness ?? '',
       spouse: userData.spouse ?? '',
       sourceOfIncome: userData.sourceOfIncome ?? null,
       occupation: userData.occupation ?? null,
@@ -255,15 +314,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
-    if (user?.token) {
-      await fetch(`${API_BASE_URL}/api/notifications/push-token`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${user.token}` },
-      }).catch(() => undefined);
-      await revokeUserSession(user.token);
+    const token = user?.token;
+    if (token) {
+      try {
+        const raw = await AsyncStorage.getItem(PENDING_LOGOUTS_KEY);
+        const parsed: unknown = raw ? JSON.parse(raw) : [];
+        const pending = Array.isArray(parsed)
+          ? parsed.filter((item): item is string => typeof item === 'string' && item.length > 0)
+          : [];
+        if (!pending.includes(token)) {
+          await AsyncStorage.setItem(PENDING_LOGOUTS_KEY, JSON.stringify([...pending, token]));
+        }
+      } catch {
+        // Continue local sign-out even if queue storage is unavailable.
+      }
     }
-    await AsyncStorage.removeItem(STORAGE_KEY);
+    await AsyncStorage.removeItem(STORAGE_KEY).catch(() => undefined);
     setUser(null);
+
+    // Finish server cleanup in the background. A failed request stays queued.
+    void syncPendingLogouts();
   };
 
   return (

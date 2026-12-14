@@ -28,7 +28,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { WebView } from 'react-native-webview';
 import { useAuth } from '../context/AuthContext';
-import { SENIOR_CATEGORIES } from '../data/seniorCategories';
+import { SENIOR_CATEGORIES, SENIOR_ILLNESSES } from '../data/seniorCategories';
 import {
   getUser,
   updateUser,
@@ -322,7 +322,7 @@ function PickerModal({
 // Screen
 // ---------------------------------------------------------------------------
 const snapshotOf = (f: Record<string, any>, kids: ChildProfile[]) =>
-  JSON.stringify([f.firstName, f.middleName, f.lastName, f.email, f.dob, f.placeOfBirth, f.gender, f.civilStatus, f.category, f.spouse, f.monthlyIncome, f.sourceOfIncome, f.occupation, f.contact, f.address, f.addressSpecification, kids]);
+  JSON.stringify([f.firstName, f.middleName, f.lastName, f.email, f.dob, f.placeOfBirth, f.gender, f.civilStatus, f.category, f.illness, f.spouse, f.monthlyIncome, f.sourceOfIncome, f.occupation, f.contact, f.address, f.addressSpecification, kids]);
 
 export default function ProfileScreen() {
   const { C, styles, dark } = useScreenTheme();
@@ -337,6 +337,7 @@ export default function ProfileScreen() {
   const [genderOpen, setGenderOpen] = useState(false);
   const [civilStatusOpen, setCivilStatusOpen] = useState(false);
   const [categoryOpen, setCategoryOpen] = useState(false);
+  const [illnessOpen, setIllnessOpen] = useState(false);
   const [incomeSourceOpen, setIncomeSourceOpen] = useState(false);
   const [monthlyIncomeOpen, setMonthlyIncomeOpen] = useState(false);
   const [children, setChildren] = useState<ChildProfile[]>(user?.children ?? []);
@@ -361,6 +362,7 @@ export default function ProfileScreen() {
     occupation: user?.occupation ?? '',
     monthlyIncome: user?.monthlyIncome == null ? '' : String(user.monthlyIncome),
     category: SENIOR_CATEGORIES.includes(user?.category || '') ? user!.category! : 'Not Specified',
+    illness: user?.illness ?? '',
     contact: user?.contact ?? '',
     address: user?.address ?? '',
     addressSpecification: user?.addressSpecification ?? '',
@@ -389,6 +391,7 @@ export default function ProfileScreen() {
       occupation: user.occupation ?? '',
       monthlyIncome: user.monthlyIncome == null ? '' : String(user.monthlyIncome),
       category: SENIOR_CATEGORIES.includes(user.category || '') ? user.category! : 'Not Specified',
+      illness: user.illness ?? '',
       contact: user.contact ?? '',
       address: user.address ?? '',
       addressSpecification: user.addressSpecification ?? '',
@@ -415,6 +418,7 @@ export default function ProfileScreen() {
           occupation: profile.occupation ?? '',
           monthlyIncome: profile.monthlyIncome == null ? '' : String(profile.monthlyIncome),
           category: SENIOR_CATEGORIES.includes(profile.category || '') ? profile.category! : sessionFallback.category,
+          illness: profile.illness ?? sessionFallback.illness,
           contact: profile.contact ?? sessionFallback.contact,
           address: profile.address ?? sessionFallback.address,
           addressSpecification: profile.addressSpecification ?? sessionFallback.addressSpecification,
@@ -435,7 +439,7 @@ export default function ProfileScreen() {
         setBaseline(snapshotOf(sessionFallback, children));
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, user?.token, user?.firstName, user?.lastName, user?.email, user?.middleName, user?.dob, user?.placeOfBirth, user?.gender, user?.civilStatus, user?.category, user?.spouse, user?.monthlyIncome, user?.sourceOfIncome, user?.occupation, user?.contact, user?.address, user?.addressSpecification, user?.birthcert, user?.isVerified]);
+  }, [user?.id, user?.token, user?.firstName, user?.lastName, user?.email, user?.middleName, user?.dob, user?.placeOfBirth, user?.gender, user?.civilStatus, user?.category, user?.illness, user?.spouse, user?.monthlyIncome, user?.sourceOfIncome, user?.occupation, user?.contact, user?.address, user?.addressSpecification, user?.birthcert, user?.isVerified]);
 
   // ── Birth certificate ──
   const handleBirthCertificatePick = async () => {
@@ -614,6 +618,11 @@ export default function ProfileScreen() {
       return;
     }
 
+    if (form.category === 'Has Illness' && !form.illness.trim()) {
+      Alert.alert('Illness required', 'Please select an illness for your profile.');
+      return;
+    }
+
     if (form.sourceOfIncome === 'Working' && !form.occupation.trim()) {
       Alert.alert('Work details required', 'Please specify your work.');
       return;
@@ -637,6 +646,7 @@ export default function ProfileScreen() {
         gender: form.gender.trim(),
         civilStatus: form.civilStatus.trim(),
         category: form.category,
+        illness: form.category === 'Has Illness' ? form.illness : null,
         spouse: form.spouse.trim(),
         monthlyIncome: income || null,
         sourceOfIncome: (form.sourceOfIncome || null) as 'Pension' | 'Allowance' | 'Working' | null,
@@ -872,6 +882,15 @@ export default function ProfileScreen() {
                   missing={!form.category.trim() || form.category === 'Not Specified'}
                   onPress={() => setCategoryOpen(true)}
                 />
+                {form.category === 'Has Illness' ? (
+                  <SelectField
+                    label="Illness"
+                    value={form.illness}
+                    placeholder="Select illness"
+                    missing={!form.illness.trim()}
+                    onPress={() => setIllnessOpen(true)}
+                  />
+                ) : null}
                 <Text style={styles.qrDesc}>Select the primary condition that best describes your current health or mobility.</Text>
                 <View style={styles.fieldRow}>
                   <SelectField
@@ -1244,8 +1263,19 @@ export default function ProfileScreen() {
         title="Senior citizen category"
         options={SENIOR_CATEGORIES}
         value={form.category}
-        onSelect={(value) => updateField('category', value)}
+        onSelect={(value) => {
+          setForm(previous => ({ ...previous, category: value, illness: value === 'Has Illness' ? previous.illness : '' }));
+        }}
         onClose={() => setCategoryOpen(false)}
+      />
+
+      <PickerModal
+        visible={illnessOpen}
+        title="Select illness"
+        options={SENIOR_ILLNESSES}
+        value={form.illness}
+        onSelect={(value) => updateField('illness', value)}
+        onClose={() => setIllnessOpen(false)}
       />
 
       <PickerModal

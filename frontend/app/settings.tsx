@@ -2,9 +2,10 @@ import React, { useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Platform, ScrollView, StatusBar, StyleSheet, Text as PreviewText, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StatusBar, StyleSheet, Text as PreviewText, TouchableOpacity, View } from 'react-native';
 import { Text } from '../components/AppText';
 import { FONT_SCALES, useSettings, type FontSizePreference, type LanguagePreference, type ThemePreference } from '../context/SettingsContext';
+import { useAuth } from '../context/AuthContext';
 
 const C = {
   light: { bg: '#F6F8F2', card: '#FFFFFF', ink: '#132018', soft: '#3E5246', faint: '#71857A', primary: '#1F5C3E', line: '#DCE7D8' },
@@ -30,6 +31,9 @@ const fontOptions: { value: FontSizePreference; label: string; filipino: string 
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const { user } = useAuth();
+  const role = user?.role?.trim().toLowerCase();
+  const staffLightOnly = role === 'osca admin' || role === 'super admin' || role === 'med admin';
   const { theme, language, fontSize, ready, colorScheme, applySettings, restoreDefaults } = useSettings();
   const savingRef = useRef(false);
   const [saving, setSaving] = useState(false);
@@ -71,7 +75,7 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {Platform.OS !== 'web' && <>
+        {!staffLightOnly && <>
           <Text style={[s.sectionLabel, { color: colors.faint }]}>{words('APPEARANCE', 'HITSURA')}</Text>
           <View style={[s.card, { backgroundColor: colors.card, borderColor: colors.line }]}>
             <Text style={[s.cardTitle, { color: colors.ink }]}>Theme</Text>
@@ -91,7 +95,6 @@ export default function SettingsScreen() {
               })}
             </View>
           </View>
-
         </>}
 
         <Text style={[s.sectionLabel, { color: colors.faint }]}>ACCESSIBILITY</Text>

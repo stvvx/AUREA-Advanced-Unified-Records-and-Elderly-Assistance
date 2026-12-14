@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { Appearance, Platform, useColorScheme } from 'react-native';
+import { useColorScheme } from 'react-native';
 
 type ThemePreference = 'system' | 'light' | 'dark';
 type LanguagePreference = 'english' | 'filipino';
@@ -18,12 +18,52 @@ type SettingsContextValue = Preferences & {
 };
 
 const STORAGE_KEY = '@aurea_settings';
-const SettingsContext = createContext<SettingsContextValue | null>(null);
+const FALLBACK_SETTINGS: SettingsContextValue = {
+  ...DEFAULTS,
+  ready: false,
+  colorScheme: 'light',
+  applySettings: async () => undefined,
+  restoreDefaults: async () => undefined,
+};
+const SettingsContext = createContext<SettingsContextValue>(FALLBACK_SETTINGS);
+const ColorSchemeOverrideContext = createContext<'light' | 'dark' | null>(null);
+const FontScaleOverrideContext = createContext<number | null>(null);
+
+export function ColorSchemeOverrideProvider({
+  colorScheme,
+  children,
+}: {
+  colorScheme: 'light' | 'dark' | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <ColorSchemeOverrideContext.Provider value={colorScheme}>
+      {children}
+    </ColorSchemeOverrideContext.Provider>
+  );
+}
+
+export function FontScaleOverrideProvider({
+  scale,
+  children,
+}: {
+  scale: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <FontScaleOverrideContext.Provider value={scale}>
+      {children}
+    </FontScaleOverrideContext.Provider>
+  );
+}
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const [preferences, setPreferences] = useState(DEFAULTS);
   const [ready, setReady] = useState(false);
+  const colorScheme = preferences.theme === 'system'
+    ? (systemScheme === 'dark' ? 'dark' : 'light')
+    : preferences.theme;
 
   useEffect(() => {
     let active = true;
@@ -38,7 +78,6 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         const fontSize = parsed?.fontSize === 'standard' || parsed?.fontSize === 'large' || parsed?.fontSize === 'extraLarge'
           ? parsed.fontSize : DEFAULTS.fontSize;
         setPreferences({ theme, language, fontSize });
-        if (Platform.OS !== 'web') Appearance.setColorScheme(theme === 'system' ? 'unspecified' : theme);
       })
       .catch(() => undefined)
       .finally(() => { if (active) setReady(true); });
@@ -46,33 +85,38 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const applySettings = useCallback(async (next: Preferences) => {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const previous = preferences;
     setPreferences(next);
-    if (Platform.OS !== 'web') Appearance.setColorScheme(next.theme === 'system' ? 'unspecified' : next.theme);
-  }, []);
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch (error) {
+      setPreferences(previous);
+      throw error;
+    }
+  }, [preferences]);
 
   const restoreDefaults = useCallback(() => applySettings(DEFAULTS), [applySettings]);
   const value = useMemo<SettingsContextValue>(() => ({
     ...preferences,
     ready,
-    colorScheme: Platform.OS === 'web' ? 'light'
-      : preferences.theme === 'system' ? (systemScheme === 'dark' ? 'dark' : 'light') : preferences.theme,
+    colorScheme,
     applySettings,
     restoreDefaults,
-  }), [preferences, ready, systemScheme, applySettings, restoreDefaults]);
+  }), [preferences, ready, colorScheme, applySettings, restoreDefaults]);
 
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }
 
 export function useSettings() {
   const context = useContext(SettingsContext);
-  if (!context) throw new Error('useSettings must be used inside SettingsProvider');
-  return context;
+  const colorSchemeOverride = useContext(ColorSchemeOverrideContext);
+  return colorSchemeOverride ? { ...context, colorScheme: colorSchemeOverride } : context;
 }
 
 export function useAppFontScale() {
   const settings = useContext(SettingsContext);
-  return FONT_SCALES[settings?.fontSize ?? 'large'];
+  const scaleOverride = useContext(FontScaleOverrideContext);
+  return scaleOverride ?? FONT_SCALES[settings?.fontSize ?? 'large'];
 }
 
 export type { LanguagePreference, ThemePreference };

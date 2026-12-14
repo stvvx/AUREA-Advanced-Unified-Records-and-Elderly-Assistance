@@ -5,6 +5,7 @@ import {
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 
@@ -421,7 +422,7 @@ export default function AdminBlockchain() {
   /* ── Body states ── */
   const renderBody = () => {
     if (authLoading || loading) {
-      return <View style={styles.loading}><ActivityIndicator size="large" color={colors.green} /></View>;
+      return <CenteredLoading fullScreen message="Loading blockchain data…" color={colors.green} />;
     }
     if (!isSuperAdmin) {
       return (
@@ -597,7 +598,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bg },
 
   /* Header */
-  header: { paddingHorizontal: 24, paddingVertical: 20, backgroundColor: colors.dark, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  header: { minHeight: 126, marginHorizontal: 18, marginTop: 18, marginBottom: 16, paddingHorizontal: 22, paddingVertical: 20, borderRadius: 24, backgroundColor: colors.dark, flexDirection: 'row', alignItems: 'center', gap: 14 },
   headerIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
   headerCopy: { flex: 1 },
   title: { color: colors.white, fontSize: 24, fontWeight: '800' },
@@ -605,7 +606,7 @@ const styles = StyleSheet.create({
   refresh: { width: 44, height: 44, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
 
   /* Layout */
-  content: { padding: 20, gap: 16, maxWidth: 1100, width: '100%', alignSelf: 'center', paddingBottom: 40 },
+  content: { padding: 20, gap: 16, maxWidth: 1480, width: '100%', alignSelf: 'center', paddingBottom: 40 },
   loading: { minHeight: 280, alignItems: 'center', justifyContent: 'center' },
   center: { textAlign: 'center' },
 

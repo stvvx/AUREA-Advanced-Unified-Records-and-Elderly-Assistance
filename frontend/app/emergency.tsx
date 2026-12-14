@@ -13,7 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Text } from '../components/AppText';
-import { PhysicalIdBackButton, usePhysicalIdStyles } from '../components/PhysicalIdControls';
+import { usePhysicalIdStyles } from '../components/PhysicalIdControls';
 import { ServiceHero, ServiceReceiptCard } from '../components/ServiceApplicationUI';
 import { useAuth } from '../context/AuthContext';
 import { emergencyCategories, emergencyRequest, emergencyStatus, type EmergencyReport } from '../services/emergencyApi';
@@ -82,8 +82,7 @@ export default function EmergencyScreen() {
   return (
     <SafeAreaView style={s.screen}>
       <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-        <PhysicalIdBackButton onPress={() => router.back()} />
-        <ServiceHero eyebrow="EMERGENCY" title="Emergency assistance" />
+        <ServiceHero title="Emergency assistance" onBack={() => router.back()} />
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Emergency Call. Call 911."

@@ -20,6 +20,7 @@ CATEGORIES = {
     "safety": "Banta sa kaligtasan",
     "other": "Iba pa",
 }
+MEDICAL_CATEGORIES = frozenset({"medical", "medical_aid", "accident"})
 STATUSES = ("Submitted", "Acknowledged", "In Progress", "Referred", "Resolved", "Closed")
 MAX_ATTACHMENTS = 5
 MAX_ATTACHMENT_BYTES = 1024 * 1024
@@ -36,6 +37,21 @@ ATTACHMENT_TYPES = {
     "audio/webm": ".webm",
 }
 logger = logging.getLogger(__name__)
+
+
+def is_medical_report(report):
+    if not isinstance(report, dict):
+        return False
+    category = report.get("category")
+    if not category and isinstance(report.get("details"), dict):
+        category = report["details"].get("category")
+    return str(category or "").strip().lower() in MEDICAL_CATEGORIES
+
+
+def staff_can_access_report(role, report):
+    normalized_role = str(role or "").strip().lower()
+    medical = is_medical_report(report)
+    return (normalized_role == "med admin" and medical) or (normalized_role == "osca admin" and not medical)
 
 
 def report_details(data):

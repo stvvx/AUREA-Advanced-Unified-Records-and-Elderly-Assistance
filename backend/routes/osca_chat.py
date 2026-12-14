@@ -349,6 +349,60 @@ def threads():
     return jsonify({"threads": sorted_threads}), 200
 
 
+@osca_chat_bp.route("/contacts", methods=["GET", "OPTIONS"])
+def contacts():
+    """Returns searchable senior profiles so staff can start new conversations."""
+    if request.method == "OPTIONS":
+        return ("", 204)
+
+    requester, auth_error = _authenticated_user()
+    if auth_error:
+        return auth_error
+    if not _is_chat_admin(requester):
+        return jsonify({"message": "Administrator access is required."}), 403
+
+    try:
+        rows = []
+        page_size = 500
+        while True:
+            page = _supabase(
+                "GET",
+                "seniors",
+                params={
+                    "select": "user_id,first_name,middle_name,last_name,avatar_url,contact,is_active",
+                    "order": "user_id.asc",
+                    "limit": str(page_size),
+                    "offset": str(len(rows)),
+                },
+            ) or []
+            rows.extend(page)
+            if len(page) < page_size:
+                break
+
+        senior_contacts = []
+        for row in rows:
+            user_id = row.get("user_id")
+            if not user_id or row.get("is_active") is False:
+                continue
+            name = " ".join(
+                str(row.get(key) or "").strip()
+                for key in ("first_name", "middle_name", "last_name")
+                if str(row.get(key) or "").strip()
+            ) or f"Senior Citizen #{user_id}"
+            senior_contacts.append({
+                "userId": user_id,
+                "userName": name,
+                "avatarUrl": row.get("avatar_url"),
+                "contact": row.get("contact") or "",
+            })
+        senior_contacts.sort(key=lambda item: item["userName"].casefold())
+        response = jsonify({"contacts": senior_contacts})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
+    except Exception:
+        return jsonify({"message": "Could not load the senior directory. Please try again."}), 503
+
+
 @osca_chat_bp.route("/unread-count", methods=["GET", "OPTIONS"])
 def unread_count():
     """Returns badge count of unread messages."""

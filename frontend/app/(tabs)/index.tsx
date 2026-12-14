@@ -4,6 +4,8 @@ import React from 'react';
 import {
   View,
   ActivityIndicator,
+  AppState,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   StatusBar,
@@ -247,12 +249,14 @@ export default function DashboardScreen() {
   const [showAllBarangayPopulation, setShowAllBarangayPopulation] = React.useState(false);
   const [unreadChatCount, setUnreadChatCount] = React.useState(0);
   const [announcementsData, setAnnouncementsData] = React.useState<Announcement[]>([]);
-  const [appNotifications, setAppNotifications] = React.useState<any[]>([]);
+  const [refreshingAnnouncements, setRefreshingAnnouncements] = React.useState(false);
   const [reviewOpen, setReviewOpen] = React.useState(false);
   const [reviewRating, setReviewRating] = React.useState(0);
   const [reviewComments, setReviewComments] = React.useState('');
   const [reviewSaving, setReviewSaving] = React.useState(false);
   const [dashboardProfile, setDashboardProfile] = React.useState<any>(null);
+  const announcementsRequest = React.useRef<AbortController | null>(null);
+  const announcementsScreenFocused = React.useRef(false);
   const displayedUnreadChatCount = user?.id ? unreadChatCount : 0;
   useFocusEffect(React.useCallback(() => {
     let active = true;
@@ -325,22 +329,68 @@ export default function DashboardScreen() {
   const showToast = (message: string, type: 'success' | 'error' = 'success') =>
     setToast({ visible: true, message, type });
 
-  React.useEffect(() => {
-    let active = true;
-    fetch(`${apiBase()}/api/announcements`)
-      .then(async (response) => {
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.message || 'Announcements are unavailable.');
-        return data;
-      })
-      .then((data) => {
-        if (active) setAnnouncementsData(data.announcements || []);
-      })
-      .catch(() => {
-        if (active) showToast('Announcements are temporarily unavailable.', 'error');
+  const refreshAnnouncements = React.useCallback(async (manual = false) => {
+    if (!announcementsScreenFocused.current || announcementsRequest.current) return;
+
+    const controller = new AbortController();
+    announcementsRequest.current = controller;
+    if (manual) setRefreshingAnnouncements(true);
+
+    try {
+      const response = await fetch(`${apiBase()}/api/announcements`, {
+        signal: controller.signal,
       });
-    return () => { active = false; };
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Announcements are unavailable.');
+
+      const nextAnnouncements: Announcement[] = Array.isArray(data.announcements)
+        ? data.announcements
+        : [];
+      if (!controller.signal.aborted && announcementsScreenFocused.current) {
+        setAnnouncementsData((current) => {
+          const unchanged = current.length === nextAnnouncements.length
+            && current.every((item, index) => {
+              const next = nextAnnouncements[index];
+              return item.id === next.id
+                && item.title === next.title
+                && item.body === next.body
+                && item.image_url === next.image_url;
+            });
+          return unchanged ? current : nextAnnouncements;
+        });
+      }
+    } catch {
+      if (!controller.signal.aborted && announcementsScreenFocused.current) {
+        setToast({ visible: true, message: 'Announcements are temporarily unavailable.', type: 'error' });
+      }
+    } finally {
+      if (announcementsRequest.current === controller) {
+        announcementsRequest.current = null;
+        if (manual) setRefreshingAnnouncements(false);
+      }
+    }
   }, []);
+
+  useFocusEffect(React.useCallback(() => {
+    announcementsScreenFocused.current = true;
+    setRefreshingAnnouncements(false);
+    void refreshAnnouncements();
+
+    const poll = setInterval(() => {
+      if (AppState.currentState === 'active') void refreshAnnouncements();
+    }, 60_000);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshAnnouncements();
+    });
+
+    return () => {
+      announcementsScreenFocused.current = false;
+      clearInterval(poll);
+      appStateSubscription.remove();
+      announcementsRequest.current?.abort();
+      announcementsRequest.current = null;
+    };
+  }, [refreshAnnouncements]));
 
   const submitReview = async () => {
     if (!user?.token || reviewRating === 0 || !reviewComments.trim()) {
@@ -401,19 +451,12 @@ export default function DashboardScreen() {
   };
 
   const handleNotifications = () => {
-    setMenuOpen(false);
     if (!user?.token) {
       showToast('Mag-log in muna para makita ang notifications.');
       return;
     }
-    void fetch(`${apiBase()}/api/notifications`, { headers: { Authorization: `Bearer ${user.token}` } })
-      .then(response => response.json())
-      .then(data => {
-        setAppNotifications(data.notifications || []);
-        if (!(data.notifications || []).length) showToast('No new notifications right now.');
-        else showToast(`${data.notifications.length} notification${data.notifications.length === 1 ? '' : 's'} available.`);
-      })
-      .catch(() => showToast('Notifications are temporarily unavailable.', 'error'));
+    setMenuOpen(false);
+    router.push('/notifications');
   };
 
   const handleBannerScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -429,12 +472,7 @@ export default function DashboardScreen() {
 
   const announcements = announcementsData.length ? announcementsData.map((item) => (
     <View key={item.id} style={s.announceCard}>
-      <View style={s.announceThumbWrap}>
-        {item.image_url
-          ? <Image source={{ uri: item.image_url }} style={s.announceImage} resizeMode="cover" />
-          : <Image source={PATEROS_LOGO} style={s.announceThumb} resizeMode="contain" />}
-      </View>
-      <View style={{ flex: 1 }}>
+      <View>
         <View style={s.announceTag}>
           <Ionicons name="megaphone" size={11} color={C.goldDark} />
           <Text style={s.announceTagText}>Announcement</Text>
@@ -442,9 +480,17 @@ export default function DashboardScreen() {
         <Text style={s.announceTitle}>{item.title}</Text>
         <Text style={s.announceText}>{item.body}</Text>
       </View>
+      <View style={s.announceImageFrame}>
+        <Image
+          source={item.image_url ? { uri: item.image_url } : PATEROS_LOGO}
+          style={item.image_url ? s.announceImage : s.announceFallbackImage}
+          resizeMode={item.image_url ? 'cover' : 'contain'}
+          accessibilityLabel={item.image_url ? 'Announcement image' : 'Pateros logo'}
+        />
+      </View>
     </View>
   )) : (
-    <View style={s.announceCard}>
+    <View style={[s.announceCard, s.announceEmptyCard]}>
       <View style={s.announceThumbWrap}><Image source={PATEROS_LOGO} style={s.announceThumb} resizeMode="contain" /></View>
       <View style={{ flex: 1 }}>
         <Text style={s.announceTitle}>No announcements yet</Text>
@@ -469,6 +515,14 @@ export default function DashboardScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => setMenuOpen(false)}
+        refreshControl={Platform.OS === 'web' ? undefined : (
+          <RefreshControl
+            refreshing={refreshingAnnouncements}
+            onRefresh={() => { void refreshAnnouncements(true); }}
+            tintColor={C.primary}
+            colors={[C.primary]}
+          />
+        )}
       >
         <View
           style={[
@@ -575,15 +629,6 @@ export default function DashboardScreen() {
                     <Ionicons name="notifications-outline" size={18} color={C.ink} />
                     <Text style={s.headerMenuText}>Notifications</Text>
                   </TouchableOpacity>
-                    {appNotifications.slice(0, 3).map(notification => (
-                      <View key={notification.id} style={[s.headerMenuItem, { alignItems: 'flex-start' }]}>
-                        <Ionicons name={notification.read_at ? 'notifications-outline' : 'notifications'} size={16} color={C.accent} />
-                        <View style={{ flex: 1 }}>
-                          <Text style={[s.headerMenuText, { fontWeight: '700' }]} numberOfLines={2}>{notification.title}</Text>
-                          <Text style={[s.headerMenuText, { fontSize: 12, marginTop: 2 }]} numberOfLines={3}>{notification.body}</Text>
-                        </View>
-                      </View>
-                    ))}
                   <View style={s.headerMenuDivider} />
                   <TouchableOpacity
                     style={[s.headerMenuItem, webPointer]}
@@ -817,32 +862,6 @@ export default function DashboardScreen() {
           </View>
 
           <TouchableOpacity
-            style={[s.aiCard, s.emergencyCard, webPointer]}
-            onPress={() => openBenefit(emergencyBenefit.id)}
-            activeOpacity={0.88}
-            accessibilityRole="button"
-            accessibilityLabel="Emergency"
-          >
-            <LinearGradient
-              colors={dark ? ['#472922', '#2E211D'] : [emergencyBenefit.bg, '#FFF8F6']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={s.aiCardGrad}
-            >
-              <View style={[s.aiIconWrap, s.emergencyAccent]}>
-                <Ionicons name="warning" size={28} color={C.white} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[s.aiTitle, s.emergencyTitle]}>{emergencyBenefit.label}</Text>
-                <Text style={[s.aiDesc, s.emergencyDesc]}>Tumawag sa 911 o mag-save ng report para sa OSCA follow-up.</Text>
-              </View>
-              <View style={[s.aiArrow, s.emergencyAccent]}>
-                <Ionicons name="arrow-forward" size={18} color={C.white} />
-              </View>
-            </LinearGradient>
-          </TouchableOpacity>
-
-          <TouchableOpacity
             style={[s.aiCard, s.forumCard, webPointer]}
             onPress={() => router.push('/forum')}
             activeOpacity={0.88}
@@ -906,7 +925,7 @@ export default function DashboardScreen() {
                 </TouchableOpacity>
 
                 <View style={s.serviceGrid}>
-                  {BENEFIT_ITEMS.filter((item) => item.id !== emergencyBenefit.id).map((item) => (
+                  {BENEFIT_ITEMS.map((item) => (
                     <View key={item.label} style={{ width: tileWidthPct, padding: sp(1.5) }}>
                       <TouchableOpacity
                         style={[s.serviceItem, webPointer]}
@@ -1409,10 +1428,6 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     backgroundColor: C.ai,
     alignItems: 'center', justifyContent: 'center',
   },
-  emergencyCard: { borderColor: '#F2C7BC', ...shadow(C.danger, 0.12, 12, 4) },
-  emergencyAccent: { backgroundColor: dark ? '#9D402E' : C.danger },
-  emergencyTitle: { color: dark ? '#FFD1C8' : '#702B1D' },
-  emergencyDesc: { color: dark ? '#E6BCB3' : '#70473F' },
   forumCard: { borderColor: '#C1DDCB', ...shadow(C.primary, 0.12, 12, 4) },
   forumAccent: { backgroundColor: C.primary },
   forumTitle: { color: dark ? C.accent : C.primaryDark },
@@ -1448,7 +1463,7 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
 
   // Announcements
   announceCard: {
-    flexDirection: 'row', gap: 14,
+    flexDirection: 'column', gap: 14,
     backgroundColor: C.card, borderRadius: 20,
     padding: sp(3.5), marginBottom: sp(6),
     borderWidth: 1, borderColor: C.line,
@@ -1460,7 +1475,15 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     alignItems: 'center', justifyContent: 'center',
   },
   announceThumb: { width: 60, height: 60 },
-  announceImage: { width: 76, height: 76, borderRadius: 16 },
+  announceEmptyCard: { flexDirection: 'row', alignItems: 'center' },
+  announceImageFrame: {
+    width: '100%', aspectRatio: 16 / 9, maxHeight: 220,
+    borderRadius: 14, overflow: 'hidden',
+    backgroundColor: C.lineSoft,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  announceImage: { width: '100%', height: '100%' },
+  announceFallbackImage: { width: 88, height: 88 },
   announceTag: {
     alignSelf: 'flex-start',
     flexDirection: 'row', alignItems: 'center', gap: 4,

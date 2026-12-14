@@ -7,7 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../context/AuthContext';
 import { oscaDocumentRequest, type OscaDocumentApplication, type OscaDocumentRequirements } from '../services/oscaDocumentApi';
 import { API_BASE_URL } from '../services/loloApi';
-import { PhysicalIdBackButton, PhysicalIdButton, usePhysicalIdStyles } from './PhysicalIdControls';
+import { PhysicalIdButton, usePhysicalIdStyles } from './PhysicalIdControls';
 import { ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
 
 /* ───────────────────────── Types & data ───────────────────────── */
@@ -354,9 +354,7 @@ export default function PhilHealthApplication() {
   return (
     <SafeAreaView style={s.screen}>
       <ScrollView contentContainerStyle={[s.content, { gap: 16, paddingBottom: 40 }]} keyboardShouldPersistTaps="handled">
-        <PhysicalIdBackButton onPress={() => router.back()} />
-
-        <ServiceHero title="PhilHealth Member Registration" description="Digital PMRF (UHC v.1 January 2020). Punan lang ang mga detalye. Hindi mo na kailangang mag-download o mag-attach ng PMRF." />
+        <ServiceHero title="PhilHealth Member Registration" onBack={() => router.back()} description="Digital PMRF (UHC v.1 January 2020). Punan lang ang mga detalye. Hindi mo na kailangang mag-download o mag-attach ng PMRF." />
 
         {!token && <View style={t.notice}><Text style={t.noticeText}>Mag-sign in muna para makapag-apply.</Text></View>}
         {loading && <ActivityIndicator color={C.green} style={{ paddingVertical: 12 }} />}

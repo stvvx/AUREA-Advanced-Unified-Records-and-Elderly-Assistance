@@ -8,7 +8,8 @@ import { useAuth } from '../../context/AuthContext';
 import { getUser } from '../../lib/authApi';
 import Toast from '../Toast';
 import { ServiceHero } from '../ServiceApplicationUI';
-import { PhysicalIdBackButton } from '../PhysicalIdControls';
+import { useSettings } from '../../context/SettingsContext';
+import { DARK_SURFACES } from '../../lib/appTheme';
 
 export function calculateAgeFromDob(dob?: string): string {
   if (!dob) return '';
@@ -67,6 +68,7 @@ export default function ApplicationLayout({
 }) {
   const router = useRouter();
   const { user } = useAuth();
+  const dark = useSettings().colorScheme === 'dark';
   const userId = user?.id;
   const [eligibilityResult, setEligibilityResult] = useState<{
     userId: number;
@@ -123,16 +125,16 @@ export default function ApplicationLayout({
             ? 'Hindi makumpirma ang verification status mo ngayon. Subukan ulit.'
             : 'Sandali lang habang kinukumpirma ang verification status ng profile mo.';
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: '#F6F8F2' }}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: dark ? DARK_SURFACES.bg : '#F6F8F2' }}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <Text style={{ fontSize: 22, fontWeight: '700', color: '#132018', textAlign: 'center', marginBottom: 8 }}>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: dark ? DARK_SURFACES.ink : '#132018', textAlign: 'center', marginBottom: 8 }}>
             {heading}
           </Text>
-          <Text style={{ fontSize: 15, color: '#3E5246', textAlign: 'center', marginBottom: 20 }}>
+          <Text style={{ fontSize: 15, color: dark ? DARK_SURFACES.inkSoft : '#3E5246', textAlign: 'center', marginBottom: 20 }}>
             {message}
           </Text>
           {eligibility === 'loading' ? (
-            <ActivityIndicator color="#1F5C3E" />
+            <ActivityIndicator color={dark ? DARK_SURFACES.accent : '#1F5C3E'} />
           ) : eligibility === 'unavailable' ? (
             <TouchableOpacity
               style={{ backgroundColor: '#1F5C3E', borderRadius: 10, paddingHorizontal: 20, paddingVertical: 12 }}
@@ -156,19 +158,18 @@ export default function ApplicationLayout({
   }
 
   return (
-    <SafeAreaView style={s.safe} edges={['top']}>
-      <StatusBar barStyle="dark-content" />
+    <SafeAreaView style={[s.safe, dark && { backgroundColor: DARK_SURFACES.bg }]} edges={['top']}>
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
       <Toast visible={toast.visible} message={toast.message} type={toast.type} onHide={hideToast} />
 
-      <ScrollView style={s.scroll} contentContainerStyle={s.container} showsVerticalScrollIndicator={false}>
-        <PhysicalIdBackButton onPress={() => router.back()} />
-        <ServiceHero eyebrow="SERVICE APPLICATION" title={label} description="Ilagay ang mga detalye sa form at isumite ito sa OSCA." />
+      <ScrollView style={[s.scroll, dark && { backgroundColor: DARK_SURFACES.bg }]} contentContainerStyle={s.container} showsVerticalScrollIndicator={false}>
+        <ServiceHero title={label} description="Ilagay ang mga detalye sa form at isumite ito sa OSCA." onBack={() => router.back()} />
 
         {!user ? (
-          <View style={s.lockCard}>
-            <Ionicons name="lock-closed-outline" size={24} color="#1F5C3E" style={{ marginBottom: 10 }} />
-            <Text style={s.lockTitle}>Kailangang mag-log in</Text>
-            <Text style={s.lockText}>Mag-log in muna bago mag-apply para sa benefit.</Text>
+          <View style={[s.lockCard, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]}>
+            <Ionicons name="lock-closed-outline" size={24} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} style={{ marginBottom: 10 }} />
+            <Text style={[s.lockTitle, dark && { color: DARK_SURFACES.ink }]}>Kailangang mag-log in</Text>
+            <Text style={[s.lockText, dark && { color: DARK_SURFACES.inkSoft }]}>Mag-log in muna bago mag-apply para sa benefit.</Text>
             <TouchableOpacity
               style={s.lockButton}
               onPress={() => router.replace('/login')}
@@ -180,7 +181,7 @@ export default function ApplicationLayout({
             </TouchableOpacity>
           </View>
         ) : (
-          <View style={s.card}>{children}</View>
+          <View style={[s.card, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]}>{children}</View>
         )}
       </ScrollView>
     </SafeAreaView>

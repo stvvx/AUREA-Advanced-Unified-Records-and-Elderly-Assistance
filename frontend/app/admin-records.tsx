@@ -1,6 +1,7 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
@@ -34,10 +35,11 @@ const serviceMeta: Record<string, { icon: IconName; bg: string; fg: string }> = 
   'Movie Center': { icon: 'film-outline', bg: C.blueSoft, fg: C.blue },
   'Physical ID': { icon: 'card-outline', bg: C.soft, fg: C.primary },
   PhilHealth: { icon: 'shield-checkmark-outline', bg: C.blueSoft, fg: C.blue },
-  'Social Pension': { icon: 'wallet-outline', bg: C.soft, fg: C.primary },
+  'Social Pension': { icon: 'people-outline', bg: C.soft, fg: C.primary },
   'Purchase Booklet': { icon: 'book-outline', bg: C.goldSoft, fg: C.gold },
   'OSCA Transfer': { icon: 'swap-horizontal-outline', bg: C.soft, fg: C.primary },
   'Financial Assistance': { icon: 'cash-outline', bg: C.goldSoft, fg: C.gold },
+  'Check-up': { icon: 'medkit-outline', bg: C.blueSoft, fg: C.blue },
   'Emergency Reports': { icon: 'warning-outline', bg: C.dangerSoft, fg: C.danger },
 };
 const defaultServiceMeta = { icon: 'document-text-outline' as IconName, bg: C.soft, fg: C.primary };
@@ -255,7 +257,9 @@ export default function AdminRecords() {
   const { width } = useWindowDimensions();
   const compact = width < 700;
   const { user, loading: authLoading } = useAuth();
-  const allowed = ['osca admin', 'super admin'].includes(String(user?.role ?? '').trim().toLowerCase());
+  const currentRole = String(user?.role ?? '').trim().toLowerCase();
+  const isSuperAdmin = currentRole === 'super admin';
+  const allowed = ['osca admin', 'super admin'].includes(currentRole);
   const [records, setRecords] = useState<ServiceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -268,7 +272,13 @@ export default function AdminRecords() {
   const [exportChoice, setExportChoice] = useState<'pdf' | 'xlsx' | null>(null);
   const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
   const [exportError, setExportError] = useState('');
+  const filtersRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const filtersOffset = useRef(0);
   const token = user?.token;
+  const scrollFilters = (direction: -1 | 1) => {
+    const nextOffset = Math.max(0, filtersOffset.current + direction * 280);
+    filtersRef.current?.scrollTo({ x: nextOffset, animated: true });
+  };
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -333,10 +343,10 @@ export default function AdminRecords() {
       'Birthday Benefits',
       'Physical ID',
       'PhilHealth',
-      'Social Pension',
       'Purchase Booklet',
       'OSCA Transfer',
       'Financial Assistance',
+      'Check-up',
       'Emergency Reports',
       'Movie Center',
     ];
@@ -350,11 +360,24 @@ export default function AdminRecords() {
   const exportBusy = loading || !!exporting || !records.length;
   const sortLabel = columns.find(([key]) => key === sort)?.[1];
 
+  const serviceSummaryCards: { label: string; service: string }[] = [
+    { label: 'Birthday benefits', service: 'Birthday Benefits' },
+    { label: 'Physical ID', service: 'Physical ID' },
+    { label: 'PhilHealth', service: 'PhilHealth' },
+    { label: 'Purchase Booklet', service: 'Purchase Booklet' },
+    { label: 'OSCA Transfer', service: 'OSCA Transfer' },
+    { label: 'Financial assistance', service: 'Financial Assistance' },
+    { label: 'Check-up', service: 'Check-up' },
+    { label: 'Emergency reports', service: 'Emergency Reports' },
+    { label: 'Movie reservations', service: 'Movie Center' },
+  ];
   const summaryCards: { label: string; value: number; icon: IconName; bg: string; fg: string }[] = [
     { label: 'Total records', value: counts['All services'], icon: 'documents-outline', bg: C.soft, fg: C.primary },
-    { label: 'OSCA requests', value: records.filter(record => record.service !== 'Movie Center').length, icon: 'file-tray-full-outline', bg: C.soft, fg: C.primary },
-    { label: 'Birthday benefits', value: counts['Birthday Benefits'] ?? 0, icon: 'gift-outline', bg: C.goldSoft, fg: C.gold },
-    { label: 'Movie reservations', value: counts['Movie Center'] ?? 0, icon: 'film-outline', bg: C.blueSoft, fg: C.blue },
+    ...serviceSummaryCards.map(({ label, service }) => ({
+      label,
+      value: counts[service] ?? 0,
+      ...(serviceMeta[service] ?? defaultServiceMeta),
+    })),
   ];
 
   return <SafeAreaView style={s.page} edges={['top']}>
@@ -362,9 +385,9 @@ export default function AdminRecords() {
       <View style={[s.hero, compact && s.heroCompact]}>
         {!compact && <View style={s.heroBadge}><Ionicons name="documents" size={22} color={C.goldBright} /></View>}
         <View style={s.headerCopy}>
-          {!compact && <Text style={s.eyebrow}>OSCA · Admin</Text>}
+          {!compact && <Text style={s.eyebrow}>{isSuperAdmin ? 'SUPER ADMIN' : 'OSCA ADMIN'}</Text>}
           <Text style={[s.title, compact && { fontSize: 20 }]}>Service records</Text>
-          <Text style={s.subtitle} numberOfLines={compact ? 2 : 1}>All OSCA applications, reports, benefits and movie reservations</Text>
+          <Text style={s.subtitle} numberOfLines={compact ? 2 : 1}>{isSuperAdmin ? 'All AUREA service applications, reports, benefits and movie reservations' : 'All OSCA applications, reports, benefits and movie reservations'}</Text>
         </View>
         {allowed && <Pressable style={({ pressed }) => [s.heroButton, (pressed || loading) && s.pressed]} onPress={() => void load()} disabled={loading} accessibilityRole="button" accessibilityLabel="Refresh service records">
           {loading ? <ActivityIndicator size="small" color="#FFF" /> : <Ionicons name="refresh" size={19} color="#FFF" />}
@@ -390,17 +413,33 @@ export default function AdminRecords() {
           {!!query && <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8}><Ionicons name="close-circle" size={20} color="#9FB0A5" /></Pressable>}
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.filtersScroll} contentContainerStyle={s.filters}>
-          {Object.entries(counts).map(([item, count]) => {
-            const active = service === item;
-            const meta = serviceMeta[item];
-            return <Pressable key={item} style={({ pressed }) => [s.filter, active && s.filterActive, pressed && s.pressed]} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={() => setService(item)}>
-              <Ionicons name={meta?.icon ?? 'apps-outline'} size={16} color={active ? '#FFF' : C.primary} />
-              <Text style={[s.filterText, active && { color: '#FFF' }]}>{item}</Text>
-              <View style={[s.filterCount, active && { backgroundColor: 'rgba(255,255,255,0.2)' }]}><Text style={[s.filterCountText, active && { color: '#FFF' }]}>{count}</Text></View>
-            </Pressable>;
-          })}
-        </ScrollView>
+        <View style={s.filterBar}>
+          <Pressable onPress={() => scrollFilters(-1)} style={({ pressed }) => [s.filterArrow, pressed && s.pressed]} accessibilityRole="button" accessibilityLabel="Scroll services left">
+            <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
+          </Pressable>
+          <ScrollView
+            ref={filtersRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={s.filtersScroll}
+            contentContainerStyle={s.filters}
+            onScroll={event => { filtersOffset.current = event.nativeEvent.contentOffset.x; }}
+            scrollEventThrottle={16}
+          >
+            {Object.entries(counts).map(([item, count]) => {
+              const active = service === item;
+              const meta = serviceMeta[item];
+              return <Pressable key={item} style={({ pressed }) => [s.filter, active && s.filterActive, pressed && s.pressed]} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={() => setService(item)}>
+                <Ionicons name={meta?.icon ?? 'apps-outline'} size={16} color={active ? '#FFF' : C.primary} />
+                <Text style={[s.filterText, active && { color: '#FFF' }]}>{item}</Text>
+                <View style={[s.filterCount, active && { backgroundColor: 'rgba(255,255,255,0.2)' }]}><Text style={[s.filterCountText, active && { color: '#FFF' }]}>{count}</Text></View>
+              </Pressable>;
+            })}
+          </ScrollView>
+          <Pressable onPress={() => scrollFilters(1)} style={({ pressed }) => [s.filterArrow, pressed && s.pressed]} accessibilityRole="button" accessibilityLabel="Scroll services right">
+            <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
+          </Pressable>
+        </View>
 
         <View style={s.sortRow}>
           <View style={s.sortFilter}>
@@ -443,7 +482,7 @@ export default function AdminRecords() {
         </View>
 
         {!!error && <View style={s.errorCard} accessibilityRole="alert"><Ionicons name="cloud-offline-outline" size={24} color={C.danger} /><Text style={s.errorText}>{error}</Text><Pressable onPress={() => void load()} accessibilityRole="button" style={s.retryButton}><Text style={s.retryText}>Try again</Text></Pressable></View>}
-        {loading ? <StateCard loading text="Loading service records..." />
+        {loading ? <CenteredLoading message="Loading service records…" color={C.primary} />
           : error ? null : !filtered.length ? (
             <StateCard icon={hasFilters ? 'search' : 'documents-outline'} title={hasFilters ? 'No matching records' : 'No service records yet'}
               text={hasFilters ? 'Try a different name, reference or service filter.' : 'All service requests and their latest statuses will appear here.'}>
@@ -519,8 +558,10 @@ const s = StyleSheet.create({
   searchWrapFocused: { borderColor: C.primaryMid },
   input: { flex: 1, minWidth: 0, paddingVertical: 15, fontFamily: 'InterBody', fontSize: 14, color: C.ink, ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null) },
 
-  filtersScroll: { flexGrow: 0, marginBottom: 10 },
-  filters: { flexDirection: 'row', gap: 8 },
+  filterBar: { height: 48, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
+  filtersScroll: { flex: 1, minWidth: 0, height: 48 },
+  filterArrow: { width: 38, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: C.primary, borderWidth: 1, borderColor: C.primaryMid },
+  filters: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 2 },
   filter: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.card, borderWidth: 1.5, borderColor: C.line, borderRadius: 999, paddingVertical: 9, paddingHorizontal: 14 },
   filterActive: { backgroundColor: C.primary, borderColor: C.primary },
   filterText: { fontFamily: 'InterBody', fontSize: 13, fontWeight: '600', color: C.ink },

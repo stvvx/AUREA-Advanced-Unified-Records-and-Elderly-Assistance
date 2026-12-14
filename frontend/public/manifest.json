@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "AUREA — Advanced Unified Records and Elderly Assistance",
+  "short_name": "AUREA",
+  "description": "Elderly assistance and community services for Pateros.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#ffffff",
+  "theme_color": "#1F5C3E",
+  "icons": [
+    {
+      "src": "/pwa-icon.png",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

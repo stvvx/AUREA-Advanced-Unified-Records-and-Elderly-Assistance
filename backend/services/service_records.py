@@ -1,5 +1,7 @@
 """Build an administrator's service history from existing service tables."""
 
+from services.emergency_reports import is_medical_report
+
 
 OSCA_APPLICATION_TABLES = (
     ("Physical ID", "physical_id_applications"),
@@ -117,6 +119,8 @@ def service_records(rest, users_table="users"):
             add_record(service, row, request_details(service, row), user)
 
     for row in emergency_reports:
+        if is_medical_report(row):
+            continue
         user = users.get(str(row.get("user_id")), {})
         details = row.get("details") or {}
         category = details.get("category") or "Emergency report"

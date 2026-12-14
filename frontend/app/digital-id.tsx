@@ -29,6 +29,8 @@ import Svg, {
 } from 'react-native-svg';
 import { useAuth } from '../context/AuthContext';
 import { getUser, saveSignature } from '../lib/authApi';
+import { FontScaleOverrideProvider, useSettings } from '../context/SettingsContext';
+import { DARK_SURFACES } from '../lib/appTheme';
 
 // Color palette
 const C = {
@@ -161,9 +163,18 @@ function getAge(dob?: string): number | null {
 }
 
 export default function DigitalIdScreen() {
+  return (
+    <FontScaleOverrideProvider scale={1}>
+      <DigitalIdContent />
+    </FontScaleOverrideProvider>
+  );
+}
+
+function DigitalIdContent() {
   const router = useRouter();
   const { width: screenWidth } = useWindowDimensions();
   const { user } = useAuth();
+  const dark = useSettings().colorScheme === 'dark';
   const [activeSide, setActiveSide] = useState<'front' | 'back'>('front');
   const [copiedToast, setCopiedToast] = useState(false);
   const [sigModalVisible, setSigModalVisible] = useState(false);
@@ -244,12 +255,12 @@ export default function DigitalIdScreen() {
 
   if (!user) {
     return (
-      <SafeAreaView style={s.safe} edges={['top']}>
-        <StatusBar barStyle="dark-content" />
+      <SafeAreaView style={[s.safe, dark && { backgroundColor: DARK_SURFACES.bg }]} edges={['top']}>
+        <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
         <View style={s.centered}>
-          <Ionicons name="id-card-outline" size={54} color={C.oscaGreen} />
-          <Text style={s.emptyTitle}>Senior Citizen ID</Text>
-          <Text style={s.emptyText}>Please sign in to view your official digital OSCA ID card.</Text>
+          <Ionicons name="id-card-outline" size={54} color={dark ? DARK_SURFACES.accent : C.oscaGreen} />
+          <Text style={[s.emptyTitle, dark && { color: DARK_SURFACES.ink }]}>Senior Citizen ID</Text>
+          <Text style={[s.emptyText, dark && { color: DARK_SURFACES.inkSoft }]}>Please sign in to view your official digital OSCA ID card.</Text>
           <TouchableOpacity style={s.loginBtn} onPress={() => router.push('/login')}>
             <Text style={s.loginBtnTxt}>Go to Sign In</Text>
           </TouchableOpacity>
@@ -261,12 +272,12 @@ export default function DigitalIdScreen() {
   const profileAge = getAge(profile?.dob || user.dob);
   if (!loading && (profileAge === null || profileAge < 60)) {
     return (
-      <SafeAreaView style={s.safe} edges={['top']}>
-        <StatusBar barStyle="dark-content" />
+      <SafeAreaView style={[s.safe, dark && { backgroundColor: DARK_SURFACES.bg }]} edges={['top']}>
+        <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
         <View style={s.centered}>
-          <Ionicons name="lock-closed-outline" size={54} color={C.oscaGreen} />
-          <Text style={s.emptyTitle}>Senior Citizen ID unavailable</Text>
-          <Text style={s.emptyText}>A Senior Citizen ID is available only to users aged 60 and above.</Text>
+          <Ionicons name="lock-closed-outline" size={54} color={dark ? DARK_SURFACES.accent : C.oscaGreen} />
+          <Text style={[s.emptyTitle, dark && { color: DARK_SURFACES.ink }]}>Senior Citizen ID unavailable</Text>
+          <Text style={[s.emptyText, dark && { color: DARK_SURFACES.inkSoft }]}>A Senior Citizen ID is available only to users aged 60 and above.</Text>
           <TouchableOpacity style={s.loginBtn} onPress={() => router.back()}>
             <Text style={s.loginBtnTxt}>Go Back</Text>
           </TouchableOpacity>
@@ -287,7 +298,7 @@ export default function DigitalIdScreen() {
   const rawAddress = profile?.address || '8-B Panday Paltok St. Sta. Ana, Pateros, Metro Manila';
   const addressParts = rawAddress.split(',').map((p) => p.trim());
   const addrLine1 = addressParts.length > 1 ? addressParts.slice(0, -1).join(', ') : rawAddress;
-  const addrLine2 = addressParts.length > 1 ? addressParts[addressParts.length - 1] : 'Pateros, Metro Manila';
+  const addrLine2 = addressParts.length > 1 ? addressParts[addressParts.length - 1] : '';
 
   const dobDisplay = formatDobLong(profile?.dob || '');
   const genderDisplay = profile?.gender ? profile.gender.charAt(0).toUpperCase() + profile.gender.slice(1) : 'Female';
@@ -295,7 +306,7 @@ export default function DigitalIdScreen() {
   const issueDateDisplay = formatIssueDate(profile?.createdAt);
 
   const serviceSnapshot = services?.userId === user.id ? services : null;
-  const pendingLines = serviceSnapshot?.lines || ['Service statuses: loading / unavailable'];
+  const serviceLines = serviceSnapshot?.lines || ['Service history: loading / unavailable'];
   // Plain text displays cleanly in standard phone QR scanners.
   const qrPayload = [
     'PATEROS SENIOR CITIZEN ID',
@@ -309,11 +320,12 @@ export default function DigitalIdScreen() {
     `Date issued: ${issueDateDisplay}`,
     'Issuer: OSCA, Municipality of Pateros',
     '',
-    'PENDING / UPCOMING SERVICES',
-    ...pendingLines,
+    'AUREA SERVICE HISTORY SUMMARY',
+    ...serviceLines,
     '',
     serviceSnapshot ? `Services checked: ${serviceSnapshot.checkedAt} (PHT)` : 'Services have not been checked yet.',
-    'Service statuses are a snapshot; confirm current records with OSCA.',
+    'Summary only; see AUREA Service History for full records.',
+    'Statuses reflect the last check and should be confirmed with OSCA.',
   ].join('\n');
 
   const handleShare = async () => {
@@ -331,24 +343,24 @@ export default function DigitalIdScreen() {
   };
 
   return (
-    <SafeAreaView style={s.safe} edges={['top']}>
-      <StatusBar barStyle="dark-content" />
+    <SafeAreaView style={[s.safe, dark && { backgroundColor: DARK_SURFACES.bg }]} edges={['top']}>
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
 
       {/* Top App Bar */}
-      <View style={s.topBar}>
+      <View style={[s.topBar, dark && { backgroundColor: DARK_SURFACES.bg }]}>
         <TouchableOpacity
-          style={s.backBtn}
+          style={[s.backBtn, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]}
           onPress={() => router.back()}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
-          <Ionicons name="arrow-back" size={22} color={C.ink} />
+          <Ionicons name="arrow-back" size={22} color={dark ? DARK_SURFACES.ink : C.ink} />
         </TouchableOpacity>
         <View style={s.topBarCenter}>
-          <Text style={s.topBarTitle}>Senior Citizen ID</Text>
-          <Text style={s.topBarSubtitle}>Municipality of Pateros</Text>
+          <Text style={[s.topBarTitle, dark && { color: DARK_SURFACES.ink }]}>Senior Citizen ID</Text>
+          <Text style={[s.topBarSubtitle, dark && { color: DARK_SURFACES.inkFaint }]}>Municipality of Pateros</Text>
         </View>
-        <TouchableOpacity style={s.shareBtn} onPress={handleShare}>
-          <Ionicons name="share-outline" size={20} color={C.ink} />
+        <TouchableOpacity style={[s.shareBtn, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]} onPress={handleShare}>
+          <Ionicons name="share-outline" size={20} color={dark ? DARK_SURFACES.ink : C.ink} />
         </TouchableOpacity>
       </View>
 
@@ -358,13 +370,13 @@ export default function DigitalIdScreen() {
       >
         {loading ? (
           <View style={s.centered}>
-            <ActivityIndicator size="large" color={C.oscaGreen} />
-            <Text style={s.loadingTxt}>Loading your Senior Citizen ID…</Text>
+            <ActivityIndicator size="large" color={dark ? DARK_SURFACES.accent : C.oscaGreen} />
+            <Text style={[s.loadingTxt, dark && { color: DARK_SURFACES.inkSoft }]}>Loading your Senior Citizen ID…</Text>
           </View>
         ) : (
           <>
             {/* View Switcher: Front vs Back */}
-            <View style={s.tabContainer}>
+            <View style={[s.tabContainer, dark && { backgroundColor: DARK_SURFACES.card }]}>
               <TouchableOpacity
                 style={[s.tabButton, activeSide === 'front' && s.tabButtonActive]}
                 onPress={() => setActiveSide('front')}
@@ -373,11 +385,12 @@ export default function DigitalIdScreen() {
                 <Ionicons
                   name="card-outline"
                   size={16}
-                  color={activeSide === 'front' ? C.white : C.inkSoft}
+                  color={activeSide === 'front' ? C.white : dark ? DARK_SURFACES.inkSoft : C.inkSoft}
                 />
                 <Text
                   style={[
                     s.tabButtonText,
+                    dark && { color: DARK_SURFACES.inkSoft },
                     activeSide === 'front' && s.tabButtonTextActive,
                   ]}
                 >
@@ -393,11 +406,12 @@ export default function DigitalIdScreen() {
                 <Ionicons
                   name="qr-code-outline"
                   size={16}
-                  color={activeSide === 'back' ? C.white : C.inkSoft}
+                  color={activeSide === 'back' ? C.white : dark ? DARK_SURFACES.inkSoft : C.inkSoft}
                 />
                 <Text
                   style={[
                     s.tabButtonText,
+                    dark && { color: DARK_SURFACES.inkSoft },
                     activeSide === 'back' && s.tabButtonTextActive,
                   ]}
                 >
@@ -536,24 +550,21 @@ export default function DigitalIdScreen() {
                     <View style={s.detailsColumn}>
                       <Text
                         style={s.detailFullName}
-                        numberOfLines={1}
-                        ellipsizeMode="tail"
+                        numberOfLines={2}
                       >
                         {fullNameUpper}
                       </Text>
 
                       <Text
                         style={s.detailAddressLine}
-                        numberOfLines={1}
-                        ellipsizeMode="tail"
+                        numberOfLines={2}
                       >
                         {addrLine1}
                       </Text>
                       {addrLine2 ? (
                         <Text
                           style={s.detailAddressLine}
-                          numberOfLines={1}
-                          ellipsizeMode="tail"
+                          numberOfLines={2}
                         >
                           {addrLine2}
                         </Text>
@@ -716,23 +727,23 @@ export default function DigitalIdScreen() {
             {/* Flip / Action Floating Pill Buttons */}
             <View style={s.actionRow}>
               <TouchableOpacity
-                style={s.actionPill}
+                style={[s.actionPill, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]}
                 onPress={() => setActiveSide(activeSide === 'front' ? 'back' : 'front')}
                 activeOpacity={0.8}
               >
-                <Ionicons name="sync-outline" size={17} color={C.oscaGreen} />
-                <Text style={s.actionPillText}>
+                <Ionicons name="sync-outline" size={17} color={dark ? DARK_SURFACES.accent : C.oscaGreen} />
+                <Text style={[s.actionPillText, dark && { color: DARK_SURFACES.inkSoft }]}>
                   {activeSide === 'front' ? 'Flip to Back (Benefits & RA 9257)' : 'Flip to Front (Official Card)'}
                 </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={s.actionPill}
+                style={[s.actionPill, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]}
                 onPress={() => setSigModalVisible(true)}
                 activeOpacity={0.8}
               >
-                <Ionicons name="create-outline" size={16} color={C.oscaGreen} />
-                <Text style={s.actionPillText}>
+                <Ionicons name="create-outline" size={16} color={dark ? DARK_SURFACES.accent : C.oscaGreen} />
+                <Text style={[s.actionPillText, dark && { color: DARK_SURFACES.inkSoft }]}>
                   {profile?.signature ? 'Update Signature' : 'Sign Digital ID'}
                 </Text>
               </TouchableOpacity>
@@ -741,7 +752,7 @@ export default function DigitalIdScreen() {
             {/* Copy ID & Share Quick Bar */}
             <View style={[s.actionRow, { marginTop: -6 }]}>
               <TouchableOpacity
-                style={s.actionPillSecondary}
+                style={[s.actionPillSecondary, dark && { backgroundColor: DARK_SURFACES.primarySoft, borderColor: DARK_SURFACES.line }]}
                 onPress={() => {
                   setCopiedToast(true);
                   setTimeout(() => setCopiedToast(false), 2500);
@@ -751,9 +762,9 @@ export default function DigitalIdScreen() {
                 <Ionicons
                   name={copiedToast ? 'checkmark-circle' : 'copy-outline'}
                   size={15}
-                  color={copiedToast ? C.oscaGreenLight : C.inkSoft}
+                  color={copiedToast ? C.oscaGreenLight : dark ? DARK_SURFACES.inkSoft : C.inkSoft}
                 />
-                <Text style={s.actionPillSecondaryText}>
+                <Text style={[s.actionPillSecondaryText, dark && { color: DARK_SURFACES.accent }]}>
                   {copiedToast ? 'ID Number Copied!' : `Copy ${idNumberDisplay}`}
                 </Text>
               </TouchableOpacity>
@@ -762,11 +773,11 @@ export default function DigitalIdScreen() {
             {/* ══════════════════════════════════════════════════════════════════════
                 DIGITAL QR VERIFICATION EXPANDED CARD
             ══════════════════════════════════════════════════════════════════════ */}
-            <View style={s.qrVerificationCard}>
+            <View style={[s.qrVerificationCard, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]}>
               <View style={s.qrVerificationHeader}>
                 <View style={s.qrVerificationTitleRow}>
-                  <Ionicons name="shield-checkmark" size={18} color={C.oscaGreen} />
-                  <Text style={s.qrVerificationTitle}>Official Digital Verification</Text>
+                  <Ionicons name="shield-checkmark" size={18} color={dark ? DARK_SURFACES.accent : C.oscaGreen} />
+                  <Text style={[s.qrVerificationTitle, dark && { color: DARK_SURFACES.ink }]}>Official Digital Verification</Text>
                 </View>
                 <View style={s.validBadge}>
                   <Text style={s.validBadgeText}>ACTIVE / VALID</Text>
@@ -790,18 +801,43 @@ export default function DigitalIdScreen() {
                 </View>
 
                 <View style={s.qrDetailsCol}>
-                  <Text style={s.qrDetailsIdLabel}>CARDHOLDER</Text>
-                  <Text style={s.qrDetailsName} numberOfLines={1}>{fullNameUpper}</Text>
+                  <Text style={[s.qrDetailsIdLabel, dark && { color: DARK_SURFACES.inkFaint }]}>CARDHOLDER</Text>
+                  <Text style={[s.qrDetailsName, dark && { color: DARK_SURFACES.ink }]} numberOfLines={1}>{fullNameUpper}</Text>
 
-                  <Text style={[s.qrDetailsIdLabel, { marginTop: 6 }]}>OFFICIAL ID NO.</Text>
-                  <Text style={s.qrDetailsIdVal}>{idNumberDisplay}</Text>
+                  <Text style={[s.qrDetailsIdLabel, { marginTop: 6 }, dark && { color: DARK_SURFACES.inkFaint }]}>OFFICIAL ID NO.</Text>
+                  <Text style={[s.qrDetailsIdVal, dark && { color: DARK_SURFACES.accent }]}>{idNumberDisplay}</Text>
 
-                  <Text style={s.qrScanNote}>
-                    Scan to view cardholder details, ID status, and pending services. Service statuses reflect the last update shown below.
+                  <Text style={[s.qrScanNote, dark && { color: DARK_SURFACES.inkSoft }]}>
+                    Scan to view cardholder details, ID status, and a summary of all AUREA services. See Service History in AUREA for full records.
                   </Text>
-                  <Text style={[s.qrDetailsIdLabel, { marginTop: 12 }]}>PENDING / UPCOMING SERVICES</Text>
-                  {pendingLines.map((line, index) => <Text key={index} style={s.qrScanNote}>{line}</Text>)}
-                  {serviceSnapshot && <Text style={s.qrScanNote}>Updated {serviceSnapshot.checkedAt} (PHT)</Text>}
+                  <View style={s.serviceSummarySection}>
+                    <Text style={[s.qrDetailsIdLabel, dark && { color: DARK_SURFACES.inkFaint }]}>ALL AUREA SERVICES</Text>
+                    {serviceLines.map((line, index) => {
+                      const separator = line.indexOf(':');
+                      const serviceName = separator >= 0 ? line.slice(0, separator).trim() : line;
+                      const serviceSummary = separator >= 0 ? line.slice(separator + 1).trim() : '';
+                      const match = serviceSummary.match(/^(\d+)\s+records?;\s*latest status\s+(.+)$/i);
+                      return (
+                        <View key={`${serviceName}-${index}`} style={[s.serviceSummaryRow, dark && { backgroundColor: DARK_SURFACES.bg, borderColor: DARK_SURFACES.line }]}>
+                          <View style={s.serviceSummaryTopRow}>
+                            <Text style={[s.serviceSummaryName, dark && { color: DARK_SURFACES.ink }]}>{serviceName}</Text>
+                            {match ? (
+                              <View style={[s.serviceCountBadge, dark && { backgroundColor: DARK_SURFACES.card }]}>
+                                <Text style={[s.serviceCountText, dark && { color: DARK_SURFACES.inkSoft }]}>{match[1]} {Number(match[1]) === 1 ? 'record' : 'records'}</Text>
+                              </View>
+                            ) : null}
+                          </View>
+                          {match ? (
+                            <View style={s.serviceStatusRow}>
+                              <View style={[s.serviceStatusDot, dark && { backgroundColor: DARK_SURFACES.inkFaint }]} />
+                              <Text style={[s.serviceSummaryValue, dark && { color: DARK_SURFACES.inkSoft }]}>Latest status: {match[2]}</Text>
+                            </View>
+                          ) : serviceSummary ? <Text style={[s.serviceSummaryValue, dark && { color: DARK_SURFACES.inkSoft }]}>{serviceSummary}</Text> : null}
+                        </View>
+                      );
+                    })}
+                    {serviceSnapshot && <Text style={[s.serviceSummaryUpdated, dark && { color: DARK_SURFACES.inkFaint }]}>Updated {serviceSnapshot.checkedAt} (PHT)</Text>}
+                  </View>
                 </View>
               </View>
             </View>
@@ -809,47 +845,47 @@ export default function DigitalIdScreen() {
             {/* ══════════════════════════════════════════════════════════════════════
                 BENEFITS & PRIVILEGES SUMMARY (R.A. 9257 / R.A. 9994)
             ══════════════════════════════════════════════════════════════════════ */}
-            <View style={s.infoSection}>
+            <View style={[s.infoSection, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]}>
               <View style={s.sectionHeader}>
                 <MaterialCommunityIcons
                   name="shield-star-outline"
                   size={20}
-                  color={C.oscaGreen}
+                  color={dark ? DARK_SURFACES.accent : C.oscaGreen}
                 />
-                <Text style={s.sectionTitle}>Senior Privileges & Benefits</Text>
+                <Text style={[s.sectionTitle, dark && { color: DARK_SURFACES.ink }]}>Senior Privileges & Benefits</Text>
               </View>
 
               <View style={s.benefitCard}>
-                <View style={s.benefitIconBox}>
-                  <Ionicons name="cart-outline" size={18} color={C.oscaGreen} />
+                <View style={[s.benefitIconBox, dark && { backgroundColor: DARK_SURFACES.primarySoft }]}>
+                  <Ionicons name="cart-outline" size={18} color={dark ? DARK_SURFACES.accent : C.oscaGreen} />
                 </View>
                 <View style={s.benefitContent}>
-                  <Text style={s.benefitHeading}>20% Discount & 12% VAT Exemption</Text>
-                  <Text style={s.benefitDesc}>
+                  <Text style={[s.benefitHeading, dark && { color: DARK_SURFACES.ink }]}>20% Discount & 12% VAT Exemption</Text>
+                  <Text style={[s.benefitDesc, dark && { color: DARK_SURFACES.inkSoft }]}>
                     Applicable to medicines, medical supplies, doctor consultations, dining, transportation, hotels, and recreational centers.
                   </Text>
                 </View>
               </View>
 
               <View style={s.benefitCard}>
-                <View style={s.benefitIconBox}>
-                  <Ionicons name="medical-outline" size={18} color={C.oscaGreen} />
+                <View style={[s.benefitIconBox, dark && { backgroundColor: DARK_SURFACES.primarySoft }]}>
+                  <Ionicons name="medical-outline" size={18} color={dark ? DARK_SURFACES.accent : C.oscaGreen} />
                 </View>
                 <View style={s.benefitContent}>
-                  <Text style={s.benefitHeading}>Free Health & Diagnostic Services</Text>
-                  <Text style={s.benefitDesc}>
+                  <Text style={[s.benefitHeading, dark && { color: DARK_SURFACES.ink }]}>Free Health & Diagnostic Services</Text>
+                  <Text style={[s.benefitDesc, dark && { color: DARK_SURFACES.inkSoft }]}>
                     Free medical and dental consultations in government hospitals and Pateros health centers.
                   </Text>
                 </View>
               </View>
 
               <View style={s.benefitCard}>
-                <View style={s.benefitIconBox}>
-                  <Ionicons name="walk-outline" size={18} color={C.oscaGreen} />
+                <View style={[s.benefitIconBox, dark && { backgroundColor: DARK_SURFACES.primarySoft }]}>
+                  <Ionicons name="walk-outline" size={18} color={dark ? DARK_SURFACES.accent : C.oscaGreen} />
                 </View>
                 <View style={s.benefitContent}>
-                  <Text style={s.benefitHeading}>Express Lane Priority</Text>
-                  <Text style={s.benefitDesc}>
+                  <Text style={[s.benefitHeading, dark && { color: DARK_SURFACES.ink }]}>Express Lane Priority</Text>
+                  <Text style={[s.benefitDesc, dark && { color: DARK_SURFACES.inkSoft }]}>
                     Dedicated lanes in all commercial, banking, and government transactions across the Philippines.
                   </Text>
                 </View>
@@ -857,11 +893,11 @@ export default function DigitalIdScreen() {
             </View>
 
             {/* Official Municipal Advisory Card */}
-            <View style={s.advisoryCard}>
-              <Ionicons name="information-circle" size={20} color={C.oscaGold} />
+            <View style={[s.advisoryCard, dark && { backgroundColor: DARK_SURFACES.goldSoft, borderColor: DARK_SURFACES.line }]}>
+              <Ionicons name="information-circle" size={20} color={dark ? DARK_SURFACES.goldDark : C.oscaGold} />
               <View style={s.advisoryContent}>
-                <Text style={s.advisoryTitle}>Republic Act No. 9257 & 9994 Compliance</Text>
-                <Text style={s.advisoryText}>
+                <Text style={[s.advisoryTitle, dark && { color: DARK_SURFACES.goldDark }]}>Republic Act No. 9257 & 9994 Compliance</Text>
+                <Text style={[s.advisoryText, dark && { color: DARK_SURFACES.inkSoft }]}>
                   This digital ID is issued pursuant to RA 9257 / RA 9994 (Expanded Senior Citizens Act). Presenting this card entitles the bearer to all statutory discounts and privileges in all establishments nationwide.
                 </Text>
               </View>
@@ -1556,21 +1592,21 @@ const s = StyleSheet.create({
   },
   detailFullName: {
     fontFamily: 'Poppins_700Bold',
-    fontSize: 13.5,
+    fontSize: 12.5,
     color: '#0F172A',
-    lineHeight: 16,
+    lineHeight: 14.5,
     marginBottom: 2,
     letterSpacing: 0.1,
   },
   detailAddressLine: {
     fontFamily: 'Poppins_600SemiBold',
-    fontSize: 9.8,
+    fontSize: 10,
     color: '#1E293B',
-    lineHeight: 12.5,
+    lineHeight: 12,
   },
   detailMetaLine: {
     fontFamily: 'Poppins_500Medium',
-    fontSize: 9.2,
+    fontSize: 9.5,
     color: '#1E293B',
     lineHeight: 12,
     marginTop: 1,
@@ -1893,6 +1929,66 @@ const s = StyleSheet.create({
   qrDetailsCol: {
     width: '100%',
     alignItems: 'center',
+  },
+  serviceSummarySection: {
+    width: '100%',
+    marginTop: 16,
+  },
+  serviceSummaryRow: {
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    marginTop: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E8EEE9',
+    backgroundColor: '#F8FAF8',
+  },
+  serviceSummaryTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  serviceSummaryName: {
+    fontFamily: 'Poppins_600SemiBold',
+    fontSize: 11,
+    color: C.ink,
+    flex: 1,
+  },
+  serviceSummaryValue: {
+    fontFamily: 'Poppins_400Regular',
+    fontSize: 9.5,
+    color: C.inkSoft,
+    lineHeight: 13,
+  },
+  serviceCountBadge: {
+    backgroundColor: '#EAF3EC',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  serviceCountText: {
+    fontFamily: 'Poppins_500Medium',
+    fontSize: 8.5,
+    color: C.oscaGreen,
+  },
+  serviceStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  serviceStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: C.inkFaint,
+  },
+  serviceSummaryUpdated: {
+    fontFamily: 'Poppins_400Regular',
+    fontSize: 9,
+    color: C.inkFaint,
+    marginTop: 8,
   },
   qrDetailsIdLabel: {
     fontFamily: 'Poppins_600SemiBold',

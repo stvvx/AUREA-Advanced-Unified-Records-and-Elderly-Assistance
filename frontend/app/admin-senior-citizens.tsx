@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,14 +20,14 @@ const fields = [
   ['email', 'Email'], ['address', 'Residential address'],
   ['spouse', 'Spouse'], ['children', 'Children'],
   ['monthlyIncome', 'Monthly income'], ['sourceOfIncome', 'Source of income'],
-  ['occupation', 'Occupation'], ['category', 'Category'],
+  ['occupation', 'Occupation'], ['category', 'Category'], ['illness', 'Illness'],
+  ['transferMembership', 'Transfer Membership'],
   ['avatarUrl', 'Photo / face enrollment'], ['birthCertificate', 'Birth certificate'],
   ['digitalSignature', 'Digital signature'], ['role', 'Role'], ['createdAt', 'Registered on'],
-  ['isVerified', 'OSCA verified'],
 ] as const;
 type SeniorField = typeof fields[number];
 const documents = new Set(['avatarUrl', 'birthCertificate', 'digitalSignature']);
-const superAdminOnlyFields = new Set<SortKey>(['role', 'createdAt', 'isVerified']);
+const superAdminOnlyFields = new Set<SortKey>(['role', 'createdAt']);
 type SortKey = typeof fields[number][0];
 
 const barangays = [
@@ -79,7 +80,20 @@ function barangayOf(record: Senior): string | null {
 
 function cellValue(record: Senior, key: SortKey): unknown {
   if (key === 'age') return ageOf(record.dob);
+  if (key === 'transferMembership') {
+    const transferred = Boolean(record.transferMembership);
+    return `${transferred ? 'True' : 'False'}${transferred && record.transferDestination ? ` · ${transferCity(record.transferDestination)}` : ''}`;
+  }
   return record[key];
+}
+
+function transferCity(value: unknown): string {
+  const address = String(value ?? '').trim();
+  if (!address) return '';
+  const parts = address.split(',').map(part => part.trim()).filter(Boolean)
+    .filter(part => !/^philippines$/i.test(part) && !/^metro manila$/i.test(part));
+  const city = [...parts].reverse().find(part => /\b(city|municipality)\b/i.test(part) || /^pateros$/i.test(part));
+  return city || parts[parts.length - 1] || address;
 }
 
 function sortValue(record: Senior, key: SortKey): string | number | null {
@@ -202,21 +216,23 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
 const columnWidths: Record<SortKey, number> = {
   id: 110, oscaIdNumber: 170, lastName: 160, firstName: 160, middleName: 160,
   dob: 180, placeOfBirth: 220, age: 85, gender: 120, civilStatus: 140, contact: 170, email: 260,
-  address: 320, spouse: 200, children: 300, monthlyIncome: 170, sourceOfIncome: 190,
-  occupation: 200, category: 190, avatarUrl: 185, birthCertificate: 180,
-  digitalSignature: 170, role: 140, createdAt: 210, isVerified: 150,
+  address: 320, spouse: 200, children: 300, monthlyIncome: 170, sourceOfIncome: 190, transferMembership: 190,
+  occupation: 200, category: 190, illness: 240, avatarUrl: 185, birthCertificate: 180,
+  digitalSignature: 170, role: 140, createdAt: 210,
 };
 const DEFAULT_NATIVE_ROW_HEIGHT = 88;
+const DENSE_NATIVE_ROW_HEIGHT = 64;
 const MAX_NATIVE_ROW_HEIGHT = 128;
+const FROZEN_SHADOW = '4px 0 8px rgba(15,51,35,0.10)';
 const tableText = (record: Senior, key: SortKey) => display(cellValue(record, key));
 
-const htmlCell: React.CSSProperties = { padding: '10px 16px', borderBottom: `1px solid ${C.line}`, textAlign: 'left', verticalAlign: 'middle', lineHeight: '21px', overflowWrap: 'anywhere' };
+const baseHtmlCell: React.CSSProperties = { borderBottom: `1px solid ${C.line}`, textAlign: 'left', verticalAlign: 'middle', lineHeight: '21px', overflowWrap: 'anywhere' };
+const joinShadow = (...parts: (string | false | undefined | null)[]) => parts.filter(Boolean).join(', ') || undefined;
 
-function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, onVerify }: {
+function SeniorTable({ records, columns, sort, ascending, onSort, renderCell }: {
   columns: readonly SeniorField[];
   records: Senior[]; sort: SortKey; ascending: boolean; onSort: (key: SortKey) => void;
   renderCell: (record: Senior, key: SortKey, label: string) => React.ReactNode;
-  onVerify?: (record: Senior) => void;
 }) {
   const nameColumns = columns.filter(([key]) => ['lastName', 'firstName', 'middleName'].includes(key));
   const { width, height } = useWindowDimensions();
@@ -228,6 +244,8 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
   const showAvatar = nameWidth >= 160;
   const frozenWidth = compact ? 190 : nameWidth * 3;
   const tableHeight = Math.max(360, Math.min(820, height * 0.72));
+  const [dense, setDense] = useState(false);
+  const baseRowHeight = dense ? DENSE_NATIVE_ROW_HEIGHT : DEFAULT_NATIVE_ROW_HEIGHT;
   const [rowHeights, setRowHeights] = useState<Record<string, number>>({});
   const [selectedRow, setSelectedRow] = useState<string | null>(null);
   const [hoveredRow, setHoveredRow] = useState<string | null>(null);
@@ -237,6 +255,12 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
   const nativeDetailScroll = useRef<React.ElementRef<typeof ScrollView> | null>(null);
   const selectedIndex = records.findIndex((record) => String(record.id) === selectedRow);
   const [selectedColumnIndex, setSelectedColumnIndex] = useState(0);
+  const chooseDensity = (next: boolean) => {
+    if (next === dense) return;
+    setDense(next);
+    setRowHeights({});
+  };
+  const cellStyle: React.CSSProperties = { ...baseHtmlCell, padding: dense ? '6px 14px' : '12px 16px' };
   const moveToRow = (direction: -1 | 1) => {
     if (!records.length) return;
     const targetIndex = Math.max(0, Math.min(records.length - 1, selectedIndex < 0 ? (direction > 0 ? 0 : records.length - 1) : selectedIndex + direction));
@@ -246,12 +270,13 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
     if (Platform.OS === 'web') {
       rowElements.current[targetId]?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
     } else {
-      const offset = records.slice(0, targetIndex).reduce((sum, record) => sum + (rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT), 56);
+      const offset = records.slice(0, targetIndex).reduce((sum, record) => sum + (rowHeights[String(record.id)] || baseRowHeight), 56);
       nativeScroll.current?.scrollTo({ y: offset, animated: true });
     }
   };
   const rowNavigator = (
     <View style={t.navigatorGroup}>
+      <Ionicons name="reorder-four-outline" size={16} color={C.muted} />
       <Text style={t.rowNavigatorLabel}>{selectedIndex >= 0 ? `Row ${selectedIndex + 1} of ${records.length}` : `${records.length} rows`}</Text>
       <View style={t.rowNavigatorActions}>
         <Pressable onPress={() => moveToRow(-1)} disabled={!records.length || selectedIndex <= 0}
@@ -276,6 +301,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
   };
   const columnNavigator = (
     <View style={t.navigatorGroup}>
+      <Ionicons name="swap-horizontal-outline" size={16} color={C.muted} />
       <Text style={t.rowNavigatorLabel}>Column {selectedColumnIndex + 1} of {detailColumns.length}</Text>
       <View style={t.rowNavigatorActions}>
         <Pressable onPress={() => moveToColumn(-1)} disabled={selectedColumnIndex <= 0}
@@ -291,10 +317,28 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
       </View>
     </View>
   );
-  const tableNavigator = <View style={t.tableNavigator}>{rowNavigator}{columnNavigator}</View>;
+  const densityToggle = (
+    <View style={t.densityToggle} accessibilityRole="radiogroup" accessibilityLabel="Row density">
+      {([['Comfortable', false], ['Compact', true]] as const).map(([label, value]) => (
+        <Pressable key={label} onPress={() => chooseDensity(value)} accessibilityRole="radio" accessibilityState={{ selected: dense === value }}
+          style={({ pressed }) => [t.densityOption, dense === value && t.densityOptionActive, pressed && t.rowArrowDisabled]}>
+          <Text style={[t.densityText, dense === value && t.densityTextActive]}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+  const tableNavigator = <View style={t.tableNavigator}>{densityToggle}{rowNavigator}{columnNavigator}</View>;
+  const footer = (
+    <View style={t.footer}>
+      <View style={t.footerDot} />
+      <Text style={t.footerText}>
+        {records.length} {records.length === 1 ? 'row' : 'rows'} · {columns.length} columns. Names stay pinned while you scroll sideways.
+      </Text>
+    </View>
+  );
   const measureRow = (id: string, textHeight: number) => {
-    const measured = Math.min(MAX_NATIVE_ROW_HEIGHT, Math.max(DEFAULT_NATIVE_ROW_HEIGHT, Math.ceil(textHeight) + 28));
-    setRowHeights(current => measured > (current[id] || DEFAULT_NATIVE_ROW_HEIGHT) ? { ...current, [id]: measured } : current);
+    const measured = Math.min(MAX_NATIVE_ROW_HEIGHT, Math.max(baseRowHeight, Math.ceil(textHeight) + (dense ? 18 : 28)));
+    setRowHeights(current => measured > (current[id] || baseRowHeight) ? { ...current, [id]: measured } : current);
   };
   const header = (key: SortKey, label: string) => (
     <Pressable onPress={() => onSort(key)} accessibilityRole="button" accessibilityLabel={`Sort by ${label}, ${sort === key && ascending ? 'descending' : 'ascending'}`} style={t.headingButton}>
@@ -302,9 +346,12 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
       <Ionicons name={sort === key ? ascending ? 'arrow-up' : 'arrow-down' : 'swap-vertical'} size={13} color={sort === key ? C.gold : '#7FA38E'} />
     </Pressable>
   );
+  const nativeHeadCell = (key: SortKey, label: string, cellWidth: number, paddingHorizontal = 16) => (
+    <View key={key} style={[t.nativeHeadCell, { width: cellWidth, paddingHorizontal }, sort === key && t.nativeHeadCellActive]}>{header(key, label)}</View>
+  );
   const identity = (record: Senior) => (
     <View style={t.identityRow} onLayout={Platform.OS === 'web' ? undefined : event => measureRow(String(record.id), event.nativeEvent.layout.height)}>
-      <Avatar record={record} size={36} />
+      <Avatar record={record} size={dense ? 30 : 36} />
       <View style={t.identity}>
         {nameColumns.map(([key, label]) => key === 'middleName' && !record[key] ? null : (
           <Pressable key={key} onPress={() => setSelectedRow(String(record.id))} onFocus={() => setSelectedRow(String(record.id))}
@@ -314,13 +361,6 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
           </Pressable>
         ))}
       </View>
-      {record.isVerified
-        ? <Ionicons name="checkmark-circle" size={18} color={C.brand} accessibilityLabel="OSCA verified profile" />
-        : onVerify
-          ? <Pressable onPress={() => onVerify(record)} accessibilityRole="button" accessibilityLabel="Verify senior profile" style={t.verifyButton}>
-              <Ionicons name="checkmark" size={20} color={C.brand} />
-            </Pressable>
-          : null}
     </View>
   );
   const cell = (record: Senior, key: SortKey) => (
@@ -330,11 +370,12 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
   );
 
   if (Platform.OS === 'web') {
+    const activeLine = (key: SortKey) => sort === key && `inset 0 -3px 0 ${C.gold}`;
     return (
       <View style={{ gap: 8 }}>
         {tableNavigator}
         <div role="region" aria-label="Senior citizen registry. Names stay fixed while scrolling through rows and columns." tabIndex={0}
-          ref={webViewport} style={{ height: tableHeight, overflow: 'auto', border: `1px solid ${C.line}`, borderRadius: 20, background: C.surface, isolation: 'isolate', boxShadow: '0 1px 2px rgba(19,32,26,0.06), 0 8px 24px rgba(19,32,26,0.06)' }}>
+          ref={webViewport} style={{ height: tableHeight, overflow: 'auto', scrollbarWidth: 'thin', scrollbarColor: '#BDD2C3 transparent', border: `1px solid ${C.line}`, borderRadius: 20, background: C.surface, isolation: 'isolate', boxShadow: '0 1px 2px rgba(19,32,26,0.06), 0 8px 24px rgba(19,32,26,0.06)' } as React.CSSProperties}>
           <table style={{ width: frozenWidth + detailWidth, tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, fontFamily: 'InterBody, system-ui, sans-serif', fontSize: 13, color: C.ink }}>
           <caption style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>Senior citizen registry</caption>
           <colgroup>
@@ -342,11 +383,11 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
             {detailColumns.map(([key, , columnWidth]) => <col key={key} style={{ width: columnWidth }} />)}
           </colgroup>
           <thead><tr>
-            {compact ? <th scope="col" style={{ ...htmlCell, position: 'sticky', left: 0, top: 0, zIndex: 4, background: C.brandDark, color: '#FFF', borderBottom: 'none', boxShadow: '3px 0 6px rgba(15,51,35,0.12)' }}>{header('lastName', 'Senior citizen')}</th>
+            {compact ? <th scope="col" style={{ ...cellStyle, position: 'sticky', left: 0, top: 0, zIndex: 4, height: 52, background: C.brandDark, color: '#FFF', borderBottom: 'none', boxShadow: joinShadow(activeLine('lastName'), FROZEN_SHADOW) }}>{header('lastName', 'Senior citizen')}</th>
               : nameColumns.map(([key, label], index) => <th key={key} scope="col" aria-sort={sort === key ? ascending ? 'ascending' : 'descending' : 'none'}
-                style={{ ...htmlCell, borderBottom: 'none', position: 'sticky', top: 0, left: index * nameWidth, zIndex: 4, background: C.brandDark, boxShadow: index === 2 ? '3px 0 6px rgba(15,51,35,0.12)' : undefined }}>{header(key, label)}</th>)}
+                style={{ ...cellStyle, borderBottom: 'none', height: 52, position: 'sticky', top: 0, left: index * nameWidth, zIndex: 4, background: C.brandDark, boxShadow: joinShadow(activeLine(key), index === 2 && FROZEN_SHADOW) }}>{header(key, label)}</th>)}
             {detailColumns.map(([key, label]) => <th key={key} scope="col" aria-sort={sort === key ? ascending ? 'ascending' : 'descending' : 'none'}
-              style={{ ...htmlCell, borderBottom: 'none', position: 'sticky', top: 0, zIndex: 3, background: C.brandDark }}>{header(key, label)}</th>)}
+              style={{ ...cellStyle, borderBottom: 'none', height: 52, position: 'sticky', top: 0, zIndex: 3, background: C.brandDark, boxShadow: joinShadow(activeLine(key)) }}>{header(key, label)}</th>)}
           </tr></thead>
           <tbody>{records.map((record, index) => {
             const id = String(record.id);
@@ -356,23 +397,23 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
             const focusBorder = selected ? `inset 0 2px 0 ${C.brandMid}, inset 0 -2px 0 ${C.brandMid}` : '';
             const [avatarBg, avatarFg] = toneOf(record);
             return <tr key={id} ref={(node) => { rowElements.current[id] = node; }} onMouseEnter={() => setHoveredRow(id)} onMouseLeave={() => setHoveredRow(current => current === id ? null : current)}>
-              {compact ? <td style={{ ...htmlCell, position: 'sticky', left: 0, zIndex: 2, background, boxShadow: [focusBorder, selected && `inset 2px 0 0 ${C.brandMid}`, '3px 0 6px rgba(15,51,35,0.08)'].filter(Boolean).join(', ') }}>{identity(record)}</td>
+              {compact ? <td style={{ ...cellStyle, position: 'sticky', left: 0, zIndex: 2, background, boxShadow: joinShadow(focusBorder, selected && `inset 3px 0 0 ${C.brandMid}`, FROZEN_SHADOW) }}>{identity(record)}</td>
                 : nameColumns.map(([key, label], nameIndex) => <td key={key} title={documents.has(key) ? undefined : tableText(record, key)} tabIndex={0}
                   aria-label={`${label}: ${tableText(record, key)}${selectedRow === id ? ', selected' : ''}`}
                   onClick={() => setSelectedRow(id)} onFocus={() => setSelectedRow(id)}
                   onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedRow(id); } }}
-                  style={{ ...htmlCell, position: 'sticky', left: nameIndex * nameWidth, zIndex: 2,
+                  style={{ ...cellStyle, position: 'sticky', left: nameIndex * nameWidth, zIndex: 2,
                     background, cursor: 'pointer', fontWeight: key === 'lastName' ? 700 : 500, transition: 'background 120ms ease',
-                    boxShadow: [focusBorder, selected && nameIndex === 0 && `inset 3px 0 0 ${C.brandMid}`, nameIndex === 2 && '3px 0 6px rgba(15,51,35,0.08)'].filter(Boolean).join(', ') }}>
+                    boxShadow: joinShadow(focusBorder, selected && nameIndex === 0 && `inset 3px 0 0 ${C.brandMid}`, nameIndex === 2 && FROZEN_SHADOW) }}>
                   {key === 'lastName' && showAvatar ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{ width: 30, height: 30, flexShrink: 0, borderRadius: 15, background: avatarBg, color: avatarFg, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 800 }}>{initialsOf(record)}</span>
+                      <span style={{ width: dense ? 26 : 30, height: dense ? 26 : 30, flexShrink: 0, borderRadius: 15, background: avatarBg, color: avatarFg, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 800 }}>{initialsOf(record)}</span>
                       <span>{tableText(record, key)}</span>
                     </div>
                   ) : tableText(record, key)}
                 </td>)}
-              {detailColumns.map(([key]) => <td key={key} title={documents.has(key) ? undefined : tableText(record, key)} style={{ ...htmlCell, background, transition: 'background 120ms ease', boxShadow: [focusBorder, selected && key === 'createdAt' && `inset -2px 0 0 ${C.brandMid}`].filter(Boolean).join(', ') }}>
-                <div style={key === 'isVerified' ? { overflow: 'visible' } : { maxHeight: 44, overflowY: 'auto' }}>
+              {detailColumns.map(([key]) => <td key={key} title={documents.has(key) ? undefined : tableText(record, key)} style={{ ...cellStyle, background, transition: 'background 120ms ease', boxShadow: joinShadow(focusBorder, selected && key === detailColumns[detailColumns.length - 1][0] && `inset -2px 0 0 ${C.brandMid}`) }}>
+                <div style={{ maxHeight: dense ? 42 : 66, overflowY: 'auto', scrollbarWidth: 'thin' } as React.CSSProperties}>
                   {renderCell(record, key, fields.find(([field]) => field === key)?.[1] || key)}
                 </div>
               </td>)}
@@ -380,6 +421,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
           })}</tbody>
           </table>
         </div>
+        {footer}
       </View>
     );
   }
@@ -387,23 +429,23 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
   return <View style={{ gap: 8 }}>
     {tableNavigator}
     <View style={[t.nativeTable, { height: tableHeight }]}>
-    <ScrollView ref={nativeScroll} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+    <ScrollView ref={nativeScroll} nestedScrollEnabled keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       <View style={t.nativeTableRow}>
         <View style={[t.frozenPane, { width: frozenWidth }]}>
           <View style={[t.nativeHeader, { width: frozenWidth }]}>
-            {compact ? <View style={{ width: frozenWidth, paddingHorizontal: 14 }}>{header('lastName', 'Senior citizen')}</View> : nameColumns.map(([key, label]) => <View key={key} style={{ width: nameWidth, paddingHorizontal: 14 }}>{header(key, label)}</View>)}
+            {compact ? nativeHeadCell('lastName', 'Senior citizen', frozenWidth, 14) : nameColumns.map(([key, label]) => nativeHeadCell(key, label, nameWidth, 14))}
           </View>
-          {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
+            {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || baseRowHeight, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
             {compact ? <View style={t.nativeCell}>{identity(record)}</View> : nameColumns.map(([key, label]) => <Pressable key={key}
               onPress={() => setSelectedRow(String(record.id))} accessibilityRole="button" accessibilityLabel={`${label}: ${tableText(record, key)}`}
               accessibilityState={{ selected: selectedRow === String(record.id) }}
               style={[t.nativeCell, t.nameCell, { width: nameWidth }]}>{cell(record, key)}</Pressable>)}
           </View>)}
         </View>
-        <ScrollView ref={nativeDetailScroll} horizontal nestedScrollEnabled style={{ flex: 1 }} contentContainerStyle={{ width: detailWidth }} keyboardShouldPersistTaps="handled">
+        <ScrollView ref={nativeDetailScroll} horizontal nestedScrollEnabled style={{ flex: 1 }} contentContainerStyle={{ width: detailWidth }} keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false}>
           <View style={{ width: detailWidth }}>
-            <View style={t.nativeHeader}>{detailColumns.map(([key, label, columnWidth]) => <View key={key} style={{ width: columnWidth, paddingHorizontal: 16 }}>{header(key, label)}</View>)}</View>
-            {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || DEFAULT_NATIVE_ROW_HEIGHT, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
+            <View style={t.nativeHeader}>{detailColumns.map(([key, label, columnWidth]) => nativeHeadCell(key, label, columnWidth))}</View>
+          {records.map((record, index) => <View key={String(record.id)} style={[t.nativeRow, { height: rowHeights[String(record.id)] || baseRowHeight, backgroundColor: index % 2 ? C.zebra : C.surface }, selectedRow === String(record.id) && t.selectedRow]}>
               {detailColumns.map(([key, , columnWidth]) => <View key={key} style={[t.nativeCell, { width: columnWidth }]}>{cell(record, key)}</View>)}
             </View>)}
           </View>
@@ -411,6 +453,7 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell, on
       </View>
     </ScrollView>
     </View>
+    {footer}
   </View>;
 }
 
@@ -441,8 +484,10 @@ export default function AdminSeniorCitizens() {
   const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<{ title: string; message: string; success: boolean } | null>(null);
-  const [verifyingId, setVerifyingId] = useState<string | null>(null);
-  const [verificationTarget, setVerificationTarget] = useState<Senior | null>(null);
+  const [addressEditor, setAddressEditor] = useState<Senior | null>(null);
+  const [addressDraft, setAddressDraft] = useState('');
+  const [addressSaveError, setAddressSaveError] = useState('');
+  const [savingAddress, setSavingAddress] = useState(false);
   const sessionToken = user?.token;
   const chooseSort = (key: SortKey) => {
     if (key === sortKey) setAscending(current => !current);
@@ -465,34 +510,11 @@ export default function AdminSeniorCitizens() {
       setLoading(false);
     }
   }, [sessionToken]);
-  const verifySenior = useCallback(async (record: Senior) => {
-    if (!sessionToken || verifyingId) return;
-    const id = String(record.id);
-    setVerifyingId(id);
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/admin/seniors/${encodeURIComponent(id)}/verification`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
-        body: JSON.stringify({ verified: !Boolean(record.isVerified) }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || 'Could not update verification.');
-      setRecords(current => current.map(item => String(item.id) === id
-        ? { ...item, isVerified: !Boolean(record.isVerified), verifiedAt: data.profile?.verified_at }
-        : item));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not update verification.');
-    } finally {
-      setVerifyingId(null);
-    }
-  }, [sessionToken, verifyingId]);
-  const confirmSeniorVerification = useCallback((record: Senior) => {
-    setVerificationTarget(record);
-  }, []);
   useFocusEffect(useCallback(() => { if (!authLoading && allowed) void load(); }, [authLoading, allowed, load]));
   const seniors = useMemo(() => records.filter((record) => {
     const age = ageOf(record.dob);
-    return !['admin', 'osca admin', 'med admin', 'super admin'].includes(String(record.role ?? 'user').toLowerCase())
+    const role = String(record.role ?? 'user').trim().toLowerCase();
+    return ['user', 'senior', 'senior citizen'].includes(role)
       && age !== null && age >= 60;
   }).sort((a, b) => {
     for (const key of ['lastName', 'firstName', 'middleName']) {
@@ -537,6 +559,35 @@ export default function AdminSeniorCitizens() {
     }
     setPreviewError('');
     setPreview({ uri: url.startsWith('/') ? `${API_BASE_URL}${url}` : url, title, pdf: /\.pdf(?:[?#]|$)/i.test(url) });
+  };
+
+  const editAddress = (record: Senior) => {
+    setAddressSaveError('');
+    setAddressDraft(String(record.address ?? ''));
+    setAddressEditor(record);
+  };
+
+  const saveAddress = async () => {
+    if (!user?.token || !addressEditor || savingAddress) return;
+    const address = addressDraft.trim();
+    if (!address) { setAddressSaveError('Residential address is required.'); return; }
+    setSavingAddress(true);
+    setAddressSaveError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/seniors/${encodeURIComponent(String(addressEditor.id))}/address`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Could not update residential address.');
+      setRecords(current => current.map(record => String(record.id) === String(addressEditor.id) ? { ...record, address } : record));
+      setAddressEditor(null);
+    } catch (cause) {
+      setAddressSaveError(cause instanceof Error ? cause.message : 'Could not update residential address.');
+    } finally {
+      setSavingAddress(false);
+    }
   };
 
   const exportTable = async (format: 'pdf' | 'xlsx') => {
@@ -632,43 +683,27 @@ export default function AdminSeniorCitizens() {
     const value = cellValue(record, key);
     const empty = value === null || value === undefined || value === '';
 
-    if (key === 'isVerified') {
-      const busy = verifyingId === String(record.id);
-      if (Boolean(record.isVerified)) {
-        return (
-          <View style={{ alignItems: 'flex-start', gap: 5 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-              <Ionicons name="checkmark-circle" size={18} color={C.brand} />
-              <Text style={[s.value, { color: C.brand, fontWeight: '700' }]}>Verified</Text>
-            </View>
-            <Pressable
-              onPress={() => { if (!busy) confirmSeniorVerification(record); }}
-              accessibilityRole="button"
-              accessibilityLabel={`Remove OSCA verification for ${record.firstName ?? ''} ${record.lastName ?? ''}`}
-              disabled={busy}
-              style={({ pressed }) => [t.unverifyButton, busy && { opacity: 0.55 }, pressed && s.pressed]}
-            >
-              {busy
-                ? <ActivityIndicator size="small" color={C.danger} />
-                : <Text style={t.unverifyButtonText}>Unverify</Text>}
-            </Pressable>
-          </View>
-        );
-      }
-      return (
-        <Pressable
-          onPress={() => { if (!busy) confirmSeniorVerification(record); }}
-          accessibilityRole="button"
-          accessibilityLabel={`Verify ${record.firstName ?? ''} ${record.lastName ?? ''} as a senior citizen`}
-          disabled={busy}
-          style={({ pressed }) => [t.verifyButton, busy && { opacity: 0.55 }, pressed && s.pressed]}
-        >
-          {busy
-            ? <ActivityIndicator size="small" color={C.brand} />
-            : <Ionicons name="checkmark" size={20} color={C.brand} />}
-        </Pressable>
-      );
+    if (key === 'transferMembership') {
+      const transferred = Boolean(record.transferMembership);
+      const city = transferCity(record.transferDestination);
+      return <View style={s.transferValue}>
+        <Pill text={transferred ? 'True' : 'False'} tone={transferred ? 'good' : 'neutral'} />
+        {transferred && !!city && <Text style={s.transferCity} numberOfLines={2}>New city: {city}</Text>}
+      </View>;
     }
+
+    if (key === 'address' && role === 'osca admin') {
+      return <View style={s.addressCell}>
+        <Text selectable numberOfLines={3} style={empty ? s.empty : s.value}>{display(value)}</Text>
+        <Pressable onPress={() => editAddress(record)} accessibilityRole="button"
+          accessibilityLabel={`Edit residential address for ${record.firstName ?? ''} ${record.lastName ?? ''}`}
+          style={({ pressed }) => [s.addressEdit, pressed && s.pressed]}>
+          <Ionicons name="create-outline" size={14} color={C.brand} />
+          <Text style={s.addressEditText}>Edit address</Text>
+        </Pressable>
+      </View>;
+    }
+
     if (key === 'digitalSignature') {
       const enrolled = typeof value === 'string' && value.trim();
       return <Pill text={enrolled ? 'Enrolled' : 'Not enrolled'} tone={enrolled ? 'good' : 'warn'} />;
@@ -706,13 +741,16 @@ export default function AdminSeniorCitizens() {
     if (key === 'lastName') {
       return <Text selectable style={[s.value, s.strong]}>{display(value)}</Text>;
     }
+    if ((key === 'id' || key === 'oscaIdNumber') && !empty) {
+      return <Text selectable style={s.mono}>{String(value)}</Text>;
+    }
     if (key === 'age') {
       return empty ? <Text style={s.empty}>—</Text> : <View style={s.agePill}><Text selectable style={s.agePillText}>{String(value)}</Text></View>;
     }
     if (key === 'category' && !empty) return <Pill text={String(value)} tone="good" />;
     if (key === 'role' && !empty) return <Pill text={String(value)} tone="neutral" />;
     if (key === 'monthlyIncome' && !empty && Number.isFinite(Number(value))) {
-      return <Text selectable style={s.value}>₱{Number(value).toLocaleString('en-PH')}</Text>;
+      return <Text selectable style={[s.value, s.mono]}>₱{Number(value).toLocaleString('en-PH')}</Text>;
     }
     if (key === 'createdAt' && !empty) {
       const t = Date.parse(String(value));
@@ -848,56 +886,37 @@ export default function AdminSeniorCitizens() {
           </View>
         )}
 
-        {loading ? <StateCard loading text="Loading senior citizens…" />
+        {loading ? <CenteredLoading message="Loading senior citizens…" color={C.brand} />
           : filtered.length === 0 ? (
             <StateCard icon={hasFilters ? 'search' : 'people-outline'} title={hasFilters ? 'No matches' : 'No senior citizens yet'}
               text={hasFilters ? 'Try a different search or clear the filters.' : 'Registered seniors aged 60 and above will appear here.'}>
               {hasFilters && <Pressable onPress={clearFilters} accessibilityRole="button" style={({ pressed }) => [s.primaryButton, pressed && s.pressed]}><Text style={s.primaryButtonText}>Clear filters</Text></Pressable>}
             </StateCard>
           ) : (
-          <SeniorTable records={filtered} columns={visibleFields} sort={sortKey} ascending={ascending} onSort={chooseSort} renderCell={renderCell}
-            onVerify={record => confirmSeniorVerification(record)} />
+          <SeniorTable records={filtered} columns={visibleFields} sort={sortKey} ascending={ascending} onSort={chooseSort} renderCell={renderCell} />
         )}
       </>}
       </ScrollView>
 
-      <Modal
-        visible={verificationTarget !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setVerificationTarget(null)}
-      >
+      <Modal visible={addressEditor !== null} transparent animationType="fade"
+        onRequestClose={() => { if (!savingAddress) setAddressEditor(null); }}>
         <View style={s.confirmBackdrop}>
-          <View style={s.confirmCard}>
-            <View style={[s.confirmIcon, Boolean(verificationTarget?.isVerified) && { backgroundColor: C.dangerSoft }]}>
-              <Ionicons name={verificationTarget?.isVerified ? 'close-circle' : 'checkmark-circle'} size={28}
-                color={verificationTarget?.isVerified ? C.danger : C.brand} />
-            </View>
-            <Text style={s.confirmTitle}>{verificationTarget?.isVerified ? 'Unverify senior citizen?' : 'Verify senior citizen?'}</Text>
-            <Text style={s.confirmMessage}>
-              {verificationTarget?.isVerified ? 'Remove OSCA verified status from ' : 'Mark '}
-              {[verificationTarget?.firstName, verificationTarget?.middleName, verificationTarget?.lastName]
-                .filter(Boolean).join(' ') || 'this resident'}
-              {verificationTarget?.isVerified ? '?' : ' as OSCA verified?'}
-            </Text>
-            <View style={s.confirmActions}>
-              <Pressable
-                onPress={() => setVerificationTarget(null)}
-                accessibilityRole="button"
-                style={({ pressed }) => [s.confirmCancel, pressed && s.pressed]}
-              >
-                <Text style={s.confirmCancelText}>Cancel</Text>
+          <View style={s.addressDialog}>
+            <View style={s.confirmIcon}><Ionicons name="location" size={25} color={C.brand} /></View>
+            <Text style={s.confirmTitle}>Edit residential address</Text>
+            <Text style={s.confirmMessage}>{[addressEditor?.firstName, addressEditor?.middleName, addressEditor?.lastName].filter(Boolean).join(' ')}</Text>
+            <TextInput value={addressDraft} onChangeText={setAddressDraft} editable={!savingAddress} maxLength={500}
+              multiline placeholder="House number, street, barangay, Pateros" placeholderTextColor="#8A9A90"
+              accessibilityLabel="Residential address" style={s.addressInput} />
+            {!!addressSaveError && <Text style={s.addressSaveError} accessibilityRole="alert">{addressSaveError}</Text>}
+            <View style={s.addressDialogActions}>
+              <Pressable onPress={() => setAddressEditor(null)} disabled={savingAddress} accessibilityRole="button"
+                style={({ pressed }) => [s.addressCancelButton, pressed && s.pressed]}>
+                <Text style={s.addressCancelText}>Cancel</Text>
               </Pressable>
-              <Pressable
-                onPress={() => {
-                  const target = verificationTarget;
-                  setVerificationTarget(null);
-                  if (target) void verifySenior(target);
-                }}
-                accessibilityRole="button"
-                style={({ pressed }) => [s.confirmVerify, verificationTarget?.isVerified ? { backgroundColor: C.danger } : undefined, pressed && s.pressed]}
-              >
-                <Text style={s.confirmVerifyText}>{verificationTarget?.isVerified ? 'Unverify' : 'Verify'}</Text>
+              <Pressable onPress={() => void saveAddress()} disabled={savingAddress} accessibilityRole="button"
+                style={({ pressed }) => [s.importResultButton, pressed && s.pressed, savingAddress && { opacity: 0.65 }]}>
+                {savingAddress ? <ActivityIndicator color="#FFF" /> : <Text style={s.confirmVerifyText}>Save address</Text>}
               </Pressable>
             </View>
           </View>
@@ -1034,6 +1053,12 @@ const s = StyleSheet.create({
   stateText: { color: C.muted, textAlign: 'center', lineHeight: 21, maxWidth: 420 },
 
   value: { color: C.ink, lineHeight: 21, fontSize: 14 },
+  mono: { color: C.ink, fontSize: 13, fontWeight: '600', letterSpacing: 0.2, lineHeight: 21, fontVariant: ['tabular-nums'] },
+  addressCell: { alignItems: 'flex-start', gap: 6 },
+  addressEdit: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 3, paddingHorizontal: 2 },
+  addressEditText: { color: C.brand, fontSize: 12, fontWeight: '700' },
+  transferValue: { alignItems: 'flex-start', gap: 5 },
+  transferCity: { color: C.muted, fontSize: 12, lineHeight: 17 },
   subValue: { color: C.muted, lineHeight: 18, fontSize: 12 },
   strong: { fontWeight: '700' },
   empty: { color: '#A3B0A8' },
@@ -1051,6 +1076,12 @@ const s = StyleSheet.create({
   previewPage: { flex: 1, backgroundColor: C.brandDark },
   confirmBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: 'rgba(8, 24, 16, 0.55)' },
   confirmCard: { width: '100%', maxWidth: 420, padding: 24, borderRadius: 20, alignItems: 'center', backgroundColor: C.surface, gap: 12 },
+  addressDialog: { width: '100%', maxWidth: 520, padding: 24, borderRadius: 20, alignItems: 'center', backgroundColor: C.surface, gap: 12 },
+  addressInput: { width: '100%', minHeight: 112, padding: 14, borderWidth: 1.5, borderColor: C.line, borderRadius: 14, backgroundColor: '#FFFFFF', color: C.ink, fontSize: 15, textAlignVertical: 'top' },
+  addressSaveError: { alignSelf: 'stretch', color: C.danger, fontSize: 13 },
+  addressDialogActions: { width: '100%', flexDirection: 'row', gap: 10, marginTop: 4 },
+  addressCancelButton: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 12, paddingHorizontal: 20, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.surface },
+  addressCancelText: { color: C.muted, fontSize: 14, fontWeight: '700' },
   confirmIcon: { width: 56, height: 56, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: C.brandSoft },
   confirmTitle: { color: C.ink, fontSize: 19, fontWeight: '700', textAlign: 'center' },
   confirmMessage: { color: C.muted, fontSize: 14, lineHeight: 21, textAlign: 'center', marginBottom: 6 },
@@ -1067,31 +1098,50 @@ const s = StyleSheet.create({
 });
 
 const t = StyleSheet.create({
-  tableNavigator: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 4, flexWrap: 'wrap' },
-  navigatorGroup: { minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 10 },
+  // Table toolbar
+  tableNavigator: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, backgroundColor: C.surface, borderWidth: 1, borderColor: C.line },
+  navigatorGroup: { minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
   rowNavigatorLabel: { color: C.muted, fontFamily: 'InterBody', fontSize: 12, fontWeight: '600' },
   rowNavigatorActions: { flexDirection: 'row', gap: 6 },
   rowArrow: { width: 34, height: 32, borderWidth: 1, borderColor: C.line, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: C.surface },
   rowArrowDisabled: { opacity: 0.45 },
+  densityToggle: { flexDirection: 'row', padding: 3, borderRadius: 11, backgroundColor: C.zebra, borderWidth: 1, borderColor: C.line },
+  densityOption: { minHeight: 30, paddingHorizontal: 12, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  densityOptionActive: { backgroundColor: C.brand },
+  densityText: { color: C.muted, fontFamily: 'InterBody', fontSize: 12, fontWeight: '700' },
+  densityTextActive: { color: '#FFFFFF' },
+  footer: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 6 },
+  footerDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: C.brandMid },
+  footerText: { flex: 1, color: C.muted, fontFamily: 'InterBody', fontSize: 12 },
+
+  // Headers
   headingButton: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 2 },
-  heading: { flex: 1, color: 'rgba(255,255,255,0.88)', fontFamily: 'InterBody', fontSize: 11, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase' },
+  heading: { flex: 1, color: 'rgba(255,255,255,0.86)', fontFamily: 'InterBody', fontSize: 12, fontWeight: '700', letterSpacing: 0.2 },
   headingActive: { color: '#FFFFFF' },
+  nativeHeadCell: { height: '100%', justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: 'transparent' },
+  nativeHeadCellActive: { borderBottomColor: C.gold },
+
+  // Cell text
   name: { color: C.ink, fontFamily: 'InterBody', fontSize: 13, fontWeight: '700', lineHeight: 21 },
   value: { color: C.ink, fontFamily: 'InterBody', fontSize: 13, lineHeight: 21 },
   small: { color: C.muted, fontFamily: 'InterBody', fontSize: 12, lineHeight: 18 },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   identity: { flex: 1, gap: 2 },
+  pendingBadge: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 7, backgroundColor: C.amberSoft },
+  pendingBadgeText: { color: C.amber, fontFamily: 'InterBody', fontSize: 10, fontWeight: '800' },
   verifyButton: { paddingHorizontal: 8, paddingVertical: 6, borderRadius: 8, backgroundColor: C.brandSoft },
   verifyButtonText: { color: C.brand, fontFamily: 'InterBody', fontSize: 11, fontWeight: '700' },
   unverifyButton: { alignSelf: 'flex-start', minHeight: 22, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7, backgroundColor: C.dangerSoft },
   unverifyButtonText: { color: C.danger, fontFamily: 'InterBody', fontSize: 11, fontWeight: '700' },
   nameCell: { borderWidth: 2, borderColor: 'transparent' },
   compactNameCell: { borderWidth: 2, borderColor: 'transparent', borderRadius: 5, paddingHorizontal: 4, paddingVertical: 2 },
+
+  // Native table
   selectedRow: { borderTopColor: C.brandMid, borderBottomColor: C.brandMid, backgroundColor: C.selected },
   nativeTable: { borderWidth: 1, borderColor: C.line, borderRadius: 20, overflow: 'hidden', backgroundColor: C.surface },
   nativeTableRow: { flexDirection: 'row' },
   frozenPane: { borderRightWidth: 2, borderRightColor: '#BDD2C3', zIndex: 2 },
-  nativeHeader: { flexDirection: 'row', alignItems: 'center', height: 56, backgroundColor: C.brandDark },
+  nativeHeader: { flexDirection: 'row', alignItems: 'stretch', height: 56, backgroundColor: C.brandDark },
   nativeRow: { flexDirection: 'row', overflow: 'hidden', borderTopWidth: 2, borderTopColor: 'transparent', borderBottomWidth: 2, borderBottomColor: C.line },
   nativeCell: { flexShrink: 0, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center' },
 });

@@ -1,4 +1,6 @@
 import React, { useEffect, useRef } from 'react';
+import { useSettings } from '../../context/SettingsContext';
+import { DARK_SURFACES } from '../../lib/appTheme';
 import { View, StyleSheet, Image } from 'react-native';
 import { GLView } from 'expo-gl';
 import type { ExpoWebGLRenderingContext } from 'expo-gl';
@@ -664,7 +666,9 @@ export default function BlenderElder3D({
   isSpeaking = false,
   height = 300,
 }: BlenderElder3DProps): React.ReactElement {
+  const dark = useSettings().colorScheme === 'dark';
   const isSpeakingRef = useRef<boolean>(isSpeaking);
+  const sceneRef = useRef<THREE.Scene | null>(null);
 
   // --------------------------------------------------------------
   // MOUTH (two parts)
@@ -723,6 +727,14 @@ export default function BlenderElder3D({
       mouthTargetRef.current = 0;
     }
   }, [isSpeaking]);
+
+  useEffect(() => {
+    if (sceneRef.current) {
+      sceneRef.current.background = new THREE.Color(
+        dark ? DARK_SURFACES.bg : 0xf5f8f2
+      );
+    }
+  }, [dark]);
 
   // ==============================================================
   // TTS VISEME LISTENER
@@ -938,7 +950,8 @@ export default function BlenderElder3D({
     // ------------------------------------------------------------
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf5f8f2);
+    scene.background = new THREE.Color(dark ? DARK_SURFACES.bg : 0xf5f8f2);
+    sceneRef.current = scene;
 
     // ------------------------------------------------------------
     // Camera

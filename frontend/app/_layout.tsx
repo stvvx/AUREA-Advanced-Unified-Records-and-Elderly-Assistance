@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { LogBox, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { Stack, usePathname, useRouter } from 'expo-router';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Appearance, LogBox, Modal, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Stack, useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
@@ -17,7 +17,7 @@ import {
 } from '@expo-google-fonts/poppins';
 
 import { AuthProvider, useAuth } from '../context/AuthContext';
-import { SettingsProvider, useSettings } from '../context/SettingsContext';
+import { ColorSchemeOverrideProvider, SettingsProvider, useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
 import AdminSidebar from '../components/AdminSidebar';
 import { preloadBlenderElder3D } from '../components/assistant/BlenderElder3D';
@@ -26,14 +26,20 @@ void SplashScreen.preventAutoHideAsync().catch((error: unknown) => {
   console.error('[APP] Could not keep the splash screen visible:', error);
 });
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
+if (Platform.OS !== 'web') {
+  try {
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+        shouldShowBanner: true,
+        shouldShowList: true,
+      }),
+    });
+  } catch (error) {
+    console.error('[APP] Could not initialize native notification presentation:', error);
+  }
+}
 
 // Suppress non-fatal development warnings from blocking the UI
 LogBox.ignoreLogs([
@@ -89,9 +95,34 @@ export default function RootLayout() {
   return (
     <SettingsProvider>
       <AuthProvider>
-        <AppNavigator />
+        <StaffAppearanceGate>
+          <AppNavigator />
+        </StaffAppearanceGate>
       </AuthProvider>
     </SettingsProvider>
+  );
+}
+
+function StaffAppearanceGate({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const pathname = usePathname();
+  const staffRole = user?.role?.trim().toLowerCase();
+  const forceLight = staffRole === 'osca admin' || staffRole === 'super admin' || staffRole === 'med admin'
+    || pathname === '/login';
+  const { theme, colorScheme } = useSettings();
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      if (typeof document !== 'undefined') document.documentElement.style.colorScheme = forceLight ? 'light' : colorScheme;
+      return;
+    }
+    Appearance.setColorScheme(forceLight ? 'light' : theme === 'system' ? 'unspecified' : theme);
+  }, [forceLight, theme, colorScheme]);
+
+  return (
+    <ColorSchemeOverrideProvider colorScheme={forceLight ? 'light' : null}>
+      {children}
+    </ColorSchemeOverrideProvider>
   );
 }
 
@@ -106,70 +137,117 @@ function AppNavigator() {
   const { colorScheme } = useSettings();
   const { user } = useAuth();
   const pathname = usePathname();
+  const { section: managementSection } = useGlobalSearchParams<{ section?: string }>();
   const role = user?.role?.trim().toLowerCase();
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    let active = true;
     let lastHandledId: string | null = null;
     const openAnnouncement = (response: Notifications.NotificationResponse) => {
-      const requestId = response.notification.request.identifier;
-      if (requestId === lastHandledId) return;
-      const data = response.notification.request.content.data;
-      const announcementId = data?.announcementId;
-      if (typeof announcementId !== 'string' || !announcementId) return;
-      lastHandledId = requestId;
-      router.push({
-        pathname: '/announcement/[id]',
-        params: { id: announcementId },
-      });
-      Notifications.clearLastNotificationResponse();
+      if (!active) return;
+      try {
+        const requestId = response.notification.request.identifier;
+        if (requestId === lastHandledId) return;
+        lastHandledId = requestId;
+        const announcementId = response.notification.request.content.data?.announcementId;
+        if (typeof announcementId === 'string' && announcementId) {
+          router.push({
+            pathname: '/announcement/[id]',
+            params: { id: announcementId },
+          });
+        }
+      } catch (error) {
+        console.error('[APP] Could not handle notification response:', error);
+      } finally {
+        try {
+          Notifications.clearLastNotificationResponse();
+        } catch (error) {
+          console.error('[APP] Could not clear the handled notification response:', error);
+        }
+      }
     };
 
-    const lastResponse = Notifications.getLastNotificationResponse();
-    if (lastResponse) openAnnouncement(lastResponse);
-    const subscription = Notifications.addNotificationResponseReceivedListener(
-      openAnnouncement
-    );
-    return () => subscription.remove();
+    let removeResponseListener: (() => void) | undefined;
+    try {
+      const lastResponse = Notifications.getLastNotificationResponse();
+      if (lastResponse) openAnnouncement(lastResponse);
+    } catch (error) {
+      console.error('[APP] Could not read the last notification response:', error);
+    }
+
+    try {
+      const subscription = Notifications.addNotificationResponseReceivedListener(
+        openAnnouncement
+      );
+      removeResponseListener = () => subscription.remove();
+    } catch (error) {
+      console.error('[APP] Could not register the notification response listener:', error);
+    }
+
+    return () => {
+      active = false;
+      try {
+        removeResponseListener?.();
+      } catch (error) {
+        console.error('[APP] Could not remove the notification response listener:', error);
+      }
+    };
   }, [router]);
 
   const sidebarRole = role === 'osca admin' || role === 'super admin' || role === 'med admin' || role === 'health center' ? role : null;
   const adminRoutes: Record<string, string> = {
     '/admin-dashboard': 'Home',
     '/admin-announcements': 'announcements',
+    '/account-verification': 'verification',
     '/admin-senior-citizens': 'seniors',
     '/osca-birthday-benefits': 'birthday',
     '/osca-physical-id': 'physical',
     '/osca-philhealth': 'philhealth',
-    '/osca-social-pension': 'social_pension',
     '/osca-financial-assistance': 'financial_assistance',
     '/osca-purchase-booklet': 'purchase_booklet',
     '/osca-transfer': 'transfer',
     '/osca-emergency': 'emergency',
     '/admin-checkup-appointments': 'checkups',
+    '/admin-checkup-records': 'checkup-records',
+    '/admin-checkup-feedback': 'checkup-feedback',
     '/admin-records': 'services',
     '/admin-service-delivery': 'service-delivery',
     '/admin-blockchain': 'blockchain',
     '/admin-community-reports': 'community-reports',
     '/osca-movie-center': 'cinema',
+    '/admin-movie-center': 'cinema',
+    '/admin-benefits': 'birthday',
+    '/admin-physical-id': 'physical',
     '/chat': 'chat',
     '/admin-management': 'users',
     '/osca-feedback': 'feedback',
   };
+  const activeRoute = pathname === '/admin-management'
+    && ['users', 'transactions', 'issues', 'audit'].includes(managementSection || '')
+    ? managementSection
+    : adminRoutes[pathname];
   const hasAdminNavigation = Boolean(sidebarRole && Object.prototype.hasOwnProperty.call(adminRoutes, pathname));
   const showMobileAdminNavigation = hasAdminNavigation && width < 900;
-  const activeLabel = adminRoutes[pathname] === 'Home' ? 'Dashboard'
-    : adminRoutes[pathname] === 'checkups' ? 'Appointments'
-      : adminRoutes[pathname]?.replace(/[-_]/g, ' ');
+  const activeLabel = activeRoute === 'Home' ? 'Dashboard'
+    : activeRoute === 'checkups' ? 'Appointments'
+        : activeRoute === 'checkup-records' ? 'Check-up records'
+      : activeRoute?.replace(/[-_]/g, ' ');
   return (
     <ThemeProvider value={colorScheme === 'dark' ? appDarkTheme : DefaultTheme}>
-      <View style={{ flex: 1, flexDirection: 'row' }}>
+      <View style={{
+        flex: 1,
+        flexDirection: 'row',
+        backgroundColor: colorScheme === 'dark' ? DARK_SURFACES.bg : DefaultTheme.colors.background,
+      }}>
         {hasAdminNavigation && !showMobileAdminNavigation && sidebarRole && (
           <AdminSidebar
             role={sidebarRole}
             userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()}
-            active={adminRoutes[pathname]}
+            active={activeRoute}
           />
         )}
         <View style={{ flex: 1 }}>
@@ -209,13 +287,14 @@ function AppNavigator() {
             <Stack.Screen name="admin-physical-id" options={{ headerShown: false }} />
             <Stack.Screen name="osca-physical-id" options={{ headerShown: false }} />
             <Stack.Screen name="osca-philhealth" options={{ headerShown: false }} />
-            <Stack.Screen name="osca-social-pension" options={{ headerShown: false }} />
             <Stack.Screen name="osca-financial-assistance" options={{ headerShown: false }} />
             <Stack.Screen name="osca-purchase-booklet" options={{ headerShown: false }} />
             <Stack.Screen name="osca-transfer" options={{ headerShown: false }} />
             <Stack.Screen name="osca-birthday-benefits" options={{ headerShown: false }} />
             <Stack.Screen name="osca-movie-center" options={{ headerShown: false }} />
             <Stack.Screen name="admin-checkup-appointments" options={{ headerShown: false }} />
+            <Stack.Screen name="admin-checkup-records" options={{ headerShown: false }} />
+            <Stack.Screen name="admin-checkup-feedback" options={{ headerShown: false }} />
             <Stack.Screen name="movie-book" options={{ headerShown: false }} />
             <Stack.Screen name="admin-dashboard" options={{ headerShown: false }} />
             <Stack.Screen name="admin-management" options={{ headerShown: false }} />
@@ -228,7 +307,9 @@ function AppNavigator() {
             <Stack.Screen name="admin-benefits" options={{ headerShown: false }} />
             <Stack.Screen name="admin-movie-center" options={{ headerShown: false }} />
             <Stack.Screen name="admin-announcements" options={{ headerShown: false }} />
+            <Stack.Screen name="account-verification" options={{ headerShown: false }} />
             <Stack.Screen name="announcement/[id]" options={{ headerShown: false }} />
+            <Stack.Screen name="notifications" options={{ headerShown: false }} />
             <Stack.Screen name="settings" options={{ headerShown: false }} />
             <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
           </Stack>
@@ -250,7 +331,7 @@ function AppNavigator() {
               <AdminSidebar
                 role={sidebarRole}
                 userName={`${user?.firstName || ''} ${user?.lastName || ''}`.trim()}
-                active={adminRoutes[pathname]}
+                active={activeRoute}
                 mobileDrawer
                 onClose={() => setAdminMenuOpen(false)}
               />

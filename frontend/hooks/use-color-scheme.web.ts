@@ -1,3 +1,5 @@
+import { useSettings } from '../context/SettingsContext';
+
 export function useColorScheme() {
-  return 'light' as const;
+  return useSettings().colorScheme;
 }

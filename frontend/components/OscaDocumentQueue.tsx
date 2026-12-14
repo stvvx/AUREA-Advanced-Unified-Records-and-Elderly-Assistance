@@ -1,11 +1,14 @@
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './AppText';
+import CenteredLoading from './CenteredLoading';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { PhysicalIdButton } from './PhysicalIdControls';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
+import { DARK_SURFACES } from '../lib/appTheme';
 import { oscaDocumentRequest, requestTypeLabel, type OscaDocumentApplication, type OscaDocumentService } from '../services/oscaDocumentApi';
 
 const documentLabels: Record<string, string> = {
@@ -18,7 +21,6 @@ const documentLabels: Record<string, string> = {
   birth_certificate: 'Birth certificate',
   pmrf: 'Signed PhilHealth Member Registration Form',
   senior_id: 'Senior Citizen ID',
-  pension_intake: 'Signed DSWD Social Pension intake form',
   indigency_certificate: 'Barangay Certificate of Indigency',
   transfer_residency: 'Barangay Certificate from the new barangay',
   indigency_clearance: 'Barangay Indigency Clearance',
@@ -67,43 +69,59 @@ const APPLICANT_FIELDS: ['oscaIdNumber' | 'dob' | 'address' | 'contact' | 'repre
 ];
 
 function StatusBadge({ status }: { status: string }) {
-  const st = STATUS_STYLES[status] ?? { bg: '#EEF3EB', fg: '#3E5246', icon: 'ellipse-outline' as const };
+  const dark = useSettings().colorScheme === 'dark';
+  const st = dark
+    ? {
+        Pending: { bg: '#382C18', fg: '#F2C879', icon: 'time-outline' as const },
+        Endorsed: { bg: '#1E344A', fg: '#9CCAFF', icon: 'arrow-redo-outline' as const },
+        Approved: { bg: '#203B2B', fg: DARK_SURFACES.accent, icon: 'checkmark-circle-outline' as const },
+        'Ready for pickup': { bg: '#183B38', fg: '#7DD8C8', icon: 'bag-check-outline' as const },
+        Released: { bg: '#203B2B', fg: DARK_SURFACES.accent, icon: 'checkmark-done-outline' as const },
+        Returned: { bg: '#4B2724', fg: '#FFAB9C', icon: 'return-up-back-outline' as const },
+      }[status] ?? { bg: DARK_SURFACES.primarySoft, fg: DARK_SURFACES.inkSoft, icon: 'ellipse-outline' as const }
+    : STATUS_STYLES[status] ?? { bg: '#EEF3EB', fg: '#3E5246', icon: 'ellipse-outline' as const };
   return (
-    <View style={[q.badge, { backgroundColor: st.bg }]}>
+    <View style={[qLight.badge, { backgroundColor: st.bg }]}>
       <Ionicons name={st.icon} size={13} color={st.fg} />
-      <Text style={[q.badgeText, { color: st.fg }]}>{status}</Text>
+      <Text style={[qLight.badgeText, { color: st.fg }]}>{status}</Text>
     </View>
   );
 }
 
 function Callout({ icon, tone, children }: { icon: keyof typeof Ionicons.glyphMap; tone: 'info' | 'warn' | 'ok'; children: React.ReactNode }) {
-  const t = tone === 'warn' ? { bg: '#FCF1DB', fg: '#7E5417', bar: '#D9A441' }
-    : tone === 'ok' ? { bg: '#E8F3EC', fg: '#1F5C3E', bar: '#1F5C3E' }
-    : { bg: '#E4EEF8', fg: '#1F4E79', bar: '#4A86C5' };
+  const dark = useSettings().colorScheme === 'dark';
+  const t = dark
+    ? tone === 'warn' ? { bg: '#382C18', fg: '#F2C879', bar: '#C4892E' }
+      : tone === 'ok' ? { bg: '#203B2B', fg: DARK_SURFACES.accent, bar: DARK_SURFACES.accent }
+      : { bg: '#1E344A', fg: '#9CCAFF', bar: '#4A86C5' }
+    : tone === 'warn' ? { bg: '#FCF1DB', fg: '#7E5417', bar: '#D9A441' }
+      : tone === 'ok' ? { bg: '#E8F3EC', fg: '#1F5C3E', bar: '#1F5C3E' }
+      : { bg: '#E4EEF8', fg: '#1F4E79', bar: '#4A86C5' };
   return (
-    <View style={[q.callout, { backgroundColor: t.bg, borderLeftColor: t.bar }]}>
+    <View style={[qLight.callout, { backgroundColor: t.bg, borderLeftColor: t.bar }]}>
       <Ionicons name={icon} size={20} color={t.fg} />
-      <Text style={[q.calloutText, { color: t.fg }]}>{children}</Text>
+      <Text style={[qLight.calloutText, { color: t.fg }]}>{children}</Text>
     </View>
   );
 }
 
 function SectionHeader({ icon, title, right }: { icon: keyof typeof Ionicons.glyphMap; title: string; right?: React.ReactNode }) {
+  const dark = useSettings().colorScheme === 'dark';
   return (
-    <View style={q.sectionHeader}>
-      <View style={q.sectionIcon}><Ionicons name={icon} size={18} color="#1F5C3E" /></View>
-      <Text style={q.sectionTitle}>{title}</Text>
+    <View style={qLight.sectionHeader}>
+      <View style={[qLight.sectionIcon, dark && { backgroundColor: DARK_SURFACES.primarySoft }]}><Ionicons name={icon} size={18} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} /></View>
+      <Text style={[qLight.sectionTitle, dark && { color: DARK_SURFACES.ink }]}>{title}</Text>
       {right}
     </View>
   );
 }
 
 export default function OscaDocumentQueue({ service, title }: { service: OscaDocumentService; title: string }) {
-  const router = useRouter();
   const { user } = useAuth();
+  const dark = useSettings().colorScheme === 'dark';
+  const q = dark ? qDark : qLight;
   const token = user?.token;
   const isPhilHealth = service === 'philhealth';
-  const isSocialPension = service === 'social-pension';
   const isTransfer = service === 'osca-transfer';
   const isFinancialAssistance = service === 'financial-assistance';
   const [applications, setApplications] = useState<OscaDocumentApplication[]>([]);
@@ -143,7 +161,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
       const { application } = await oscaDocumentRequest<{ application: ApplicationDetail }>(token, service, `/admin/${id}`);
       setSelected(application);
       setShowForm(false);
-      setNote(isSocialPension || isFinancialAssistance ? '' : application.review_note ?? '');
+      setNote(isFinancialAssistance ? '' : application.review_note ?? '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load this request.');
     } finally {
@@ -177,36 +195,25 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
   return (
     <SafeAreaView style={q.screen}>
       <ScrollView contentContainerStyle={q.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        {/* Top bar */}
-        <Pressable
-          onPress={() => { if (selected) { setSelected(null); setError(''); } else router.back(); }}
-          disabled={loading}
-          style={({ pressed }) => [q.backButton, pressed && q.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel={selected ? 'Back to requests' : 'Back'}
-        >
-          <Ionicons name="chevron-back" size={20} color="#1F5C3E" />
-          <Text style={q.backText}>{selected ? 'Back to requests' : 'Back'}</Text>
-        </Pressable>
-
         <View style={q.hero}>
           <View style={q.heroDecor} />
+          {selected && <Pressable onPress={() => { setSelected(null); setError(''); }} disabled={loading}
+            style={({ pressed }) => [q.backButton, q.heroBackButton, pressed && q.pressed]}
+            accessibilityRole="button" accessibilityLabel="Back to requests">
+            <Ionicons name="chevron-back" size={18} color="#FFFFFF" /><Text style={q.heroBackText}>Back to requests</Text>
+          </Pressable>}
           <Text style={q.eyebrow}>OSCA · ADMIN REVIEW</Text>
           <Text style={q.title}>{title}</Text>
           {!selected && loaded && (
             <View style={q.heroPill}>
-              <Ionicons name="documents-outline" size={14} color="#1F5C3E" />
+              <Ionicons name="documents-outline" size={14} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} />
               <Text style={q.heroPillText}>{applications.length} request{applications.length === 1 ? '' : 's'} on this page</Text>
             </View>
           )}
         </View>
 
-        {loading && (
-          <View style={q.loadingRow}>
-            <ActivityIndicator color="#1F5C3E" />
-            <Text style={q.loadingText}>Please wait…</Text>
-          </View>
-        )}
+        {loading && !loaded && <CenteredLoading message="Loading requests…" />}
+        {loading && loaded && <View style={q.loadingRow}><ActivityIndicator color={dark ? DARK_SURFACES.accent : '#1F5C3E'} /><Text style={q.loadingText}>Please wait…</Text></View>}
         {!!error && (
           <View style={q.errorCard} accessibilityRole="alert">
             <Ionicons name="alert-circle" size={22} color="#B3432E" />
@@ -219,7 +226,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
 
           {loaded && !applications.length && (
             <View style={q.emptyCard}>
-              <View style={q.emptyIcon}><Ionicons name="checkmark-done-outline" size={34} color="#1F5C3E" /></View>
+              <View style={q.emptyIcon}><Ionicons name="checkmark-done-outline" size={34} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} /></View>
               <Text style={q.emptyTitle}>All caught up</Text>
               <Text style={q.emptyBody}>There are no open requests on this page.</Text>
             </View>
@@ -242,7 +249,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
                     <Text style={q.requestName}>{name}</Text>
                     <Text style={q.requestType}>{requestTypeLabel(service, application.request_type)}</Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={22} color="#9DB0A4" />
+                  <Ionicons name="chevron-forward" size={22} color={dark ? DARK_SURFACES.inkFaint : '#9DB0A4'} />
                 </View>
                 <View style={q.requestBottom}>
                   <StatusBadge status={application.status} />
@@ -270,14 +277,14 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
               </View>
             </View>
 
-            {(isSocialPension || isFinancialAssistance) && selected.review_note && (
+            {isFinancialAssistance && selected.review_note && (
               <Callout icon="chatbox-ellipses-outline" tone="info">{selected.review_note}</Callout>
             )}
 
             <View style={q.infoList}>
               {APPLICANT_FIELDS.map(([key, label, icon]) => selected.applicant[key] ? (
                 <View style={q.infoRow} key={key}>
-                  <View style={q.infoIcon}><Ionicons name={icon} size={17} color="#1F5C3E" /></View>
+                  <View style={q.infoIcon}><Ionicons name={icon} size={17} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} /></View>
                   <View style={{ flex: 1 }}>
                     <Text style={q.infoLabel}>{label}</Text>
                     <Text style={q.infoValue}>{selected.applicant[key]}</Text>
@@ -286,7 +293,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
               ) : null)}
               {selected.applicant.destination && (
                 <View style={q.infoRow}>
-                  <View style={q.infoIcon}><Ionicons name="navigate-outline" size={17} color="#1F5C3E" /></View>
+                  <View style={q.infoIcon}><Ionicons name="navigate-outline" size={17} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} /></View>
                   <View style={{ flex: 1 }}>
                     <Text style={q.infoLabel}>New address</Text>
                     <Text style={q.infoValue}>{selected.applicant.destination}</Text>
@@ -295,7 +302,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
               )}
               {selected.applicant.beneficiary && (
                 <View style={q.infoRow}>
-                  <View style={q.infoIcon}><Ionicons name="heart-outline" size={17} color="#1F5C3E" /></View>
+                  <View style={q.infoIcon}><Ionicons name="heart-outline" size={17} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} /></View>
                   <View style={{ flex: 1 }}>
                     <Text style={q.infoLabel}>Deceased senior</Text>
                     <Text style={q.infoValue}>{selected.applicant.beneficiary}</Text>
@@ -319,7 +326,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
                   title="Digital PMRF"
                   right={<View style={q.sectionRight}>
                     <Text style={q.countText}>{formEntries.length} fields</Text>
-                    <Ionicons name={showForm ? 'chevron-up' : 'chevron-down'} size={20} color="#4F6558" />
+                    <Ionicons name={showForm ? 'chevron-up' : 'chevron-down'} size={20} color={dark ? DARK_SURFACES.inkSoft : '#4F6558'} />
                   </View>}
                 />
               </Pressable>
@@ -371,9 +378,9 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
               maxLength={500}
               multiline
               editable={!loading}
-              placeholderTextColor="#71857A"
+              placeholderTextColor={dark ? DARK_SURFACES.inkFaint : '#71857A'}
               accessibilityLabel="Note to applicant"
-              placeholder={isPhilHealth || isSocialPension ? 'Next steps or corrections needed' : 'Pickup details or corrections needed'}
+              placeholder={isPhilHealth ? 'Next steps or corrections needed' : 'Pickup details or corrections needed'}
             />
             <Text style={q.counter}>{note.length}/500</Text>
 
@@ -384,10 +391,6 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
                   : selected.status === 'Endorsed'
                     ? <PhysicalIdButton label="Record confirmed release schedule" onPress={() => void update('Ready for pickup')} disabled={loading || !note.trim()} />
                     : <PhysicalIdButton label="Record release by Mayor’s Office" onPress={() => void update('Released')} disabled={loading} />
-                : isSocialPension
-                ? selected.status === 'Pending'
-                  ? <PhysicalIdButton label="Record endorsement to DSWD-NCR" onPress={() => void update('Endorsed')} disabled={loading || !note.trim()} />
-                  : <PhysicalIdButton label="Record confirmed DSWD approval" onPress={() => void update('Approved')} disabled={loading || !note.trim()} />
                 : isPhilHealth
                 ? <PhysicalIdButton label="Mark endorsed to PhilHealth" onPress={() => void update('Endorsed')} disabled={loading || !note.trim()} />
                 : selected.status === 'Pending'
@@ -411,18 +414,20 @@ const SHADOW = {
   elevation: 2,
 } as const;
 
-const q = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#F6F8F2' },
-  content: { padding: 16, paddingBottom: 56, gap: 14 },
+const qLight = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: '#F2F5EF' },
+  content: { padding: 20, paddingBottom: 56, gap: 14, width: '100%', maxWidth: 1480, alignSelf: 'center' },
   pressed: { opacity: 0.85, transform: [{ scale: 0.99 }] },
 
   backButton: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 2, minHeight: 44, paddingRight: 14, paddingLeft: 6, borderRadius: 22, backgroundColor: '#E8F3EC' },
   backText: { color: '#1F5C3E', fontWeight: '700', fontSize: 14 },
 
-  hero: { backgroundColor: '#1F5C3E', borderRadius: 24, padding: 22, overflow: 'hidden' },
+  hero: { backgroundColor: '#0F3323', borderRadius: 24, padding: 22, minHeight: 126, overflow: 'hidden' },
   heroDecor: { position: 'absolute', right: -36, top: -46, width: 150, height: 150, borderRadius: 75, backgroundColor: 'rgba(255,255,255,0.07)' },
-  eyebrow: { color: '#F2CE8B', fontSize: 11, fontWeight: '700', letterSpacing: 1.6 },
-  title: { color: '#FFFFFF', fontSize: 26, fontWeight: '800', marginTop: 4, lineHeight: 32 },
+  eyebrow: { color: '#A8D9B9', fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
+  title: { color: '#FFFFFF', fontSize: 28, fontWeight: '800', marginTop: 4, lineHeight: 34 },
+  heroBackButton: { marginBottom: 10, backgroundColor: 'rgba(255,255,255,0.13)' },
+  heroBackText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
   heroPill: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', backgroundColor: '#F6F8F2', borderRadius: 14, paddingHorizontal: 11, paddingVertical: 5, marginTop: 14 },
   heroPillText: { color: '#1F5C3E', fontSize: 12, fontWeight: '700' },
 
@@ -485,4 +490,47 @@ const q = StyleSheet.create({
   input: { minHeight: 100, textAlignVertical: 'top', borderWidth: 1, borderColor: '#DCE7D8', borderRadius: 14, padding: 14, color: '#132018', fontSize: 15, lineHeight: 21, backgroundColor: '#FBFCFA' },
   counter: { color: '#8A9C90', fontSize: 12, textAlign: 'right', marginTop: -6 },
   actions: { gap: 10, marginTop: 4 },
+});
+
+const qDark = StyleSheet.create({
+  ...qLight,
+  screen: { ...qLight.screen, backgroundColor: DARK_SURFACES.bg },
+  backButton: { ...qLight.backButton, backgroundColor: DARK_SURFACES.primarySoft },
+  backText: { ...qLight.backText, color: DARK_SURFACES.accent },
+  heroPill: { ...qLight.heroPill, backgroundColor: DARK_SURFACES.primarySoft },
+  heroPillText: { ...qLight.heroPillText, color: DARK_SURFACES.accent },
+  loadingText: { ...qLight.loadingText, color: DARK_SURFACES.inkSoft },
+  errorCard: { ...qLight.errorCard, backgroundColor: '#4B2724' },
+  errorText: { ...qLight.errorText, color: '#FFAB9C' },
+  emptyCard: { ...qLight.emptyCard, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  emptyIcon: { ...qLight.emptyIcon, backgroundColor: DARK_SURFACES.primarySoft },
+  emptyTitle: { ...qLight.emptyTitle, color: DARK_SURFACES.ink },
+  emptyBody: { ...qLight.emptyBody, color: DARK_SURFACES.inkFaint },
+  requestCard: { ...qLight.requestCard, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  requestName: { ...qLight.requestName, color: DARK_SURFACES.ink },
+  requestType: { ...qLight.requestType, color: DARK_SURFACES.inkSoft },
+  requestBottom: { ...qLight.requestBottom, borderTopColor: DARK_SURFACES.line },
+  reviewLink: { ...qLight.reviewLink, color: DARK_SURFACES.accent },
+  avatar: { ...qLight.avatar, backgroundColor: DARK_SURFACES.primarySoft },
+  avatarText: { ...qLight.avatarText, color: DARK_SURFACES.accent },
+  card: { ...qLight.card, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  profileName: { ...qLight.profileName, color: DARK_SURFACES.ink },
+  infoRow: { ...qLight.infoRow, borderTopColor: DARK_SURFACES.line },
+  infoIcon: { ...qLight.infoIcon, backgroundColor: DARK_SURFACES.primarySoft },
+  infoLabel: { ...qLight.infoLabel, color: DARK_SURFACES.inkFaint },
+  infoValue: { ...qLight.infoValue, color: DARK_SURFACES.ink },
+  sectionIcon: { ...qLight.sectionIcon, backgroundColor: DARK_SURFACES.primarySoft },
+  sectionTitle: { ...qLight.sectionTitle, color: DARK_SURFACES.ink },
+  countText: { ...qLight.countText, color: DARK_SURFACES.inkFaint },
+  groupTitle: { ...qLight.groupTitle, color: DARK_SURFACES.ink },
+  formTable: { ...qLight.formTable, borderColor: DARK_SURFACES.line },
+  formRow: { ...qLight.formRow, backgroundColor: DARK_SURFACES.card },
+  formRowAlt: { ...qLight.formRowAlt, backgroundColor: DARK_SURFACES.bg },
+  formLabel: { ...qLight.formLabel, color: DARK_SURFACES.inkFaint },
+  formValue: { ...qLight.formValue, color: DARK_SURFACES.ink },
+  document: { ...qLight.document, backgroundColor: DARK_SURFACES.bg, borderColor: DARK_SURFACES.line },
+  decisionCard: { ...qLight.decisionCard, borderColor: DARK_SURFACES.line },
+  inputLabel: { ...qLight.inputLabel, color: DARK_SURFACES.inkSoft },
+  input: { ...qLight.input, color: DARK_SURFACES.ink, backgroundColor: DARK_SURFACES.bg, borderColor: DARK_SURFACES.line },
+  counter: { ...qLight.counter, color: DARK_SURFACES.inkFaint },
 });

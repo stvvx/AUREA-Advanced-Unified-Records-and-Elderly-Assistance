@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Text, TextInput } from './AppText';
+import CenteredLoading from './CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { oscaDocumentRequest, type OscaDocumentApplication } from '../services/oscaDocumentApi';
 import { exportPhilHealthPmrfPdf, openPhilHealthPmrfPreview } from '../services/philhealthPmrfPdf';
@@ -139,7 +140,7 @@ export default function PhilHealthManagement() {
       </ScrollView>
 
       {!!error&&<View style={styles.error}><Ionicons name="cloud-offline-outline" size={23} color={C.danger}/><Text style={styles.errorText}>{error}</Text><TouchableOpacity onPress={()=>void load(offset)}><Text style={styles.retry}>Try again</Text></TouchableOpacity></View>}
-      {loading&&!items.length?<ActivityIndicator color={C.primary} style={{padding:30}}/>:!filtered.length?<View style={styles.empty}><View style={styles.emptyIcon}><Ionicons name="shield-checkmark-outline" size={27} color={C.primary}/></View><Text style={styles.emptyTitle}>{filter==='All'?'No PhilHealth applications':'No '+filter.toLowerCase()+' applications'}</Text><Text style={styles.emptyText}>PhilHealth requests will appear here for OSCA review.</Text></View>:filtered.map(item=>{
+      {loading&&!items.length?<CenteredLoading message="Loading PhilHealth applications…" color={C.primary}/>:!filtered.length?<View style={styles.empty}><View style={styles.emptyIcon}><Ionicons name="shield-checkmark-outline" size={27} color={C.primary}/></View><Text style={styles.emptyTitle}>{filter==='All'?'No PhilHealth applications':'No '+filter.toLowerCase()+' applications'}</Text><Text style={styles.emptyText}>PhilHealth requests will appear here for OSCA review.</Text></View>:filtered.map(item=>{
         const name=[item.first_name,item.middle_name,item.last_name].filter(Boolean).join(' ')||`User #${item.user_id}`;
         const initials=name.split(' ').filter(Boolean).slice(0,2).map(part=>part[0]).join('').toUpperCase();
         const isOpen=!!expanded[item.id]; const detail=details[item.id]; const accent=colorFor(item.status);

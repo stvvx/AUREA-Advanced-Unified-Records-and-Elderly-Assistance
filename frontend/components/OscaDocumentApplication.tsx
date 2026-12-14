@@ -14,7 +14,7 @@ import {
   type PhysicalIdType,
 } from '../services/oscaDocumentApi';
 import type { OscaApplicationOptions } from './applications/osca/types';
-import { PhysicalIdBackButton, PhysicalIdButton } from './PhysicalIdControls';
+import { PhysicalIdButton } from './PhysicalIdControls';
 import { ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
 import { API_BASE_URL } from '../services/loloApi';
 
@@ -227,8 +227,7 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
   return (
     <SafeAreaView style={a.screen}>
       <ScrollView key={application?.id ?? 'form'} contentContainerStyle={a.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <PhysicalIdBackButton onPress={() => router.back()} />
-        <ServiceHero title={options.title} description="I-track ang iyong request o magsumite ng kumpletong application para sa serbisyong ito." />
+        <ServiceHero title={options.title} onBack={() => router.back()} description="I-track ang iyong request o magsumite ng kumpletong application para sa serbisyong ito." />
 
         {!token && <Callout icon="log-in-outline" tone="warn">Mag-sign in muna para makapag-apply.</Callout>}
         {loading && (

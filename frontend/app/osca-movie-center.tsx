@@ -4,6 +4,7 @@ import {
   ScrollView,
   StyleSheet,
   StatusBar,
+  Pressable,
   TouchableOpacity,
   ActivityIndicator,
   Alert,
@@ -11,12 +12,14 @@ import {
   Platform,
 } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
+import CenteredLoading from '../components/CenteredLoading';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import Constants from 'expo-constants';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
+import { DARK_SURFACES } from '../lib/appTheme';
 
 const C = {
   bg: '#F6F8F2',
@@ -204,6 +207,15 @@ function formatTimeForDisplay(time: string) {
 }
 
 export default function AdminMovieCenter() {
+  const dark = useSettings().colorScheme === 'dark';
+  const palette = dark
+    ? { ...C, bg: DARK_SURFACES.bg, card: DARK_SURFACES.card, ink: DARK_SURFACES.ink,
+        muted: DARK_SURFACES.inkFaint, dark: DARK_SURFACES.accent, primary: DARK_SURFACES.accent,
+        soft: DARK_SURFACES.primarySoft, line: DARK_SURFACES.line,
+        inkSoft: DARK_SURFACES.inkSoft, danger: '#FFAB9C', dangerSoft: '#4B2724',
+        gold: DARK_SURFACES.goldDark }
+    : C;
+  const styles = dark ? darkStyles : lightStyles;
   const { user } = useAuth();
 
   const userId = user?.id;
@@ -541,7 +553,7 @@ export default function AdminMovieCenter() {
 
   return (
     <SafeAreaView style={styles.safe}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
 
       <ScrollView
         contentContainerStyle={styles.container}
@@ -551,24 +563,28 @@ export default function AdminMovieCenter() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
+          <View style={styles.headerIcon}><Ionicons name="film" size={22} color="#F2C879" /></View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.eyebrow}>AUREA ADMINISTRATION</Text>
+            <Text style={styles.eyebrow}>OSCA · ADMIN</Text>
             <Text style={styles.title}>Movie Center</Text>
             <Text style={styles.subtitle}>
               Movies, screenings and reservations
             </Text>
           </View>
+          <Pressable onPress={() => void refresh()} style={styles.headerRefresh} accessibilityRole="button" accessibilityLabel="Refresh movie center">
+            <Ionicons name="refresh" size={19} color="#FFFFFF" />
+          </Pressable>
         </View>
 
-        <LinearGradient colors={[C.primary, C.dark]} style={styles.banner}>
-          <Ionicons name="film" size={30} color="#FFFFFF" />
+        <View style={styles.banner}>
+          <View style={styles.bannerIcon}>          <Ionicons name="film" size={22} color={palette.primary} /></View>
           <View style={{ flex: 1 }}>
             <Text style={styles.bannerTitle}>Community Movie Center</Text>
             <Text style={styles.bannerText}>
               Manage movie schedules and monitor senior citizen reservations.
             </Text>
           </View>
-        </LinearGradient>
+        </View>
 
         <View style={styles.stats}>
           <View style={styles.statCard}>
@@ -609,7 +625,7 @@ export default function AdminMovieCenter() {
               <Ionicons
                 name={section.icon as any}
                 size={17}
-                color={activeSection === section.key ? '#FFFFFF' : C.dark}
+                color={activeSection === section.key ? '#FFFFFF' : palette.dark}
               />
               <Text
                 style={[
@@ -623,13 +639,7 @@ export default function AdminMovieCenter() {
           ))}
         </View>
 
-        {loading ? (
-          <ActivityIndicator
-            size="large"
-            color={C.primary}
-            style={{ marginVertical: 50 }}
-          />
-        ) : (
+        {loading ? <CenteredLoading message="Loading movie listings…" color={palette.primary} /> : (
           <>
             {/* MOVIES */}
             {activeSection === 'movies' && isFullAdmin && (
@@ -642,7 +652,7 @@ export default function AdminMovieCenter() {
                     value={movieTitle}
                     onChangeText={setMovieTitle}
                     placeholder="Enter movie title"
-                    placeholderTextColor={C.muted}
+                    placeholderTextColor={palette.muted}
                     style={styles.input}
                   />
 
@@ -651,7 +661,7 @@ export default function AdminMovieCenter() {
                     value={movieDescription}
                     onChangeText={setMovieDescription}
                     placeholder="Movie description"
-                    placeholderTextColor={C.muted}
+                    placeholderTextColor={palette.muted}
                     style={[styles.input, styles.multiline]}
                     multiline
                   />
@@ -661,7 +671,7 @@ export default function AdminMovieCenter() {
                     value={posterUrl}
                     onChangeText={setPosterUrl}
                     placeholder="https://..."
-                    placeholderTextColor={C.muted}
+                    placeholderTextColor={palette.muted}
                     style={styles.input}
                     autoCapitalize="none"
                   />
@@ -720,7 +730,7 @@ export default function AdminMovieCenter() {
                         <Ionicons
                           name="film-outline"
                           size={24}
-                          color={C.primary}
+                          color={palette.primary}
                         />
                       </View>
                       <View style={{ flex: 1 }}>
@@ -746,7 +756,7 @@ export default function AdminMovieCenter() {
                           <Ionicons
                             name="archive-outline"
                             size={20}
-                            color={C.danger}
+                            color={palette.danger}
                           />
                         </TouchableOpacity>
                       )}
@@ -789,8 +799,8 @@ export default function AdminMovieCenter() {
                               size={18}
                               color={
                                 selectedMovie === movie.id
-                                  ? C.primary
-                                  : C.muted
+                                  ? palette.primary
+                                  : palette.muted
                               }
                             />
                             <Text style={styles.movieChoiceText}>
@@ -808,7 +818,7 @@ export default function AdminMovieCenter() {
                         value={screeningDate}
                         onChangeText={setScreeningDate}
                         placeholder="YYYY-MM-DD"
-                        placeholderTextColor={C.muted}
+                        placeholderTextColor={palette.muted}
                         style={styles.input}
                         keyboardType="numbers-and-punctuation"
                       />
@@ -820,7 +830,7 @@ export default function AdminMovieCenter() {
                       >
                         <Text
                           style={{
-                            color: screeningDate ? C.ink : C.muted,
+                            color: screeningDate ? palette.ink : palette.muted,
                             fontSize: 14,
                           }}
                         >
@@ -831,7 +841,7 @@ export default function AdminMovieCenter() {
                         <Ionicons
                           name="calendar-outline"
                           size={20}
-                          color={C.primary}
+                          color={palette.primary}
                         />
                       </TouchableOpacity>
                     )}
@@ -877,7 +887,7 @@ export default function AdminMovieCenter() {
                     >
                       <Text
                         style={{
-                          color: screeningTime ? C.ink : C.muted,
+                          color: screeningTime ? palette.ink : palette.muted,
                           fontSize: 14,
                         }}
                       >
@@ -888,7 +898,7 @@ export default function AdminMovieCenter() {
                       <Ionicons
                         name="time-outline"
                         size={20}
-                        color={C.primary}
+                        color={palette.primary}
                       />
                     </TouchableOpacity>
 
@@ -1020,7 +1030,7 @@ export default function AdminMovieCenter() {
                       value={capacity}
                       onChangeText={setCapacity}
                       placeholder="20"
-                      placeholderTextColor={C.muted}
+                      placeholderTextColor={palette.muted}
                       style={styles.input}
                       keyboardType="number-pad"
                     />
@@ -1068,7 +1078,7 @@ export default function AdminMovieCenter() {
                           <Ionicons
                             name="calendar"
                             size={23}
-                            color={C.primary}
+                            color={palette.primary}
                           />
                         </View>
                         <View style={{ flex: 1 }}>
@@ -1093,7 +1103,7 @@ export default function AdminMovieCenter() {
                             style={[
                               styles.statusText,
                               screening.is_active === false && {
-                                color: C.danger,
+                                color: palette.danger,
                               },
                             ]}
                           >
@@ -1115,7 +1125,7 @@ export default function AdminMovieCenter() {
                                   : 'pause-circle-outline'
                               }
                               size={23}
-                              color={C.primary}
+                              color={palette.primary}
                             />
                           </TouchableOpacity>
                         )}
@@ -1140,7 +1150,7 @@ export default function AdminMovieCenter() {
                         <Ionicons
                           name="ticket-outline"
                           size={23}
-                          color={C.primary}
+                          color={palette.primary}
                         />
                       </View>
 
@@ -1174,7 +1184,7 @@ export default function AdminMovieCenter() {
                           style={[
                             styles.statusText,
                             reservation.status === 'Cancelled' && {
-                              color: C.danger,
+                              color: palette.danger,
                             },
                           ]}
                         >
@@ -1227,24 +1237,31 @@ export default function AdminMovieCenter() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: C.bg },
-  container: { padding: 20, paddingBottom: 50 },
+const lightStyles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: '#F2F5EF' },
+  container: { padding: 20, paddingBottom: 50, width: '100%', maxWidth: 1480, alignSelf: 'center' },
 
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 13,
-    marginBottom: 22,
+    gap: 14,
+    minHeight: 126,
+    marginTop: 0,
+    marginBottom: 18,
+    padding: 20,
+    borderRadius: 24,
+    backgroundColor: C.dark,
   },
+  headerIcon: { width: 50, height: 50, borderRadius: 16, backgroundColor: 'rgba(242,200,121,0.16)', alignItems: 'center', justifyContent: 'center' },
+  headerRefresh: { width: 44, height: 44, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.13)', alignItems: 'center', justifyContent: 'center' },
   eyebrow: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '800',
     letterSpacing: 1.2,
-    color: C.gold,
+    color: '#A8D9B9',
   },
-  title: { fontSize: 25, fontWeight: '800', color: C.ink },
-  subtitle: { fontSize: 12, color: C.muted, marginTop: 2 },
+  title: { fontSize: 27, fontWeight: '800', color: '#FFFFFF', marginTop: 3 },
+  subtitle: { fontSize: 13, color: '#D5E6DA', marginTop: 3 },
 
   banner: {
     flexDirection: 'row',
@@ -1252,11 +1269,15 @@ const styles = StyleSheet.create({
     gap: 15,
     padding: 20,
     borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: C.line,
     marginBottom: 18,
   },
-  bannerTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
+  bannerIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C.soft },
+  bannerTitle: { color: C.ink, fontSize: 17, fontWeight: '800' },
   bannerText: {
-    color: '#E4F1E8',
+    color: C.muted,
     fontSize: 12,
     lineHeight: 18,
     marginTop: 4,
@@ -1553,4 +1574,52 @@ const styles = StyleSheet.create({
   },
   footer: { alignItems: 'center', marginTop: 25 },
   footerText: { color: C.muted, fontSize: 11 },
+});
+
+const darkStyles = StyleSheet.create({
+  ...lightStyles,
+  safe: { ...lightStyles.safe, backgroundColor: DARK_SURFACES.bg },
+  banner: { ...lightStyles.banner, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  bannerIcon: { ...lightStyles.bannerIcon, backgroundColor: DARK_SURFACES.primarySoft },
+  bannerTitle: { ...lightStyles.bannerTitle, color: DARK_SURFACES.ink },
+  bannerText: { ...lightStyles.bannerText, color: DARK_SURFACES.inkSoft },
+  statCard: { ...lightStyles.statCard, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  statValue: { ...lightStyles.statValue, color: DARK_SURFACES.accent },
+  statLabel: { ...lightStyles.statLabel, color: DARK_SURFACES.inkFaint },
+  sectionTitle: { ...lightStyles.sectionTitle, color: DARK_SURFACES.ink },
+  sectionCaption: { ...lightStyles.sectionCaption, color: DARK_SURFACES.inkFaint },
+  tab: { ...lightStyles.tab, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  tabActive: { ...lightStyles.tabActive, backgroundColor: DARK_SURFACES.accent, borderColor: DARK_SURFACES.accent },
+  tabText: { ...lightStyles.tabText, color: DARK_SURFACES.inkSoft },
+  card: { ...lightStyles.card, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  cardTitle: { ...lightStyles.cardTitle, color: DARK_SURFACES.ink },
+  label: { ...lightStyles.label, color: DARK_SURFACES.inkSoft },
+  input: { ...lightStyles.input, backgroundColor: DARK_SURFACES.bg, borderColor: DARK_SURFACES.line, color: DARK_SURFACES.ink },
+  choice: { ...lightStyles.choice, borderColor: DARK_SURFACES.line },
+  choiceText: { ...lightStyles.choiceText, color: DARK_SURFACES.inkSoft },
+  choiceActive: { ...lightStyles.choiceActive, backgroundColor: DARK_SURFACES.accent, borderColor: DARK_SURFACES.accent },
+  movieChoice: { ...lightStyles.movieChoice, borderColor: DARK_SURFACES.line, backgroundColor: DARK_SURFACES.card },
+  movieChoiceActive: { ...lightStyles.movieChoiceActive, backgroundColor: DARK_SURFACES.primarySoft, borderColor: DARK_SURFACES.accent },
+  movieChoiceText: { ...lightStyles.movieChoiceText, color: DARK_SURFACES.ink },
+  pickerInput: { ...lightStyles.pickerInput, backgroundColor: DARK_SURFACES.bg, borderColor: DARK_SURFACES.line },
+  timePickerContainer: { ...lightStyles.timePickerContainer, backgroundColor: DARK_SURFACES.bg, borderColor: DARK_SURFACES.line },
+  timePickerTitle: { ...lightStyles.timePickerTitle, color: DARK_SURFACES.ink },
+  timeColumnLabel: { ...lightStyles.timeColumnLabel, color: DARK_SURFACES.inkFaint },
+  timeScroll: { ...lightStyles.timeScroll, backgroundColor: DARK_SURFACES.card },
+  timeOptionText: { ...lightStyles.timeOptionText, color: DARK_SURFACES.ink },
+  selectedTimePreview: { ...lightStyles.selectedTimePreview, color: DARK_SURFACES.accent },
+  timeCancelButton: { ...lightStyles.timeCancelButton, backgroundColor: DARK_SURFACES.line },
+  timeCancelText: { ...lightStyles.timeCancelText, color: DARK_SURFACES.ink },
+  listHeading: { ...lightStyles.listHeading, color: DARK_SURFACES.ink },
+  itemCard: { ...lightStyles.itemCard, backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line },
+  itemIcon: { ...lightStyles.itemIcon, backgroundColor: DARK_SURFACES.primarySoft },
+  itemTitle: { ...lightStyles.itemTitle, color: DARK_SURFACES.ink },
+  itemSub: { ...lightStyles.itemSub, color: DARK_SURFACES.inkFaint },
+  itemDescription: { ...lightStyles.itemDescription, color: DARK_SURFACES.inkSoft },
+  statusText: { ...lightStyles.statusText, color: DARK_SURFACES.accent },
+  code: { ...lightStyles.code, color: DARK_SURFACES.goldDark },
+  smallDangerText: { ...lightStyles.smallDangerText, color: '#FFAB9C' },
+  smallDanger: { ...lightStyles.smallDanger, backgroundColor: '#4B2724' },
+  empty: { ...lightStyles.empty, color: DARK_SURFACES.inkFaint },
+  footerText: { ...lightStyles.footerText, color: DARK_SURFACES.inkFaint },
 });

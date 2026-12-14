@@ -142,6 +142,7 @@ export type UserProfile = {
   spouse?: string;
   monthlyIncome?: number | string | null;
   category?: string;
+  illness?: string | null;
 };
 
 export async function getUser(userId: number, token: string): Promise<{ user: UserProfile }> {

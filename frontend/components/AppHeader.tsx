@@ -8,6 +8,8 @@ import {
 import { Text } from './AppText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, space } from '../theme/tokens';
+import { useSettings } from '../context/SettingsContext';
+import { DARK_SURFACES } from '../lib/appTheme';
 
 type Props = {
   onLogin?: () => void;
@@ -16,23 +18,29 @@ type Props = {
 
 export default function AppHeader({ onLogin, onRegister }: Props) {
   const insets = useSafeAreaInsets();
+  const dark = useSettings().colorScheme === 'dark';
+  const theme = dark
+    ? { bg: DARK_SURFACES.bg, border: DARK_SURFACES.line, ink: DARK_SURFACES.ink,
+        soft: DARK_SURFACES.inkSoft, accent: DARK_SURFACES.accent, gold: DARK_SURFACES.goldDark }
+    : { bg: colors.bg, border: colors.border, ink: colors.ink, soft: colors.inkSoft,
+        accent: colors.primaryDeep, gold: colors.goldDeep };
 
   return (
-    <View style={[styles.wrapper, { paddingTop: insets.top + space(2) }]}>
+    <View style={[styles.wrapper, { paddingTop: insets.top + space(2), backgroundColor: theme.bg, borderBottomColor: theme.border }]}>
       {/* Branding */}
       <View style={styles.brand}>
-        <Text style={styles.eyebrow}>MUNICIPALITY OF PATEROS</Text>
-        <Text style={styles.title}>AUREA</Text>
-        <Text style={styles.subtitle}>Senior Citizen Services</Text>
+        <Text style={[styles.eyebrow, { color: theme.gold }]}>MUNICIPALITY OF PATEROS</Text>
+        <Text style={[styles.title, { color: theme.ink }]}>AUREA</Text>
+        <Text style={[styles.subtitle, { color: theme.soft }]}>Senior Citizen Services</Text>
       </View>
 
       {/* Auth buttons */}
       <View style={styles.actions}>
-        <TouchableOpacity style={styles.loginBtn} onPress={onLogin} activeOpacity={0.8}>
-          <Text style={styles.loginText}>Log in</Text>
+        <TouchableOpacity style={[styles.loginBtn, { borderColor: theme.accent }]} onPress={onLogin} activeOpacity={0.8}>
+          <Text style={[styles.loginText, { color: theme.accent }]}>Log in</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.registerBtn} onPress={onRegister} activeOpacity={0.8}>
-          <Text style={styles.registerText}>Register</Text>
+        <TouchableOpacity style={[styles.registerBtn, { backgroundColor: theme.accent }]} onPress={onRegister} activeOpacity={0.8}>
+          <Text style={[styles.registerText, { color: dark ? DARK_SURFACES.bg : '#FFFFFF' }]}>Register</Text>
         </TouchableOpacity>
       </View>
     </View>

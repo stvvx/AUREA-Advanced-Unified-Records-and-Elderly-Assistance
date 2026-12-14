@@ -208,28 +208,99 @@ def notify_user(user_id, subject, body, *, email=None, requirements=()):
             if username:
                 connection.login(username, password)
             connection.send_message(message, to_addrs=[recipient.addresses[0].addr_spec])
+            logger.info("Email notification accepted by SMTP.")
         finally:
             connection.close()
-    except (OSError, ValueError, MessageError) as error:
-        logger.warning("Could not send email notification (%s)", type(error).__name__)
+    except (OSError, ValueError, MessageError, smtplib.SMTPException) as error:
+        logger.warning("Could not send email notification (error=%s, smtp_code=%s)",
+                       type(error).__name__, getattr(error, "smtp_code", None))
 
 
 def notify_profile(user_id, *, email=None):
-    notify_user(user_id, "Na-update ang AUREA profile mo",
-                "Na-save na ang changes sa profile mo. Buksan ang AUREA para i-check ang details.", email=email)
+    subject = "Na-update ang AUREA profile mo"
+    body = "Na-save na ang changes sa profile mo. Buksan ang AUREA para i-check ang details."
+    notify_in_app(user_id, "profile_update", subject, body, link="/profile")
+    notify_user(user_id, subject, body, email=email)
     notify_push_and_sms(user_id, "Na-update ang AUREA profile mo",
                         "Na-save na ang changes sa profile mo.")
 
 
+def notify_in_app(user_id, kind, title, body, *, link=None):
+    """Persist an in-app notification using the backend's Supabase service key."""
+    if not user_id or not Config.SUPABASE_URL:
+        return
+    try:
+        response = requests.post(
+            f"{Config.SUPABASE_URL}/rest/v1/app_notifications",
+            headers=Config.supabase_headers(),
+            json={"user_id": user_id, "kind": kind, "title": title, "body": body, "link": link},
+            timeout=(3, 5),
+        )
+        response.raise_for_status()
+    except requests.RequestException as error:
+        logger.warning("Could not save in-app notification (error=%s)", type(error).__name__)
+
+
+def notify_announcement_in_app(announcement):
+    """Create an in-app announcement notice for every account."""
+    announcement_id = str(announcement.get("id") or "").strip()
+    title = " ".join(str(announcement.get("title") or "").split())
+    body = " ".join(str(announcement.get("body") or "").split())
+    if not announcement_id or not title or not body:
+        return
+    offset = 0
+    page_size = 500
+    while True:
+        try:
+            response = requests.get(
+                f"{Config.SUPABASE_URL}/rest/v1/{Config.SUPABASE_USERS_TABLE}",
+                headers=Config.supabase_headers(),
+                params={"select": "id", "order": "id.asc", "limit": str(page_size), "offset": str(offset)},
+                timeout=(3, 5),
+            )
+            response.raise_for_status()
+            users = response.json()
+            if not isinstance(users, list):
+                raise ValueError("Supabase returned an invalid user list.")
+            if not users:
+                break
+            created_at = announcement.get("created_at") or datetime.now(timezone.utc).isoformat()
+            notices = [
+                {
+                    "user_id": account["id"],
+                    "kind": "announcement",
+                    "title": title,
+                    "body": body,
+                    "link": f"/announcement/{announcement_id}",
+                    "created_at": created_at,
+                }
+                for account in users if isinstance(account, dict) and account.get("id") is not None
+            ]
+            if notices:
+                saved = requests.post(
+                    f"{Config.SUPABASE_URL}/rest/v1/app_notifications",
+                    headers=Config.supabase_headers(),
+                    json=notices,
+                    timeout=(3, 8),
+                )
+                saved.raise_for_status()
+            if len(users) < page_size:
+                break
+            offset += len(users)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            logger.warning("Could not save in-app announcement notifications (%s)", type(error).__name__)
+            break
+
+
 def notify_push_and_sms(user_id, subject, body):
-    """Send optional SMS and Expo push notifications according to user preferences."""
+    """Send automatic profile-number SMS and optional Expo push notifications."""
     if not user_id:
         return
     try:
         response = requests.get(
             f"{Config.SUPABASE_URL}/rest/v1/notification_preferences",
             headers=Config.supabase_headers(),
-            params={"user_id": f"eq.{user_id}", "select": "sms_enabled,sms_number,push_enabled,push_token", "limit": 1},
+            params={"user_id": f"eq.{user_id}", "select": "push_enabled,push_token", "limit": 1},
             timeout=(3, 5),
         )
         response.raise_for_status()
@@ -237,20 +308,55 @@ def notify_push_and_sms(user_id, subject, body):
     except requests.RequestException:
         preferences = {}
 
-    if preferences.get("sms_enabled") and preferences.get("sms_number"):
-        account_sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
-        auth_token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
-        from_number = os.getenv("TWILIO_FROM_NUMBER", "").strip()
-        if account_sid and auth_token and from_number:
-            try:
-                requests.post(
-                    f"https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json",
-                    auth=(account_sid, auth_token),
-                    data={"To": preferences["sms_number"], "From": from_number, "Body": f"{subject}\n{body}"},
-                    timeout=10,
+    api_key = os.getenv("UNISMS_API_KEY", "").strip()
+    sender_id = os.getenv("UNISMS_SENDER_ID", "").strip()
+    phone_number = None
+    try:
+        profile_response = requests.get(
+            f"{Config.SUPABASE_URL}/rest/v1/{Config.SUPABASE_USERS_TABLE}",
+            headers=Config.supabase_headers(),
+            params={"id": f"eq.{user_id}", "select": "contact", "limit": 1},
+            timeout=(3, 5),
+        )
+        profile_response.raise_for_status()
+        profiles = profile_response.json() or []
+        phone_number = _normalize_ph_phone(profiles[0].get("contact")) if profiles else None
+    except (requests.RequestException, ValueError, TypeError):
+        logger.warning("Could not load the profile phone number for SMS notification.")
+
+    if not api_key or not sender_id:
+        logger.warning("UniSMS notification skipped: API key or sender ID is not configured.")
+    elif not phone_number:
+        logger.warning("UniSMS notification skipped: profile contact is missing or is not a valid Philippine mobile number.")
+    else:
+        try:
+            response = requests.post(
+                "https://unismsapi.com/api/sms",
+                auth=(api_key, ""),
+                json={
+                    "recipient": phone_number,
+                    "content": f"{subject}\n{body}",
+                    "sender_id": sender_id,
+                },
+                timeout=10,
+            )
+            response.raise_for_status()
+            result = response.json()
+            if isinstance(result, dict) and (result.get("error") or result.get("errors")):
+                logger.warning("UniSMS rejected an SMS notification.")
+            else:
+                message_result = result.get("message", result) if isinstance(result, dict) else {}
+                logger.info(
+                    "UniSMS accepted an SMS notification (status=%s, reference_id=%s).",
+                    message_result.get("status", "accepted") if isinstance(message_result, dict) else "accepted",
+                    message_result.get("reference_id") if isinstance(message_result, dict) else None,
                 )
-            except requests.RequestException:
-                logger.warning("Could not send SMS notification.")
+        except requests.RequestException as error:
+            status_code = error.response.status_code if error.response is not None else None
+            logger.warning("Could not queue UniSMS notification (error=%s, http_status=%s)",
+                           type(error).__name__, status_code)
+        except ValueError:
+            logger.warning("UniSMS returned an unreadable SMS response.")
 
     if preferences.get("push_enabled") and preferences.get("push_token"):
         try:
@@ -261,6 +367,20 @@ def notify_push_and_sms(user_id, subject, body):
             )
         except requests.RequestException:
             logger.warning("Could not send push notification.")
+
+
+def _normalize_ph_phone(value):
+    """Return a profile contact number in +63 E.164 form for UniSMS."""
+    if not isinstance(value, str):
+        return None
+    digits = re.sub(r"\D", "", value)
+    if digits.startswith("63") and len(digits) == 12:
+        return f"+{digits}"
+    if digits.startswith("0") and len(digits) == 11:
+        return f"+63{digits[1:]}"
+    if len(digits) == 10 and digits.startswith("9"):
+        return f"+63{digits}"
+    return None
 
 
 def notify_emergency_push(user_ids, subject, body):
@@ -343,13 +463,15 @@ def _deactivate_expo_push_token(preference):
 
 
 def notify_announcement_push(announcement):
-    """Send a published announcement to users with registered Expo push tokens."""
+    """Save a published announcement in-app and send Expo pushes where enabled."""
     announcement_id = str(announcement.get("id") or "").strip()
     title = " ".join(str(announcement.get("title") or "").split())
     body = " ".join(str(announcement.get("body") or "").split())
     if not announcement_id or not title or not body:
         logger.warning("Skipped announcement push because required announcement fields were missing.")
         return {"sent": 0, "failed": 0, "invalid": 0}
+
+    notify_announcement_in_app({**announcement, "id": announcement_id, "title": title, "body": body})
 
     try:
         response = requests.get(
@@ -492,7 +614,7 @@ def transaction_update(row, changes, previous):
 def notify_activity(method, table, rows, *, owner_id=None, changes=None, previous=None):
     label = ACTIVITY_LABELS.get(table)
     action = ACTIVITY_ACTIONS.get(method)
-    if not label or not action or not os.getenv("SMTP_HOST", "").strip():
+    if not label or not action:
         return
     if isinstance(rows, dict):
         rows = [rows]
@@ -514,6 +636,8 @@ def notify_activity(method, table, rows, *, owner_id=None, changes=None, previou
         if row.get("id") and method != "DELETE":
             lines.append(f"Reference: {row['id']}")
         lines.append("Buksan ang AUREA para makita ang buong details.")
+        notify_in_app(row.get("user_id") or owner_id, table, subject, "\n".join(lines),
+                      link="/forum" if table.startswith("community_") else "/service-history")
         if not table.startswith("community_"):
             notify_user(row.get("user_id") or owner_id, subject, "\n".join(lines),
                         requirements=service_requirements(table, row.get("request_type")) if method != "DELETE" else ())

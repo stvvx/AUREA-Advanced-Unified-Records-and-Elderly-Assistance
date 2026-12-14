@@ -10,19 +10,19 @@ import OscaDocumentApplication from '../components/OscaDocumentApplication';
 import PhilHealthApplication from '../components/PhilHealthApplication';
 import physicalId from '../components/applications/osca/osca-physical-id';
 import philHealth from '../components/applications/osca/osca-philhealth';
-import socialPension from '../components/applications/osca/osca-social-pension';
 import purchaseBooklet from '../components/applications/osca/osca-purchase-booklet';
 import oscaTransfer from '../components/applications/osca/osca-transfer';
 import financialAssistance from '../components/applications/osca/osca-financial-assistance';
 import type { OscaApplicationOptions } from '../components/applications/osca/types';
 
 const oscaApplications = new Map<string, OscaApplicationOptions>(
-  [physicalId, philHealth, socialPension, purchaseBooklet, oscaTransfer, financialAssistance].map((options) => [options.service, options]),
+  [physicalId, philHealth, purchaseBooklet, oscaTransfer, financialAssistance].map((options) => [options.service, options]),
 );
 
 export default function BenefitApplicationScreen() {
   const { user } = useAuth();
   const { benefitId, benefit } = useLocalSearchParams<{ benefitId?: string; benefit?: string }>();
+  if (benefitId === 'social-pension') return <Redirect href="/benefit-selection" />;
   if (benefitId === 'emergency') return <Redirect href="/emergency" />;
   if (benefitId === 'check-up') return <CheckupApplication key={user?.id} />;
   if (benefitId === 'financial-aid') {
