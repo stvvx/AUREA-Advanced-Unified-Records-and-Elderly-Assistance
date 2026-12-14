@@ -69,6 +69,7 @@ function Field({ label, icon, error, right, inputRef, ...inputProps }: FieldProp
         />
         <TextInput
           ref={inputRef}
+          forceLight
           {...inputProps}
           onFocus={(e) => { setFocused(true); inputProps.onFocus?.(e); }}
           onBlur={(e) => { setFocused(false); inputProps.onBlur?.(e); }}
@@ -455,6 +456,7 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     height: '100%',
+    backgroundColor: 'transparent',
     fontFamily: 'InterBody',
     fontSize: 17,
     color: colors.ink,

@@ -16,6 +16,7 @@ import {
   TextInputProps,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -201,18 +202,23 @@ function Section({
   icon: string; title: string; subtitle?: string; right?: React.ReactNode; children: React.ReactNode;
 }) {
   const { C, styles } = useScreenTheme();
+  // Some Android devices report their layout width in physical pixels. Use a
+  // generous breakpoint so enlarged text and the section action never compete
+  // for the same narrow header row.
+  const compact = useWindowDimensions().width < 1024;
   return (
     <View style={[styles.section, shadow(C.ink, 0.06, 14, 3)]}>
       <View style={styles.sectionHead}>
         <View style={styles.sectionIcon}>
           <Ionicons name={icon as any} size={17} color={C.accent} />
         </View>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.sectionTitle}>{title}</Text>
           {subtitle ? <Text style={styles.sectionSubtitle}>{subtitle}</Text> : null}
         </View>
-        {right}
+        {!compact && right}
       </View>
+      {compact && right ? <View style={styles.sectionRightCompact}>{right}</View> : null}
       {children}
     </View>
   );
@@ -347,6 +353,7 @@ type SupportingDocumentField = {
 
 export default function ProfileScreen() {
   const { C, styles, dark } = useScreenTheme();
+  const compactLayout = useWindowDimensions().width < 1024;
   const router = useRouter();
   const { user, updateProfile, logout } = useAuth();
   const [loading, setLoading] = useState(false);
@@ -1449,13 +1456,13 @@ export default function ProfileScreen() {
 
         {/* Sticky save bar */}
         <View style={styles.saveBar}>
-          <View style={styles.saveBarInner}>
-            <View style={styles.saveBarStatus}>
+          <View style={[styles.saveBarInner, compactLayout && styles.saveBarInnerCompact]}>
+            <View style={[styles.saveBarStatus, compactLayout && styles.saveBarStatusCompact]}>
               <View style={[styles.saveDot, { backgroundColor: dirty ? C.gold : C.primaryMid }]} />
               <Text style={styles.saveBarText}>{dirty ? 'You have unsaved changes' : 'All changes saved'}</Text>
             </View>
             <TouchableOpacity
-              style={[styles.saveBtn, (!dirty || loading) && styles.saveBtnDisabled, webPointer]}
+              style={[styles.saveBtn, compactLayout && styles.saveBtnCompact, (!dirty || loading) && styles.saveBtnDisabled, webPointer]}
               onPress={handleSave}
               disabled={!dirty || loading}
               activeOpacity={0.9}
@@ -1884,6 +1891,7 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     gap: sp(3),
     marginBottom: sp(4),
   },
+  sectionRightCompact: { alignSelf: 'flex-end', marginTop: -sp(2), marginBottom: sp(3) },
   sectionIcon: {
     width: 34,
     height: 34,
@@ -2140,7 +2148,9 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     maxWidth: isWeb ? 1060 : 460,
     alignSelf: 'center',
   },
+  saveBarInnerCompact: { flexDirection: 'column', alignItems: 'stretch', gap: sp(2) },
   saveBarStatus: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  saveBarStatusCompact: { flex: 0, width: '100%', minWidth: 0 },
   saveDot: { width: 8, height: 8, borderRadius: 4 },
   saveBarText: { fontFamily: 'InterBody', fontSize: 12.5, fontWeight: '600', color: C.inkSoft, flexShrink: 1 },
   saveBtn: {
@@ -2154,6 +2164,7 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     paddingHorizontal: 20,
     minWidth: 150,
   },
+  saveBtnCompact: { width: '100%', minWidth: 0 },
   saveBtnDisabled: { opacity: 0.45 },
 
   // Pickers

@@ -30,6 +30,7 @@ import Toast from '../components/Toast';
 import Constants from 'expo-constants';
 import paterosBoundary from '../constants/pateros-boundary.json';
 import { SENIOR_CATEGORIES, SENIOR_ILLNESSES } from '../data/seniorCategories';
+import { fetchUnreadCount } from '../services/chatApi';
 
 // ---------------------------------------------------------------------------
 // Design tokens
@@ -986,6 +987,7 @@ export default function AdminDashboard() {
   const [emergencyAlertsLoaded, setEmergencyAlertsLoaded] = useState(false);
   const [emergencyAlertError, setEmergencyAlertError] = useState('');
   const [refreshing, setRefreshing]     = useState(false);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [psaPopulation, setPsaPopulation] = useState<PsaPopulation | null>(null);
   const [psaError, setPsaError] = useState('');
   const [lastSynced, setLastSynced]     = useState<Date | null>(null);
@@ -1010,6 +1012,22 @@ export default function AdminDashboard() {
   const [toast, setToast] = useState({ visible: false, message: '', type: 'success' as 'success' | 'error' });
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') =>
     setToast({ visible: true, message, type }), []);
+
+  useEffect(() => {
+    if (isSuperAdmin || !sessionToken) {
+      setChatUnreadCount(0);
+      return;
+    }
+    let active = true;
+    const refreshUnread = () => {
+      void fetchUnreadCount(sessionToken).then((count) => {
+        if (active) setChatUnreadCount(count);
+      });
+    };
+    refreshUnread();
+    const timer = setInterval(refreshUnread, 15000);
+    return () => { active = false; clearInterval(timer); };
+  }, [isSuperAdmin, sessionToken]);
 
   const refreshEmergencyAlerts = useCallback(async (signal: AbortSignal) => {
     if (!['osca admin', 'med admin'].includes(user?.role?.trim().toLowerCase() || '') || !user?.token) return;
@@ -1424,7 +1442,12 @@ export default function AdminDashboard() {
                 accessibilityRole="button"
                 accessibilityLabel="Open live chat"
               >
-                <Ionicons name="chatbubbles-outline" size={19} color={C.white} />
+                <View style={s.chatActionIcon}>
+                  <Ionicons name="chatbubbles-outline" size={19} color={C.white} />
+                  {chatUnreadCount > 0 && <View style={s.chatUnreadBadge}>
+                    <Text style={s.chatUnreadBadgeText}>{chatUnreadCount > 99 ? '99+' : chatUnreadCount}</Text>
+                  </View>}
+                </View>
               </Pressable>
             )}
             <Pressable
@@ -1563,7 +1586,7 @@ export default function AdminDashboard() {
               </Text>
               <Ionicons name="arrow-forward" size={17} color={C.white} />
             </Pressable>
-            {emergencyAlertError && (
+            {Boolean(emergencyAlertError) && (
               <Pressable
                 accessibilityRole="button"
                 onPress={() => {
@@ -2392,6 +2415,9 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center', justifyContent: 'center',
   },
+  chatActionIcon: { position: 'relative' },
+  chatUnreadBadge: { position: 'absolute', top: -12, right: -16, minWidth: 18, height: 18, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#C62828', borderWidth: 1, borderColor: '#FFFFFF' },
+  chatUnreadBadgeText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800', lineHeight: 13 },
   superWelcome: {
     borderRadius: 0, padding: 18, marginBottom: 0,
     overflow: 'hidden', backgroundColor: C.primaryDark,

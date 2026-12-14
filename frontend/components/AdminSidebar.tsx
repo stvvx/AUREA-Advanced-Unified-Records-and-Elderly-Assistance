@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
+import { fetchUnreadCount } from '../services/chatApi';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
@@ -91,11 +92,27 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
   const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
   const [medicalPendingCounts, setMedicalPendingCounts] = useState<Record<string, number>>({});
   const [verificationPendingCount, setVerificationPendingCount] = useState<number | null>(null);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const hasActiveService = serviceItems.some((item) => item.key === active);
   const servicesOpen = hasActiveService || servicesExpanded;
   useEffect(() => subscribeAccountVerificationCount(setVerificationPendingCount), []);
+  useEffect(() => {
+    if (superAdmin || medicalRole || !user?.token) {
+      setChatUnreadCount(0);
+      return;
+    }
+    let activeRequest = true;
+    const refreshUnread = () => {
+      void fetchUnreadCount(user.token!).then((count) => {
+        if (activeRequest) setChatUnreadCount(count);
+      });
+    };
+    refreshUnread();
+    const timer = setInterval(refreshUnread, 15000);
+    return () => { activeRequest = false; clearInterval(timer); };
+  }, [superAdmin, medicalRole, user?.token, active]);
   useEffect(() => {
     if (superAdmin || !user?.token) return;
     const controller = new AbortController();
@@ -317,9 +334,11 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
       <ScrollView contentContainerStyle={styles.nav} showsVerticalScrollIndicator={false}>
         {items.map((item) => {
           const selected = active === item.key || (!active && item.key === 'Home');
-          const pendingCount = medicalAdmin
+          const pendingCount = item.key === 'chat' ? chatUnreadCount : medicalAdmin
             ? medicalPendingCounts[item.key]
             : item.key === 'verification' ? verificationPendingCount ?? undefined : undefined;
+          const showPendingCount = pendingCount !== undefined && (item.key !== 'chat' || pendingCount > 0);
+          const badgeCount = pendingCount ?? 0;
           return (
             <React.Fragment key={item.key}>
               <Pressable
@@ -329,8 +348,8 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
                 accessibilityState={{ selected }}
                 style={({ pressed }) => [styles.navItem, compact && styles.navItemCompact, selected && styles.navItemActive, pressed && styles.pressed]}
               >
-                {pendingCount !== undefined && <View style={[styles.pendingCount, compact && styles.pendingCountCompact, pendingCount > 0 && styles.pendingCountPending, selected && pendingCount === 0 && styles.pendingCountActive]}>
-                  <NativeText style={[styles.pendingCountText, ((pendingCount ?? 0) > 0 || selected) && styles.pendingCountTextActive]}>{pendingCount ?? 0}</NativeText>
+                {showPendingCount && <View style={[styles.pendingCount, compact && styles.pendingCountCompact, badgeCount > 0 && styles.pendingCountPending, selected && badgeCount === 0 && styles.pendingCountActive]}>
+                  <NativeText style={[styles.pendingCountText, (badgeCount > 0 || selected) && styles.pendingCountTextActive]}>{badgeCount > 99 ? '99+' : badgeCount}</NativeText>
                 </View>}
                 <Ionicons name={item.icon as any} size={18} color={selected ? '#FFFFFF' : theme.soft} />
                 {!compact && <NativeText style={[styles.navText, selected && styles.navTextActive, dark && !selected && { color: theme.soft }]} numberOfLines={1}>{item.label}</NativeText>}

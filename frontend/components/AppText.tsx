@@ -65,12 +65,14 @@ export const Text = forwardRef<React.ComponentRef<typeof NativeText>, TextProps>
   );
 });
 
-export const TextInput = forwardRef<React.ComponentRef<typeof NativeTextInput>, TextInputProps>(function TextInput(
-  { style, placeholderTextColor, ...props }, ref,
+type AppTextInputProps = TextInputProps & { forceLight?: boolean };
+
+export const TextInput = forwardRef<React.ComponentRef<typeof NativeTextInput>, AppTextInputProps>(function TextInput(
+  { style, placeholderTextColor, forceLight = false, ...props }, ref,
 ) {
   const scale = useAppFontScale();
   const { colorScheme, language } = useSettings();
-  const themedStyle = colorScheme === 'dark'
+  const themedStyle = colorScheme === 'dark' && !forceLight
     ? [style, {
         color: DARK_SURFACES.ink,
         backgroundColor: DARK_SURFACES.card,
@@ -84,7 +86,7 @@ export const TextInput = forwardRef<React.ComponentRef<typeof NativeTextInput>, 
       placeholder={props.placeholder ? translateText(props.placeholder, language) : props.placeholder}
       accessibilityLabel={props.accessibilityLabel ? translateText(props.accessibilityLabel, language) : undefined}
       accessibilityHint={props.accessibilityHint ? translateText(props.accessibilityHint, language) : undefined}
-      placeholderTextColor={colorScheme === 'dark' ? DARK_SURFACES.inkFaint : placeholderTextColor}
+      placeholderTextColor={colorScheme === 'dark' && !forceLight ? DARK_SURFACES.inkFaint : placeholderTextColor}
       style={scaledStyle(themedStyle, scale, 14)}
     />
   );

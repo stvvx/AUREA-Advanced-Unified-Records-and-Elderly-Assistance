@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,6 +7,7 @@ import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
+import DateTimePicker from '@react-native-community/datetimepicker';
 
 type CheckupRecord = {
   id: string;
@@ -35,6 +36,17 @@ function formatDate(value?: string | null) {
   });
 }
 
+function localDateValue(value?: string | null) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function dateInputValue(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 export default function AdminCheckupRecords() {
   const { width } = useWindowDimensions();
   const compact = width < 720;
@@ -45,6 +57,10 @@ export default function AdminCheckupRecords() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('All');
+  const [dateKind, setDateKind] = useState<'appointment' | 'requested'>('appointment');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateUntil, setDateUntil] = useState('');
+  const [datePickerFor, setDatePickerFor] = useState<'from' | 'until' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
@@ -80,10 +96,16 @@ export default function AdminCheckupRecords() {
 
   const filteredRecords = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return records.filter((record) => (status === 'All' || record.status === status)
-      && (!q || [record.name, record.center, record.reason, record.findings, record.status]
-        .some((value) => String(value || '').toLowerCase().includes(q))));
-  }, [records, query, status]);
+    return records.filter((record) => {
+      if (status !== 'All' && record.status !== status) return false;
+      if (q && ![record.name, record.center, record.reason, record.findings, record.status]
+        .some((value) => String(value || '').toLowerCase().includes(q))) return false;
+      const recordDate = localDateValue(dateKind === 'appointment' ? record.scheduled_at : record.created_at);
+      if (dateFrom && (!recordDate || recordDate < dateFrom)) return false;
+      if (dateUntil && (!recordDate || recordDate > dateUntil)) return false;
+      return true;
+    });
+  }, [records, query, status, dateKind, dateFrom, dateUntil]);
 
   return (
     <SafeAreaView style={s.page} edges={['top']}>
@@ -121,6 +143,49 @@ export default function AdminCheckupRecords() {
             {!!query && <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search"><Ionicons name="close-circle" size={20} color="#8A9A90" /></Pressable>}
           </View>
 
+          <View style={s.dateFilterBox}>
+            <View style={s.dateFilterHeader}>
+              <Text style={s.dateFilterTitle}>Filter by date</Text>
+              <View style={s.dateKindSwitch}>
+                {([['appointment', 'Appointment'], ['requested', 'Requested']] as const).map(([key, label]) => (
+                  <Pressable key={key} onPress={() => setDateKind(key)} accessibilityRole="button" accessibilityState={{ selected: dateKind === key }} style={[s.dateKindOption, dateKind === key && s.dateKindOptionActive]}>
+                    <Text style={[s.dateKindText, dateKind === key && s.dateKindTextActive]}>{label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+            <View style={s.dateRangeRow}>
+              {([
+                { key: 'from' as const, label: 'From', value: dateFrom, onChange: setDateFrom },
+                { key: 'until' as const, label: 'Until', value: dateUntil, onChange: setDateUntil },
+              ]).map((filter) => <View key={filter.key} style={s.dateRangeField}>
+                <Text style={s.dateRangeLabel}>{filter.label}</Text>
+                {Platform.OS === 'web' ? React.createElement('input', {
+                  type: 'date', value: filter.value,
+                  onChange: (event: { target: { value: string } }) => filter.onChange(event.target.value),
+                  'aria-label': `${filter.label} date`,
+                  style: { boxSizing: 'border-box', width: '100%', minHeight: 42, padding: 9, border: '1px solid #DCE7D8', borderRadius: 10, backgroundColor: '#FFFFFF', color: '#13201A', fontSize: 13 },
+                }) : <Pressable onPress={() => setDatePickerFor(filter.key)} style={s.dateRangeButton} accessibilityRole="button" accessibilityLabel={`${filter.label} date${filter.value ? ` ${filter.value}` : ''}`}>
+                  <Text style={[s.dateRangeValue, !filter.value && s.dateRangePlaceholder]}>{filter.value || 'Select date'}</Text>
+                  <Ionicons name="calendar-outline" size={17} color="#1F5C3E" />
+                </Pressable>}
+              </View>)}
+              {(!!dateFrom || !!dateUntil) && <Pressable onPress={() => { setDateFrom(''); setDateUntil(''); }} style={s.dateClearButton} accessibilityRole="button"><Text style={s.dateClearText}>Clear dates</Text></Pressable>}
+            </View>
+            {Platform.OS !== 'web' && datePickerFor && <View style={s.datePicker}>
+              <DateTimePicker
+                value={(() => { const value = datePickerFor === 'from' ? dateFrom : dateUntil; return value ? new Date(`${value}T12:00:00`) : new Date(); })()}
+                mode="date" display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                onChange={(event, selectedDate) => {
+                  if (event.type === 'dismissed') { setDatePickerFor(null); return; }
+                  if (selectedDate) (datePickerFor === 'from' ? setDateFrom : setDateUntil)(dateInputValue(selectedDate));
+                  if (Platform.OS !== 'ios') setDatePickerFor(null);
+                }}
+              />
+              {Platform.OS === 'ios' && <Pressable onPress={() => setDatePickerFor(null)} style={s.dateDone}><Text style={s.dateDoneText}>Done</Text></Pressable>}
+            </View>}
+          </View>
+
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filters}>
             {STATUS_FILTERS.map((item) => <Pressable key={item} onPress={() => setStatus(item)} accessibilityRole="button" accessibilityState={{ selected: status === item }} style={[s.filter, status === item && s.filterActive]}>
               <Text style={[s.filterText, status === item && s.filterTextActive]}>{item}</Text>
@@ -131,7 +196,7 @@ export default function AdminCheckupRecords() {
           <View style={s.listMeta}><Text style={s.listCount}>Showing {filteredRecords.length} of {records.length} records</Text></View>
           {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={20} color="#B3432E" /><Text style={s.errorText}>{error}</Text><Pressable onPress={() => void load()}><Text style={s.retry}>Retry</Text></Pressable></View>}
           {loading ? <CenteredLoading message="Loading check-up records…" />
-            : filteredRecords.length === 0 ? <View style={s.state}><Ionicons name="file-tray-outline" size={32} color="#1F5C3E" /><Text style={s.stateTitle}>{query || status !== 'All' ? 'No matching records' : 'No check-up records yet'}</Text><Text style={s.stateText}>Appointment records and their latest status will appear here.</Text></View>
+            : filteredRecords.length === 0 ? <View style={s.state}><Ionicons name="file-tray-outline" size={32} color="#1F5C3E" /><Text style={s.stateTitle}>{query || status !== 'All' || dateFrom || dateUntil ? 'No matching records' : 'No check-up records yet'}</Text><Text style={s.stateText}>Appointment records and their latest status will appear here.</Text></View>
               : filteredRecords.map((record) => {
                 const tone = tones[record.status] ?? tones.Pending;
                 return <View key={record.id} style={s.recordCard}>
@@ -184,6 +249,25 @@ const s = StyleSheet.create({
   summaryValue: { color: '#13201A', fontSize: 30, fontWeight: '800' },
   searchBox: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 17, borderRadius: 15, borderWidth: 1, borderColor: '#E1E9DD', backgroundColor: '#FFFFFF' },
   searchInput: { flex: 1, minWidth: 0, paddingVertical: 14, color: '#13201A', fontSize: 15, outlineStyle: 'none' as any },
+  dateFilterBox: { gap: 10, padding: 13, borderRadius: 14, borderWidth: 1, borderColor: '#E1E9DD', backgroundColor: '#FFFFFF' },
+  dateFilterHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  dateFilterTitle: { color: '#263A2E', fontSize: 13, fontWeight: '800' },
+  dateKindSwitch: { flexDirection: 'row', gap: 6 },
+  dateKindOption: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: '#DCE7D8', backgroundColor: '#FFFFFF' },
+  dateKindOptionActive: { backgroundColor: '#0F3323', borderColor: '#0F3323' },
+  dateKindText: { color: '#41564A', fontSize: 11, fontWeight: '700' },
+  dateKindTextActive: { color: '#FFFFFF' },
+  dateRangeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 },
+  dateRangeField: { flex: 1, minWidth: 145, gap: 5 },
+  dateRangeLabel: { color: '#5B6E62', fontSize: 11, fontWeight: '700' },
+  dateRangeButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 10, borderWidth: 1, borderColor: '#DCE7D8', borderRadius: 10, backgroundColor: '#FFFFFF' },
+  dateRangeValue: { color: '#13201A', fontSize: 13 },
+  dateRangePlaceholder: { color: '#7E9486' },
+  dateClearButton: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 7 },
+  dateClearText: { color: '#1F5C3E', fontSize: 12, fontWeight: '700' },
+  datePicker: { alignItems: 'center', padding: 8, borderWidth: 1, borderColor: '#E1E9DD', borderRadius: 12 },
+  dateDone: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9, backgroundColor: '#1F5C3E' },
+  dateDoneText: { color: '#FFFFFF', fontWeight: '700' },
   filters: { flexDirection: 'row', gap: 9, paddingVertical: 2 },
   filter: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, borderRadius: 999, borderWidth: 1, borderColor: '#DCE7D8', backgroundColor: '#FFFFFF' },
   filterActive: { backgroundColor: '#0F3323', borderColor: '#0F3323' },

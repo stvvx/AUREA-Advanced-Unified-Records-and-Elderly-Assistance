@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -8,6 +8,7 @@ import CenteredLoading from '../components/CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 import { publishAccountVerificationCount } from '../lib/accountVerificationCount';
+import DateTimePicker from '@react-native-community/datetimepicker';
 
 type Account = {
   id: number | string;
@@ -53,6 +54,21 @@ function formatDateTime(value?: string | null) {
   return new Intl.DateTimeFormat('en-PH', {
     timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short',
   }).format(date);
+}
+
+function accountActivityDate(account: Account) {
+  return account.isVerified ? account.verifiedAt || account.createdAt : account.createdAt;
+}
+
+function localDateValue(value?: string | null) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function dateInputValue(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 function waitingDuration(value?: string) {
@@ -101,6 +117,11 @@ export default function AccountVerificationScreen() {
   const [confirmationTarget, setConfirmationTarget] = useState<Account | null>(null);
   const [infoTarget, setInfoTarget] = useState<Account | null>(null);
   const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Pending' | 'Verified'>('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateUntil, setDateUntil] = useState('');
+  const [datePickerFor, setDatePickerFor] = useState<'from' | 'until' | null>(null);
+  const [dateSort, setDateSort] = useState<'newest' | 'oldest'>('newest');
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -129,10 +150,21 @@ export default function AccountVerificationScreen() {
   const pending = useMemo(() => accounts.filter(account => !account.isVerified).length, [accounts]);
   const filteredAccounts = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
-    if (!term) return accounts;
-    return accounts.filter(account => [fullName(account), account.address, account.addressSpecification]
-      .some(value => String(value || '').toLocaleLowerCase().includes(term)));
-  }, [accounts, query]);
+    return accounts.filter(account => {
+      if (statusFilter === 'Pending' && account.isVerified) return false;
+      if (statusFilter === 'Verified' && !account.isVerified) return false;
+      if (term && ![fullName(account), account.address, account.addressSpecification]
+        .some(value => String(value || '').toLocaleLowerCase().includes(term))) return false;
+      const date = localDateValue(accountActivityDate(account));
+      if (dateFrom && (!date || date < dateFrom)) return false;
+      if (dateUntil && (!date || date > dateUntil)) return false;
+      return true;
+    }).sort((left, right) => {
+      const leftTime = Date.parse(accountActivityDate(left) || '') || 0;
+      const rightTime = Date.parse(accountActivityDate(right) || '') || 0;
+      return dateSort === 'newest' ? rightTime - leftTime : leftTime - rightTime;
+    });
+  }, [accounts, query, statusFilter, dateFrom, dateUntil, dateSort]);
 
   const updateVerification = async (account: Account) => {
     if (!user?.token || busyId) return;
@@ -182,7 +214,7 @@ export default function AccountVerificationScreen() {
 
         <View style={s.search}>
           <Ionicons name="search" size={19} color={C.muted} />
-          <TextInput value={query} onChangeText={setQuery} style={s.searchInput}
+          <TextInput forceLight value={query} onChangeText={setQuery} style={s.searchInput}
             placeholder="Search name or address" placeholderTextColor="#839389"
             accessibilityLabel="Search accounts by name or address" autoCapitalize="none" autoCorrect={false} />
           {!!query && <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search" hitSlop={8}>
@@ -190,10 +222,65 @@ export default function AccountVerificationScreen() {
           </Pressable>}
         </View>
 
+        <View style={s.statusFilters}>
+          {(['All', 'Pending', 'Verified'] as const).map((item) => {
+            const count = item === 'All' ? accounts.length
+              : item === 'Pending' ? pending : accounts.length - pending;
+            return <Pressable key={item} onPress={() => setStatusFilter(item)} accessibilityRole="button" accessibilityState={{ selected: statusFilter === item }} style={[s.statusFilter, statusFilter === item && s.statusFilterActive]}>
+              <Text style={[s.statusFilterText, statusFilter === item && s.statusFilterTextActive]}>{item}</Text>
+              <Text style={[s.statusFilterCount, statusFilter === item && s.statusFilterTextActive]}>{count}</Text>
+            </Pressable>;
+          })}
+        </View>
+
+        <View style={s.dateFilters}>
+          <Text style={s.dateFilterTitle}>Filter by date</Text>
+          <View style={s.dateRangeRow}>
+            {([
+              { key: 'from' as const, label: 'From', value: dateFrom, onChange: setDateFrom },
+              { key: 'until' as const, label: 'Until', value: dateUntil, onChange: setDateUntil },
+            ]).map((filter) => <View key={filter.key} style={s.dateRangeField}>
+              <Text style={s.dateRangeLabel}>{filter.label}</Text>
+              {Platform.OS === 'web' ? React.createElement('input', {
+                type: 'date', value: filter.value,
+                onChange: (event: { target: { value: string } }) => filter.onChange(event.target.value),
+                'aria-label': `${filter.label} date`,
+                style: { boxSizing: 'border-box', width: '100%', minHeight: 42, padding: 9, border: `1px solid ${C.line}`, borderRadius: 10, backgroundColor: C.surface, color: C.ink, fontSize: 13 },
+              }) : <Pressable onPress={() => setDatePickerFor(filter.key)} style={s.dateRangeButton} accessibilityRole="button" accessibilityLabel={`${filter.label} date${filter.value ? ` ${filter.value}` : ''}`}>
+                <Text style={[s.dateRangeValue, !filter.value && s.dateRangePlaceholder]}>{filter.value || 'Select date'}</Text>
+                <Ionicons name="calendar-outline" size={17} color={C.brand} />
+              </Pressable>}
+            </View>)}
+            {(!!dateFrom || !!dateUntil) && <Pressable onPress={() => { setDateFrom(''); setDateUntil(''); }} style={s.dateClear} accessibilityRole="button"><Text style={s.dateClearText}>Clear dates</Text></Pressable>}
+          </View>
+          <View style={s.sortRow}>
+            <Text style={s.sortLabel}>Sort by date</Text>
+            <View style={s.sortOptions}>
+              {([{ value: 'newest', label: 'Newest first' }, { value: 'oldest', label: 'Oldest first' }] as const).map((option) => (
+                <Pressable key={option.value} onPress={() => setDateSort(option.value)} accessibilityRole="button" accessibilityState={{ selected: dateSort === option.value }} style={[s.sortOption, dateSort === option.value && s.sortOptionActive]}>
+                  <Text style={[s.sortOptionText, dateSort === option.value && s.sortOptionTextActive]}>{option.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+          {Platform.OS !== 'web' && datePickerFor && <View style={s.datePicker}>
+            <DateTimePicker
+              value={(() => { const value = datePickerFor === 'from' ? dateFrom : dateUntil; return value ? new Date(`${value}T12:00:00`) : new Date(); })()}
+              mode="date" display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+              onChange={(event, selectedDate) => {
+                if (event.type === 'dismissed') { setDatePickerFor(null); return; }
+                if (selectedDate) (datePickerFor === 'from' ? setDateFrom : setDateUntil)(dateInputValue(selectedDate));
+                if (Platform.OS !== 'ios') setDatePickerFor(null);
+              }}
+            />
+            {Platform.OS === 'ios' && <Pressable onPress={() => setDatePickerFor(null)} style={s.dateDone}><Text style={s.dateDoneText}>Done</Text></Pressable>}
+          </View>}
+        </View>
+
         {!!error && <View style={s.error}><Ionicons name="alert-circle" size={19} color={C.danger} /><Text style={s.errorText}>{error}</Text></View>}
 
         {loading ? <CenteredLoading message="Loading accounts…" color={C.brand} />
-          : filteredAccounts.length === 0 ? <View style={s.state}><Ionicons name={query ? 'search-outline' : 'people-outline'} size={34} color={C.muted} /><Text style={s.stateTitle}>{query ? 'No matching accounts' : 'No senior accounts found'}</Text><Text style={s.stateText}>{query ? 'Try another name or address, or clear the search.' : 'Registered senior citizens aged 60 and above will appear here.'}</Text>{!!query && <Pressable onPress={() => setQuery('')} style={s.clearSearchButton}><Text style={s.clearSearchText}>Clear search</Text></Pressable>}</View>
+          : filteredAccounts.length === 0 ? <View style={s.state}><Ionicons name={query || dateFrom || dateUntil || statusFilter !== 'All' ? 'search-outline' : 'people-outline'} size={34} color={C.muted} /><Text style={s.stateTitle}>{query || dateFrom || dateUntil || statusFilter !== 'All' ? 'No matching accounts' : 'No senior accounts found'}</Text><Text style={s.stateText}>{query || dateFrom || dateUntil || statusFilter !== 'All' ? 'Try changing or clearing your search, status, or date filters.' : 'Registered senior citizens aged 60 and above will appear here.'}</Text>{!!query && <Pressable onPress={() => setQuery('')} style={s.clearSearchButton}><Text style={s.clearSearchText}>Clear search</Text></Pressable>}</View>
           : filteredAccounts.map(account => {
             const verified = Boolean(account.isVerified);
             const busy = busyId === String(account.id);
@@ -205,7 +292,6 @@ export default function AccountVerificationScreen() {
                   <Text style={s.name}>{fullName(account)}</Text>
                   <View style={s.addressRow}><Ionicons name="location-outline" size={16} color={C.muted} /><Text style={s.address}>{address}</Text></View>
                   <Text style={[s.status, { color: verified ? C.brand : C.amber }]}>{verified ? 'Verified by OSCA' : 'Pending verification'}</Text>
-                  {!!formatDateTime(account.createdAt) && <Text style={s.dateMeta}>Account created {formatDateTime(account.createdAt)}</Text>}
                   {verified
                     ? !!formatDateTime(account.verifiedAt) && <Text style={s.dateMeta}>Verified {formatDateTime(account.verifiedAt)}</Text>
                     : !!formatDateTime(account.createdAt) && <Text style={s.dateMeta}>Awaiting since {formatDateTime(account.createdAt)} · {waitingDuration(account.createdAt)}</Text>}
@@ -315,6 +401,32 @@ const s = StyleSheet.create({
   count: { color: C.amber, fontSize: 26, fontWeight: '800' },
   search: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, borderRadius: 16, backgroundColor: C.surface, borderWidth: 1, borderColor: C.line },
   searchInput: { flex: 1, minWidth: 0, paddingVertical: 13, color: C.ink, fontSize: 15 },
+  statusFilters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  statusFilter: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: C.line, backgroundColor: C.surface },
+  statusFilterActive: { borderColor: C.brandDark, backgroundColor: C.brandDark },
+  statusFilterText: { color: C.muted, fontSize: 12, fontWeight: '700' },
+  statusFilterCount: { color: C.muted, fontSize: 11, fontWeight: '800' },
+  statusFilterTextActive: { color: '#FFFFFF' },
+  dateFilters: { gap: 10, padding: 14, borderRadius: 16, backgroundColor: C.surface, borderWidth: 1, borderColor: C.line },
+  dateFilterTitle: { color: C.ink, fontSize: 13, fontWeight: '800' },
+  dateRangeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 },
+  dateRangeField: { flex: 1, minWidth: 145, gap: 5 },
+  dateRangeLabel: { color: C.muted, fontSize: 11, fontWeight: '700' },
+  dateRangeButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 10, borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: C.surface },
+  dateRangeValue: { color: C.ink, fontSize: 13 },
+  dateRangePlaceholder: { color: '#839389' },
+  dateClear: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 7 },
+  dateClearText: { color: C.brand, fontSize: 12, fontWeight: '700' },
+  sortRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 9, borderTopWidth: 1, borderTopColor: C.line },
+  sortLabel: { color: C.muted, fontSize: 12, fontWeight: '700' },
+  sortOptions: { flexDirection: 'row', gap: 7 },
+  sortOption: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 11, borderWidth: 1, borderColor: C.line, borderRadius: 999, backgroundColor: C.surface },
+  sortOptionActive: { borderColor: C.brandDark, backgroundColor: C.brandDark },
+  sortOptionText: { color: C.muted, fontSize: 11, fontWeight: '700' },
+  sortOptionTextActive: { color: '#FFFFFF' },
+  datePicker: { alignItems: 'center', padding: 8, borderWidth: 1, borderColor: C.line, borderRadius: 12 },
+  dateDone: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 9, backgroundColor: C.brand },
+  dateDoneText: { color: '#FFFFFF', fontWeight: '700' },
   card: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 16, borderRadius: 17, backgroundColor: C.surface, borderWidth: 1, borderColor: C.line },
   cardActions: { alignItems: 'stretch', gap: 7 }, infoButton: { minWidth: 92, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: C.brand },
   infoButtonText: { color: C.brand, fontSize: 12, fontWeight: '800' },

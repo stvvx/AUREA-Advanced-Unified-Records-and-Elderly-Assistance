@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
@@ -36,6 +36,32 @@ function dateBoundary(value: string, endOfDay: boolean) {
   return date.toISOString();
 }
 
+function cropImageDataUrl(dataUrl: string, zoom: number, x: number, y: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const image = new window.Image();
+    image.onload = () => {
+      const targetAspect = 16 / 9;
+      let cropWidth = image.naturalWidth;
+      let cropHeight = image.naturalHeight;
+      if (cropWidth / cropHeight > targetAspect) cropWidth = cropHeight * targetAspect;
+      else cropHeight = cropWidth / targetAspect;
+      cropWidth /= zoom;
+      cropHeight /= zoom;
+      const left = (image.naturalWidth - cropWidth) * (x / 100);
+      const top = (image.naturalHeight - cropHeight) * (y / 100);
+      const canvas = document.createElement('canvas');
+      canvas.width = 1200;
+      canvas.height = 675;
+      const context = canvas.getContext('2d');
+      if (!context) return reject(new Error('Could not prepare the announcement image.'));
+      context.drawImage(image, left, top, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.82));
+    };
+    image.onerror = () => reject(new Error('Could not read the selected image.'));
+    image.src = dataUrl;
+  });
+}
+
 function apiBase() {
   const env = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (env) return env;
@@ -58,10 +84,18 @@ export default function AdminAnnouncements() {
   const canManage = user?.role?.trim().toLowerCase() === 'osca admin';
   const token = user?.token;
   const [items, setItems] = useState<Announcement[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [createdFrom, setCreatedFrom] = useState('');
+  const [createdUntil, setCreatedUntil] = useState('');
+  const [dateSort, setDateSort] = useState<'newest' | 'oldest'>('newest');
+  const [filterDatePickerFor, setFilterDatePickerFor] = useState<'from' | 'until' | null>(null);
   const [editing, setEditing] = useState<Announcement | null>(null);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [imageUrl, setImageUrl] = useState('');
+  const [imageZoom, setImageZoom] = useState(1);
+  const [imageX, setImageX] = useState(50);
+  const [imageY, setImageY] = useState(50);
   const [activeFrom, setActiveFrom] = useState('');
   const [activeUntil, setActiveUntil] = useState('');
   const [datePickerFor, setDatePickerFor] = useState<'from' | 'until' | null>(null);
@@ -73,6 +107,22 @@ export default function AdminAnnouncements() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const deleteInFlight = React.useRef(false);
+
+  const filteredItems = useMemo(() => {
+    const term = searchQuery.trim().toLocaleLowerCase();
+    return items.filter((item) => {
+      const createdDate = localDateValue(item.created_at);
+      if (createdFrom && (!createdDate || createdDate < createdFrom)) return false;
+      if (createdUntil && (!createdDate || createdDate > createdUntil)) return false;
+      if (!term) return true;
+      const author = [item.users?.first_name, item.users?.last_name].filter(Boolean).join(' ');
+      return [item.title, item.body, author].some((value) => String(value || '').toLocaleLowerCase().includes(term));
+    }).sort((left, right) => {
+      const leftTime = Date.parse(left.created_at || '') || 0;
+      const rightTime = Date.parse(right.created_at || '') || 0;
+      return dateSort === 'newest' ? rightTime - leftTime : leftTime - rightTime;
+    });
+  }, [items, searchQuery, createdFrom, createdUntil, dateSort]);
 
   const load = useCallback(async () => {
     if (!canManage || !token) return;
@@ -99,6 +149,9 @@ export default function AdminAnnouncements() {
     setTitle(item?.title || '');
     setBody(item?.body || '');
     setImageUrl(item?.image_url || '');
+    setImageZoom(1);
+    setImageX(50);
+    setImageY(50);
     setActiveFrom(localDateValue(item?.active_from));
     setActiveUntil(localDateValue(item?.active_until));
     setDatePickerFor(null);
@@ -110,6 +163,9 @@ export default function AdminAnnouncements() {
     setTitle('');
     setBody('');
     setImageUrl('');
+    setImageZoom(1);
+    setImageX(50);
+    setImageY(50);
     setActiveFrom('');
     setActiveUntil('');
     setDatePickerFor(null);
@@ -137,12 +193,17 @@ export default function AdminAnnouncements() {
     }
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
+      allowsEditing: Platform.OS !== 'web',
+      aspect: [16, 9],
       quality: 0.7,
       base64: true,
     });
     const asset = result.canceled ? undefined : result.assets[0];
     if (asset?.base64) {
-      setImageUrl(`data:image/jpeg;base64,${asset.base64}`);
+      setImageUrl(`data:${asset.mimeType || 'image/jpeg'};base64,${asset.base64}`);
+      setImageZoom(1);
+      setImageX(50);
+      setImageY(50);
     }
   };
 
@@ -159,20 +220,24 @@ export default function AdminAnnouncements() {
     setSaveError('');
     setSaving(true);
     try {
+      const finalImageUrl = Platform.OS === 'web' && imageUrl
+        ? await cropImageDataUrl(imageUrl, imageZoom, imageX, imageY)
+        : imageUrl;
       const data = await request(editing ? `/api/announcements/${editing.id}` : '/api/announcements', user.token, {
         method: editing ? 'PATCH' : 'POST',
         body: JSON.stringify({
           title: title.trim(),
           body: body.trim(),
-          image_url: imageUrl || null,
+          image_url: finalImageUrl || null,
           published: true,
           active_from: dateBoundary(activeFrom, false),
           active_until: dateBoundary(activeUntil, true),
         }),
       });
+      if (finalImageUrl) setImageUrl(finalImageUrl);
       setItems((current) => editing
         ? current.map((item) => item.id === editing.id ? data.announcement : item)
-        : [data.announcement]);
+        : [data.announcement, ...current]);
       setEditing(null);
       setEditorOpen(false);
       setTitle('');
@@ -256,8 +321,64 @@ export default function AdminAnnouncements() {
       </View>
       <ScrollView contentContainerStyle={s.content}>
         <Pressable onPress={() => openEditor()} style={s.createButton}><Ionicons name="add" size={18} color="#FFF" /><Text style={s.createText}>New announcement</Text></Pressable>
-        <Text style={s.empty}>Publishing a new announcement deletes the previous announcement.</Text>
-        {loading ? <CenteredLoading message="Loading announcements…" color={COLORS.primary} /> : items.length === 0 ? <Text style={s.empty}>No announcements yet.</Text> : items.map((item) => (
+        <Text style={s.helper}>You can publish multiple announcements. Disable or delete an announcement when it is no longer needed.</Text>
+        <View style={s.filters}>
+          <View style={s.searchField}>
+            <Ionicons name="search" size={18} color={COLORS.faint} />
+            <TextInput forceLight value={searchQuery} onChangeText={setSearchQuery} style={s.searchInput}
+              placeholder="Search announcements" placeholderTextColor={COLORS.faint} accessibilityLabel="Search announcements" />
+            {!!searchQuery && <Pressable onPress={() => setSearchQuery('')} accessibilityRole="button" accessibilityLabel="Clear search">
+              <Ionicons name="close-circle" size={18} color={COLORS.faint} />
+            </Pressable>}
+          </View>
+          <View style={s.dateFilters}>
+            {([
+              { key: 'from' as const, label: 'Created from', value: createdFrom, onChange: setCreatedFrom },
+              { key: 'until' as const, label: 'Created until', value: createdUntil, onChange: setCreatedUntil },
+            ]).map((filter) => (
+              <View key={filter.key} style={s.filterDateField}>
+                <Text style={s.filterDateLabel}>{filter.label}</Text>
+                {Platform.OS === 'web' ? React.createElement('input', {
+                  type: 'date', value: filter.value,
+                  onChange: (event: { target: { value: string } }) => filter.onChange(event.target.value),
+                  'aria-label': filter.label,
+                  style: { boxSizing: 'border-box', width: '100%', minHeight: 42, padding: 9, border: '1px solid #E1EADF', borderRadius: 10, backgroundColor: '#FFF', color: COLORS.ink, fontSize: 13 },
+                }) : <Pressable style={s.filterDateButton} onPress={() => setFilterDatePickerFor(filter.key)} accessibilityRole="button" accessibilityLabel={`${filter.label}${filter.value ? ` ${filter.value}` : ''}`}>
+                  <Text style={[s.filterDateValue, !filter.value && s.filterDatePlaceholder]}>{filter.value || 'Select date'}</Text>
+                  <Ionicons name="calendar-outline" size={17} color={COLORS.primary} />
+                </Pressable>}
+              </View>
+            ))}
+            {(!!createdFrom || !!createdUntil) && <Pressable style={s.clearFilters} onPress={() => { setCreatedFrom(''); setCreatedUntil(''); }} accessibilityRole="button">
+              <Text style={s.clearFiltersText}>Clear dates</Text>
+            </Pressable>}
+          </View>
+          <View style={s.sortRow}>
+            <Text style={s.sortLabel}>Sort by created date</Text>
+            <View style={s.sortOptions}>
+              {([{ value: 'newest', label: 'Newest first' }, { value: 'oldest', label: 'Oldest first' }] as const).map((option) => (
+                <Pressable key={option.value} onPress={() => setDateSort(option.value)} accessibilityRole="button" accessibilityState={{ selected: dateSort === option.value }} style={[s.sortOption, dateSort === option.value && s.sortOptionActive]}>
+                  <Text style={[s.sortOptionText, dateSort === option.value && s.sortOptionTextActive]}>{option.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+          {Platform.OS !== 'web' && filterDatePickerFor && (
+            <View style={s.filterPicker}>
+              <DateTimePicker
+                value={(() => { const value = filterDatePickerFor === 'from' ? createdFrom : createdUntil; return value ? new Date(`${value}T12:00:00`) : new Date(); })()}
+                mode="date" display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                onChange={(event, selectedDate) => {
+                  if (event.type === 'dismissed') { setFilterDatePickerFor(null); return; }
+                  if (selectedDate) (filterDatePickerFor === 'from' ? setCreatedFrom : setCreatedUntil)(dateInputValue(selectedDate));
+                  if (Platform.OS !== 'ios') setFilterDatePickerFor(null);
+                }}
+              />
+              {Platform.OS === 'ios' && <Pressable onPress={() => setFilterDatePickerFor(null)} style={s.dateDone}><Text style={s.dateDoneText}>Done</Text></Pressable>}
+            </View>
+          )}
+        </View>
+        {loading ? <CenteredLoading message="Loading announcements…" color={COLORS.primary} /> : items.length === 0 ? <Text style={s.empty}>No announcements yet.</Text> : filteredItems.length === 0 ? <Text style={s.empty}>No announcements match these filters.</Text> : filteredItems.map((item) => (
           <View key={item.id} style={s.card}>
             {item.image_url ? <Image source={{ uri: item.image_url }} style={s.cardImage} resizeMode="cover" /> : null}
             <View style={s.cardTop}>
@@ -329,7 +450,30 @@ export default function AdminAnnouncements() {
               </View>
             )}
             <Pressable onPress={chooseImage} style={s.imageButton}><Ionicons name="image-outline" size={17} color={COLORS.primary} /><Text style={s.imageButtonText}>{imageUrl ? 'Change image' : 'Add image'}</Text></Pressable>
-            {imageUrl ? <Image source={{ uri: imageUrl }} style={s.preview} resizeMode="cover" /> : null}
+            {imageUrl && Platform.OS === 'web' ? (
+              <View style={s.cropPanel}>
+                <Text style={s.cropHint}>Adjust the 16:9 announcement image</Text>
+                <View style={s.cropFrame}>
+                  {React.createElement('img', {
+                    src: imageUrl,
+                    alt: 'Announcement image crop preview',
+                    style: { width: '100%', height: '100%', objectFit: 'cover', objectPosition: `${imageX}% ${imageY}%`, transform: `scale(${imageZoom})` },
+                  })}
+                </View>
+                <View style={s.cropControl}>
+                  <Text style={s.cropHint}>Zoom</Text>
+                  {React.createElement('input', { type: 'range', min: 1, max: 2.5, step: 0.05, value: imageZoom, onChange: (event: { target: { value: string } }) => setImageZoom(Number(event.target.value)), 'aria-label': 'Image zoom', style: { width: '100%' } })}
+                </View>
+                <View style={s.cropControl}>
+                  <Text style={s.cropHint}>Horizontal position</Text>
+                  {React.createElement('input', { type: 'range', min: 0, max: 100, value: imageX, onChange: (event: { target: { value: string } }) => setImageX(Number(event.target.value)), 'aria-label': 'Image horizontal position', style: { width: '100%' } })}
+                </View>
+                <View style={s.cropControl}>
+                  <Text style={s.cropHint}>Vertical position</Text>
+                  {React.createElement('input', { type: 'range', min: 0, max: 100, value: imageY, onChange: (event: { target: { value: string } }) => setImageY(Number(event.target.value)), 'aria-label': 'Image vertical position', style: { width: '100%' } })}
+                </View>
+              </View>
+            ) : imageUrl ? <Image source={{ uri: imageUrl }} style={s.preview} resizeMode="cover" /> : null}
             {saveError ? <Text accessibilityRole="alert" style={s.saveError}>{saveError}</Text> : null}
             <Pressable onPress={save} disabled={saving} style={s.save}>{saving ? <ActivityIndicator color="#FFF" /> : <Text style={s.saveText}>{editing ? 'Save changes' : 'Publish announcement'}</Text>}</Pressable>
           </View>
@@ -350,6 +494,25 @@ const s = StyleSheet.create({
   content: { padding: 22, gap: 12, width: '100%', maxWidth: 1480, alignSelf: 'center' },
   createButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, padding: 13, borderRadius: 13, backgroundColor: '#1F5C3E' },
   createText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
+  filters: { gap: 10, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: '#E1EADF', backgroundColor: '#FFF' },
+  searchField: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, borderWidth: 1, borderColor: '#E1EADF', borderRadius: 11, backgroundColor: '#FFF' },
+  searchInput: { flex: 1, minWidth: 0, paddingVertical: 9, color: COLORS.ink, fontSize: 14, backgroundColor: 'transparent' },
+  dateFilters: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 },
+  filterDateField: { flex: 1, minWidth: 145, gap: 5 },
+  filterDateLabel: { color: '#41564A', fontSize: 11, fontWeight: '700' },
+  filterDateButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6, paddingHorizontal: 10, borderWidth: 1, borderColor: '#E1EADF', borderRadius: 10, backgroundColor: '#FFF' },
+  filterDateValue: { color: COLORS.ink, fontSize: 13 },
+  filterDatePlaceholder: { color: COLORS.faint },
+  clearFilters: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 8 },
+  clearFiltersText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
+  sortRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 9, borderTopWidth: 1, borderTopColor: '#E8EEE6' },
+  sortLabel: { color: '#41564A', fontSize: 12, fontWeight: '700' },
+  sortOptions: { flexDirection: 'row', gap: 7 },
+  sortOption: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 11, borderWidth: 1, borderColor: '#E1EADF', borderRadius: 999, backgroundColor: '#FFFFFF' },
+  sortOptionActive: { borderColor: '#1F5C3E', backgroundColor: '#1F5C3E' },
+  sortOptionText: { color: '#41564A', fontSize: 11, fontWeight: '700' },
+  sortOptionTextActive: { color: '#FFFFFF' },
+  filterPicker: { alignItems: 'center', padding: 8, borderWidth: 1, borderColor: '#E1EADF', borderRadius: 12 },
   card: { padding: 16, borderRadius: 16, backgroundColor: '#FFF', gap: 10, borderWidth: 1, borderColor: '#E1EADF' },
   cardImage: { width: '100%', height: 150, borderRadius: 12 },
   cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
@@ -364,6 +527,7 @@ const s = StyleSheet.create({
   delete: { paddingHorizontal: 13, paddingVertical: 8, borderRadius: 10, backgroundColor: '#FDECEA' },
   deleteText: { color: '#B3432E', fontSize: 12, fontWeight: '700' },
   empty: { padding: 30, textAlign: 'center', color: '#41564A' },
+  helper: { paddingHorizontal: 10, paddingVertical: 6, textAlign: 'center', color: '#41564A', fontSize: 12 },
   backdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.4)' },
   modal: { width: '100%', maxWidth: 560, padding: 20, borderRadius: 20, backgroundColor: '#FFF', gap: 12 },
   modalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -384,6 +548,10 @@ const s = StyleSheet.create({
   imageButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, padding: 11, borderRadius: 12, borderWidth: 1, borderColor: '#BFD6C5' },
   imageButtonText: { color: '#1F5C3E', fontSize: 13, fontWeight: '700' },
   preview: { width: '100%', height: 130, borderRadius: 12 },
+  cropPanel: { gap: 9, padding: 12, borderWidth: 1, borderColor: '#E1EADF', borderRadius: 12, backgroundColor: '#F8FAF7' },
+  cropHint: { color: '#41564A', fontSize: 12, fontWeight: '600' },
+  cropFrame: { width: '100%', aspectRatio: 16 / 9, overflow: 'hidden', borderRadius: 10, backgroundColor: '#E8EEE6' },
+  cropControl: { gap: 3 },
   save: { padding: 13, borderRadius: 12, alignItems: 'center', backgroundColor: '#1F5C3E' },
   saveText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
 });

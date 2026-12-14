@@ -4097,14 +4097,16 @@ def announcements():
     if active_from and active_until and str(active_until) < str(active_from):
         return jsonify({"message": "The active until date must be after the active from date."}), 400
     try:
-        created = supabase_rest("POST", "rpc/replace_announcement", payload={
-            "p_title": title, "p_body": body, "p_image_url": image_url,
-            "p_published": published, "p_created_by": user["id"],
-        })
+        created = supabase_rest("POST", "announcements", payload={
+            "title": title,
+            "body": body,
+            "image_url": image_url,
+            "published": published,
+            "created_by": user["id"],
+            "active_from": active_from,
+            "active_until": active_until,
+        }, prefer_return=True)
         announcement = created[0] if isinstance(created, list) and created else created
-        if active_from or active_until:
-            supabase_rest("PATCH", "announcements", params={"id": f"eq.{announcement['id']}"},
-                          payload={"active_from": active_from, "active_until": active_until})
         if published:
             _queue_announcement_push(announcement)
         return jsonify({"announcement": announcement}), 201
