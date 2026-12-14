@@ -31,8 +31,11 @@ interface SpeechTopic {
   icon: keyof typeof Ionicons.glyphMap;
   title: string;
   desc: string;
+  englishTitle: string;
+  englishDesc: string;
   action: string | null;
   speechText: string;
+  englishSpeechText: string;
   emotion?: Emotion;
 }
 
@@ -45,63 +48,84 @@ const VOICE_TOPICS: SpeechTopic[] = [
     icon: 'card',
     title: 'Digital ID & QR Code',
     desc: 'Paliwanag at pagbukas ng inyong Senior ID',
+    englishTitle: 'Digital ID & QR Code',
+    englishDesc: 'View and open your senior ID',
     action: 'NAVIGATE_DIGITAL_ID',
     speechText:
       'Opo, Nanay at Tatay! Heto po ang inyong AUREA Digital Senior ID na may QR Code. Maaari niyo po itong ipakita sa mga botika, grocery, at kainan para sa inyong 20% discount at VAT exemption alinsunod sa batas.',
+    englishSpeechText: 'Here is your AUREA Digital Senior ID with a QR code. Show it at pharmacies, grocery stores, and restaurants to receive the applicable senior citizen discount and VAT exemption.',
     emotion: 'happy',
   },
   {
     icon: 'gift',
     title: 'Mga Benepisyo sa Pateros',
     desc: 'Lokal na ayuda, kaarawan cash gift, at allowance',
+    englishTitle: 'Pateros Benefits',
+    englishDesc: 'Local assistance, birthday cash gift, and allowance',
     action: 'NAVIGATE_BENEFITS',
     speechText:
       'Sa ating Bayang Pateros, ang bawat rehistradong Senior Citizen ay may natatanggap na Birthday Cash Gift mula sa pamahalaang bayan. Dadalhin ko po kayo sa Benefit Application para sa detalye ng inyong payout.',
+    englishSpeechText: 'Registered senior citizens in Pateros may receive a birthday cash gift from the municipal government. I can take you to the benefit application page for payout details.',
     emotion: 'excited',
   },
   {
     icon: 'megaphone',
     title: 'Mga Anunsyo ng Munisipyo',
     desc: 'Iskedyul ng payout, libreng bakuna, at aktibidad',
+    englishTitle: 'Municipal Announcements',
+    englishDesc: 'Payout schedules, free vaccinations, and activities',
     action: 'NAVIGATE_ANNOUNCEMENTS',
     speechText:
       'Palagi pong mag-antabay sa ating mga anunsyo para sa schedule ng payout, libreng bakuna laban sa flu at pulmonya, at mga aktibidad ng OSCA Pateros.',
+    englishSpeechText: 'Check announcements for payout schedules, free flu and pneumonia vaccinations, and activities from OSCA Pateros.',
     emotion: 'neutral',
   },
   {
     icon: 'calendar',
     title: 'Aking Iskedyul at Appointments',
     desc: 'Iskedyul ng gamot, checkup, at claim ng ayuda',
+    englishTitle: 'My Schedule & Appointments',
+    englishDesc: 'Medicine, check-up, and benefit collection schedules',
     action: 'NAVIGATE_SCHEDULE',
     speechText:
       'Maaari ninyo pong suriin ang inyong nakatakdang appointments sa duktor at mga araw ng payout upang hindi po kayo mahuli sa inyong mga transaksyon.',
+    englishSpeechText: 'You can review your upcoming doctor appointments and payout dates here so you can plan your transactions.',
     emotion: 'thinking',
   },
   {
     icon: 'shield-checkmark',
     title: '20% Discount & RA 9994',
     desc: 'Mga karapatan ng Senior Citizen sa Pilipinas',
+    englishTitle: '20% Discount & RA 9994',
+    englishDesc: 'Senior citizen rights in the Philippines',
     action: null,
     speechText:
       'Sa ilalim ng Republic Act 9994, may karapatan po kayo sa 20 percent discount at exemption sa VAT sa mga gamot, pagkain sa restaurant, pamasahe sa jeep at bus, at 5 percent discount sa kuryente at tubig.',
+    englishSpeechText: 'Under Republic Act 9994, eligible senior citizens may receive discounts and VAT exemptions on medicines, restaurant meals, public transportation, and certain utility bills. Please check current rules and requirements with the service provider.',
     emotion: 'happy',
   },
   {
     icon: 'call',
     title: 'Emergency Hotlines',
     desc: 'Pateros Rescue, Pulis, at OSCA',
+    englishTitle: 'Emergency Hotlines',
+    englishDesc: 'Pateros Rescue, Police, and OSCA',
     action: 'CALL_HOTLINE',
     speechText:
       'Kung kailangan po ninyo ng agarang saklolo, heto po ang mga numero sa Pateros: Rescue (02) 8642-5159 o 911, PNP Pateros (02) 8642-2240, at OSCA Office sa Munisipyo.',
+    englishSpeechText: 'For urgent help in Pateros, call Rescue at (02) 8642-5159 or 911, PNP Pateros at (02) 8642-2240, or contact the OSCA office at the municipal hall.',
     emotion: 'neutral',
   },
   {
     icon: 'heart',
     title: 'Payong Pangkalusugan',
     desc: 'Paalala sa gamot, tubig, at kalusugan',
+    englishTitle: 'Health Tips',
+    englishDesc: 'Reminders about medicine, water, and wellbeing',
     action: null,
     speechText:
       'Huwag pong kakalimutang uminom ng sapat na tubig araw-araw, mag-ehersisyo ng banayad sa umaga, at inumin sa tamang oras ang inyong maintenance medicines. Mahalaga po ang inyong kalusugan!',
+    englishSpeechText: 'Remember to drink enough water, do gentle exercise if it is safe for you, and take your prescribed maintenance medicines as directed. Your health matters!',
     emotion: 'happy',
   },
 ];
@@ -140,28 +164,29 @@ function takeSpeechUnit(
   buffer: string,
   flush = false
 ): { text: string; rest: string } {
-  const sentenceEnd = /[.!?](?:["')\]]*)\s+/.exec(buffer);
-  if (sentenceEnd) {
-    const splitAt = sentenceEnd.index + sentenceEnd[0].length;
-    return {
-      text: buffer.slice(0, splitAt).trim(),
-      rest: buffer.slice(splitAt),
-    };
+  const phraseEnd = /[.!?](?:["')\]]*)\s+/.exec(buffer);
+  if (phraseEnd) {
+    const splitAt = phraseEnd.index + phraseEnd[0].length;
+    return { text: buffer.slice(0, splitAt).trim(), rest: buffer.slice(splitAt).trimStart() };
   }
 
   if (buffer.length > 180) {
     const splitAt = buffer.lastIndexOf(' ', 160);
-    if (splitAt > 0) {
-      return {
-        text: buffer.slice(0, splitAt).trim(),
-        rest: buffer.slice(splitAt + 1),
-      };
-    }
+    if (splitAt > 0) return { text: buffer.slice(0, splitAt).trim(), rest: buffer.slice(splitAt + 1) };
   }
 
   return flush
     ? { text: buffer.trim(), rest: '' }
     : { text: '', rest: buffer };
+}
+
+function splitSubtitleParts(text: string): string[] {
+  const words = text.replace(/\[ACTION:[A-Z_]+\]/g, '').trim().split(/\s+/).filter(Boolean);
+  const parts: string[] = [];
+  for (let index = 0; index < words.length; index += 9) {
+    parts.push(words.slice(index, index + 9).join(' '));
+  }
+  return parts;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -171,7 +196,15 @@ function takeSpeechUnit(
 export default function AssistantScreen() {
   const router = useRouter();
   const { user } = useAuth();
-  const dark = useSettings().colorScheme === 'dark';
+  const { colorScheme, language } = useSettings();
+  const dark = colorScheme === 'dark';
+  const speechLanguage = language === 'filipino' ? 'fil' : 'en';
+  useEffect(() => {
+    speechEngine.setRecognitionLanguage(speechLanguage === 'fil' ? 'fil-PH' : 'en-US');
+  }, [speechLanguage]);
+  const thinkingText = language === 'filipino'
+    ? 'Sandali lang po, iniisip ni Lolo Pat ang inyong tanong...'
+    : 'Please wait while Lolo Pat thinks about your question...';
   const styles = dark ? darkStyles : lightStyles;
   const { width } = useWindowDimensions();
 
@@ -183,6 +216,7 @@ export default function AssistantScreen() {
   const responseAbortRef = useRef<AbortController | null>(null);
   const responseGenerationRef = useRef(0);
   const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const subtitleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [handsFree, setHandsFree] = useState(true);
 
    const resumeListening = () => {
@@ -210,9 +244,12 @@ export default function AssistantScreen() {
           setMicLevel(0);
           if (err?.message === 'quota_exceeded') {
             speechEngine.speak(
-              'Pasensya na po, naubos na ang aming AI quota ngayon. Subukan po ulit mamaya.',
+              language === 'filipino'
+                ? 'Pasensya na po, naubos na ang aming AI quota ngayon. Subukan po ulit mamaya.'
+                : 'Sorry, our AI service has reached its limit for now. Please try again later.',
               () => setIsSpeaking(true),
-              () => { setIsSpeaking(false); }
+              () => { setIsSpeaking(false); },
+              { language: speechLanguage === 'fil' ? 'fil-PH' : 'en-US' }
             );
             return;
           }
@@ -232,8 +269,28 @@ export default function AssistantScreen() {
     onComplete?: () => void
   ) => {
     busyRef.current = true;
-    const onStart = () => { setIsSpeaking(true); setIsListening(false); };
-    const onEnd   = () => {
+    if (subtitleTimerRef.current) clearTimeout(subtitleTimerRef.current);
+    const subtitleParts = splitSubtitleParts(text);
+    let subtitleIndex = 0;
+    const scheduleSubtitle = () => {
+      if (subtitleTimerRef.current) clearTimeout(subtitleTimerRef.current);
+      if (subtitleIndex >= subtitleParts.length - 1) return;
+      const wordsInPart = subtitleParts[subtitleIndex].split(/\s+/).length;
+      subtitleTimerRef.current = setTimeout(() => {
+        subtitleIndex += 1;
+        setCurrentSpeech(subtitleParts[subtitleIndex]);
+        scheduleSubtitle();
+      }, Math.max(1800, wordsInPart * 430));
+    };
+    const onStart = () => {
+      setIsSpeaking(true);
+      setIsListening(false);
+      if (subtitleParts[0]) setCurrentSpeech(subtitleParts[0]);
+      scheduleSubtitle();
+    };
+    const finish = () => {
+      if (subtitleTimerRef.current) clearTimeout(subtitleTimerRef.current);
+      subtitleTimerRef.current = null;
       setIsSpeaking(false);
       busyRef.current = false;
       onComplete?.();
@@ -243,9 +300,9 @@ export default function AssistantScreen() {
     speechEngine.stopHandsFree();
 
     if (audioBase64) {
-      speechEngine.speakFromBase64(audioBase64, text, onStart, onEnd);
+      speechEngine.speakFromBase64(audioBase64, text, onStart, finish);
     } else {
-      speechEngine.speak(text, onStart, onEnd);
+      speechEngine.speak(text, onStart, finish, { language: speechLanguage === 'fil' ? 'fil-PH' : 'en-US' });
     }
   };
 
@@ -330,9 +387,9 @@ export default function AssistantScreen() {
   // In-session conversation history sent to the AI for context
   const conversationHistoryRef = useRef<{ role: string; content: string }[]>([]);
 
-  const [currentSpeech, setCurrentSpeech] = useState(
-    'Magandang araw po! Ako si Lolo Pat. Magsalita lamang po upang magtanong.'
-  );
+  const [currentSpeech, setCurrentSpeech] = useState(() => language === 'filipino'
+    ? 'Magandang araw po! Ako si Lolo Pat. Magsalita lamang po upang magtanong.'
+    : 'Good day! I am Lolo Pat. Speak anytime to ask me a question.');
 
   const [activeTopicIndex, setActiveTopicIndex] =
     useState<number | null>(null);
@@ -351,9 +408,9 @@ export default function AssistantScreen() {
       ? `${user.firstName} ${user.lastName || ''}`.trim()
       : '';
 
-    const greetingText = `Magandang araw po${
-      fullName ? `, ${fullName}` : ''
-    }! Ako po si Lolo Pat, ang inyong companion sa AUREA. Nandito po ako upang ipaliwanag ang mga serbisyo sa Pateros. Magsalita lamang po kayo, nakikinig po ako.`;
+    const greetingText = language === 'filipino'
+      ? `Magandang araw po${fullName ? `, ${fullName}` : ''}! Ako po si Lolo Pat, ang inyong companion sa AUREA. Nandito po ako upang ipaliwanag ang mga serbisyo sa Pateros. Magsalita lamang po kayo, nakikinig po ako.`
+      : `Good day${fullName ? `, ${fullName}` : ''}! I am Lolo Pat, your AUREA companion. I can explain the services available in Pateros. Please speak whenever you are ready; I am listening.`;
 
     setCurrentSpeech(greetingText);
 
@@ -363,12 +420,13 @@ export default function AssistantScreen() {
 
     return () => {
       clearTimeout(timer);
+      if (subtitleTimerRef.current) clearTimeout(subtitleTimerRef.current);
       responseAbortRef.current?.abort();
       handsFreeRef.current = false;
       speechEngine.stopHandsFree();
       speechEngine.stop();
     };
-  }, [user]);
+  }, [user, language]);
   // ───────────────────────────────────────────────────────────────────────────
   // SYSTEM ACTIONS
   // ───────────────────────────────────────────────────────────────────────────
@@ -423,8 +481,9 @@ export default function AssistantScreen() {
     setIsSpeaking(false);
     setActiveTopicIndex(index);
     setCurrentEmotion(topic.emotion || 'happy');
-    setCurrentSpeech(topic.speechText);
-    speakAndResume(topic.speechText);
+    const speechText = language === 'filipino' ? topic.speechText : topic.englishSpeechText;
+    setCurrentSpeech(speechText);
+    speakAndResume(speechText);
     handleSystemAction(topic.action);
   };
   // ───────────────────────────────────────────────────────────────────────────
@@ -449,9 +508,7 @@ export default function AssistantScreen() {
     setIsLoading(true);
     setCurrentEmotion('thinking');
 
-    setCurrentSpeech(
-      'Sandali lang po, iniisip ni Lolo Pat ang inyong tanong...'
-    );
+    setCurrentSpeech(thinkingText);
 
     const requestStartedAt = Date.now();
     const audioQueue: { audioBase64: string; text: string }[] = [];
@@ -485,6 +542,7 @@ export default function AssistantScreen() {
         audioPlaybackActive = true;
         const onStart = () => {
           hasPlayedAudio = true;
+          setCurrentSpeech(next.text);
           if (firstAudioChunk) {
             firstAudioChunk = false;
             console.log(
@@ -533,9 +591,9 @@ export default function AssistantScreen() {
 
       // First sentence goes out alone; the others wait for it, then run together
       const request = isFirst
-        ? requestLoloTTS({ text: sentence, language: 'fil' }, abortController.signal)
+        ? requestLoloTTS({ text: sentence, language: speechLanguage }, abortController.signal)
         : firstSentenceDone.then(() =>
-            requestLoloTTS({ text: sentence, language: 'fil' }, abortController.signal)
+            requestLoloTTS({ text: sentence, language: speechLanguage }, abortController.signal)
           );
       if (isFirst) firstSentenceDone = request.catch(() => undefined);
       request.catch(() => {});
@@ -576,7 +634,7 @@ export default function AssistantScreen() {
       await streamLoloMessage({
         userId: Number((user as any)?.id || 0),
         message: textToSend,
-        language: 'fil',
+        language: speechLanguage,
         history: conversationHistoryRef.current.slice(-6),
         userProfile: user
           ? {
@@ -591,9 +649,6 @@ export default function AssistantScreen() {
           responseText += event.text;
           pendingSpeech += event.text;
           queueCompleteSentences();
-          if (event.text.includes('.') || event.text.includes('!') || event.text.includes('?')) {
-            setCurrentSpeech(responseText.trim());
-          }
           return;
         }
         if (event.type === 'complete') {
@@ -606,7 +661,6 @@ export default function AssistantScreen() {
             { role: 'assistant', content: responseText },
           ].slice(-20);
           setCurrentEmotion(emotion);
-          setCurrentSpeech(responseText);
           if (event.action) handleSystemAction(event.action);
         }
       }, abortController.signal);
@@ -629,12 +683,12 @@ export default function AssistantScreen() {
         queueCompleteSentences(true);
         await ttsQueue;
         streamFinished = true;
-        setCurrentSpeech(responseText.trim());
         setCurrentEmotion(emotion);
         playNextAudio();
       } else {
-        const fallbackText =
-          'Pasensya na po, medyo mahina ang signal. Subukan po nating muli o magtanong ulit.';
+        const fallbackText = language === 'filipino'
+          ? 'Pasensya na po, medyo mahina ang signal. Subukan po nating muli o magtanong ulit.'
+          : 'Sorry, the connection seems weak. Please try again or ask another question.';
         setCurrentSpeech(fallbackText);
         speakAndResume(fallbackText, undefined, () => {
           console.log(
@@ -678,7 +732,8 @@ export default function AssistantScreen() {
     speechEngine.speak(
       currentSpeech,
       () => setIsSpeaking(true),
-      () => setIsSpeaking(false)
+      () => setIsSpeaking(false),
+      { language: speechLanguage === 'fil' ? 'fil-PH' : 'en-US' }
     );
   };
 
@@ -853,6 +908,21 @@ export default function AssistantScreen() {
                   </View>
                 )}
 
+                {!!currentSpeech && (isSpeaking || isLoading) && (
+                  <View
+                    style={[styles.subtitleCard, dark && styles.subtitleCardDark]}
+                    accessibilityLiveRegion="polite"
+                    accessibilityLabel={`Lolo Pat says: ${currentSpeech}`}
+                  >
+                    <Text style={[styles.subtitleLabel, dark && styles.subtitleLabelDark]}>
+                      LOLO PAT
+                    </Text>
+                    <Text style={[styles.subtitleText, dark && styles.subtitleTextDark]}>
+                      {currentSpeech}
+                    </Text>
+                  </View>
+                )}
+
               </LinearGradient>
 
             </View>
@@ -963,7 +1033,7 @@ export default function AssistantScreen() {
                               },
                             ]}
                           >
-                            {topic.title}
+                            {language === 'filipino' ? topic.title : topic.englishTitle}
                           </Text>
 
                           <Text
@@ -971,7 +1041,7 @@ export default function AssistantScreen() {
                               styles.topicDesc
                             }
                           >
-                            {topic.desc}
+                            {language === 'filipino' ? topic.desc : topic.englishDesc}
                           </Text>
 
                         </View>
@@ -1274,6 +1344,49 @@ const lightStyles = StyleSheet.create({
           '0 3px 12px rgba(0,0,0,0.08)',
       },
     }),
+  },
+
+  subtitleCard: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 58,
+    maxHeight: 132,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: 'rgba(18, 32, 24, 0.92)',
+    zIndex: 11,
+  },
+
+  subtitleCardDark: {
+    backgroundColor: 'rgba(10, 18, 14, 0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+  },
+
+  subtitleLabel: {
+    color: '#BCE4C8',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    marginBottom: 4,
+  },
+
+  subtitleLabelDark: {
+    color: '#A9DDB8',
+  },
+
+  subtitleText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '600',
+    lineHeight: 22,
+    textAlign: 'center',
+  },
+
+  subtitleTextDark: {
+    color: '#FFFFFF',
   },
 
   listeningPill: {

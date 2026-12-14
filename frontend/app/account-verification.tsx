@@ -17,8 +17,23 @@ type Account = {
   dob?: string;
   address?: string;
   addressSpecification?: string;
+  email?: string;
+  contact?: string;
+  placeOfBirth?: string;
+  gender?: string;
+  civilStatus?: string;
+  category?: string;
+  occupation?: string;
+  monthlyIncome?: string | number | null;
+  sourceOfIncome?: string;
+  spouse?: string;
+  illness?: string;
+  hasBirthCertificate?: boolean;
+  oscaIdNumber?: string;
   role?: string;
   isVerified?: boolean;
+  createdAt?: string;
+  verifiedAt?: string | null;
 };
 
 const C = {
@@ -29,6 +44,36 @@ const C = {
 
 function fullName(account: Account) {
   return [account.firstName, account.middleName, account.lastName].filter(Boolean).join(' ') || 'Name not provided';
+}
+
+function formatDateTime(value?: string | null) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-PH', {
+    timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short',
+  }).format(date);
+}
+
+function waitingDuration(value?: string) {
+  if (!value) return '';
+  const created = new Date(value).getTime();
+  if (!Number.isFinite(created)) return '';
+  const elapsedMinutes = Math.max(0, Math.floor((Date.now() - created) / 60_000));
+  if (elapsedMinutes < 60) return `${elapsedMinutes} ${elapsedMinutes === 1 ? 'minute' : 'minutes'}`;
+  const elapsedHours = Math.floor(elapsedMinutes / 60);
+  if (elapsedHours < 24) return `${elapsedHours} ${elapsedHours === 1 ? 'hour' : 'hours'}`;
+  const elapsedDays = Math.floor(elapsedHours / 24);
+  if (elapsedDays < 30) return `${elapsedDays} ${elapsedDays === 1 ? 'day' : 'days'}`;
+  const elapsedMonths = Math.floor(elapsedDays / 30);
+  if (elapsedMonths < 12) return `${elapsedMonths} ${elapsedMonths === 1 ? 'month' : 'months'}`;
+  const elapsedYears = Math.floor(elapsedDays / 365);
+  return `${elapsedYears} ${elapsedYears === 1 ? 'year' : 'years'}`;
+}
+
+function ProfileField({ label, value }: { label: string; value?: string | number | boolean | null }) {
+  const displayValue = value === true ? 'Available' : value === false ? 'Not available' : String(value ?? '').trim() || 'Not provided';
+  return <View style={s.profileField}><Text style={s.profileLabel}>{label}</Text><Text style={s.profileValue}>{displayValue}</Text></View>;
 }
 
 function isSenior(account: Account) {
@@ -54,6 +99,7 @@ export default function AccountVerificationScreen() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmationTarget, setConfirmationTarget] = useState<Account | null>(null);
+  const [infoTarget, setInfoTarget] = useState<Account | null>(null);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
 
@@ -159,11 +205,21 @@ export default function AccountVerificationScreen() {
                   <Text style={s.name}>{fullName(account)}</Text>
                   <View style={s.addressRow}><Ionicons name="location-outline" size={16} color={C.muted} /><Text style={s.address}>{address}</Text></View>
                   <Text style={[s.status, { color: verified ? C.brand : C.amber }]}>{verified ? 'Verified by OSCA' : 'Pending verification'}</Text>
+                  {!!formatDateTime(account.createdAt) && <Text style={s.dateMeta}>Account created {formatDateTime(account.createdAt)}</Text>}
+                  {verified
+                    ? !!formatDateTime(account.verifiedAt) && <Text style={s.dateMeta}>Verified {formatDateTime(account.verifiedAt)}</Text>
+                    : !!formatDateTime(account.createdAt) && <Text style={s.dateMeta}>Awaiting since {formatDateTime(account.createdAt)} · {waitingDuration(account.createdAt)}</Text>}
                 </View>
-                <Pressable onPress={() => setConfirmationTarget(account)} disabled={!!busyId} accessibilityRole="button"
-                  accessibilityLabel={`${verified ? 'Unverify' : 'Verify'} ${fullName(account)}`} style={({ pressed }) => [s.button, verified && s.unverify, (pressed || !!busyId) && { opacity: 0.65 }]}>
-                  {busy ? <ActivityIndicator size="small" color={verified ? C.danger : '#FFF'} /> : <Text style={[s.buttonText, verified && s.unverifyText]}>{verified ? 'Unverify' : 'Verify'}</Text>}
-                </Pressable>
+                <View style={s.cardActions}>
+                  <Pressable onPress={() => setInfoTarget(account)} accessibilityRole="button"
+                    accessibilityLabel={`View information for ${fullName(account)}`} style={({ pressed }) => [s.infoButton, pressed && { opacity: 0.7 }]}>
+                    <Text style={s.infoButtonText}>View info</Text>
+                  </Pressable>
+                  <Pressable onPress={() => setConfirmationTarget(account)} disabled={!!busyId} accessibilityRole="button"
+                    accessibilityLabel={`${verified ? 'Unverify' : 'Verify'} ${fullName(account)}`} style={({ pressed }) => [s.button, verified && s.unverify, (pressed || !!busyId) && { opacity: 0.65 }]}>
+                    {busy ? <ActivityIndicator size="small" color={verified ? C.danger : '#FFF'} /> : <Text style={[s.buttonText, verified && s.unverifyText]}>{verified ? 'Unverify' : 'Verify'}</Text>}
+                  </Pressable>
+                </View>
               </View>
             );
           })}
@@ -172,6 +228,42 @@ export default function AccountVerificationScreen() {
           <Ionicons name="refresh" size={16} color={C.brand} /><Text style={s.refreshText}>Refresh accounts</Text>
         </Pressable>
       </ScrollView>
+
+      <Modal visible={infoTarget !== null} transparent animationType="fade" onRequestClose={() => setInfoTarget(null)}>
+        <View style={s.confirmBackdrop}>
+          <View style={s.infoCard} accessibilityViewIsModal>
+            <View style={s.infoHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.infoTitle}>{infoTarget ? fullName(infoTarget) : 'User information'}</Text>
+                <Text style={[s.status, { color: infoTarget?.isVerified ? C.brand : C.amber }]}>{infoTarget?.isVerified ? 'Verified by OSCA' : 'Pending verification'}</Text>
+              </View>
+              <Pressable onPress={() => setInfoTarget(null)} accessibilityRole="button" accessibilityLabel="Close user information" style={s.closeInfoButton}>
+                <Ionicons name="close" size={21} color={C.muted} />
+              </Pressable>
+            </View>
+            {infoTarget && <ScrollView style={s.infoScroll} contentContainerStyle={s.infoFields}>
+              <ProfileField label="Account ID" value={infoTarget.id} />
+              <ProfileField label="OSCA ID" value={infoTarget.oscaIdNumber} />
+              <ProfileField label="Date of birth" value={infoTarget.dob} />
+              <ProfileField label="Gender" value={infoTarget.gender} />
+              <ProfileField label="Civil status" value={infoTarget.civilStatus} />
+              <ProfileField label="Place of birth" value={infoTarget.placeOfBirth} />
+              <ProfileField label="Email" value={infoTarget.email} />
+              <ProfileField label="Contact number" value={infoTarget.contact} />
+              <ProfileField label="Address" value={[infoTarget.address, infoTarget.addressSpecification].filter(Boolean).join(', ')} />
+              <ProfileField label="Category" value={infoTarget.category} />
+              <ProfileField label="Occupation" value={infoTarget.occupation} />
+              <ProfileField label="Source of income" value={infoTarget.sourceOfIncome} />
+              <ProfileField label="Monthly income" value={infoTarget.monthlyIncome} />
+              <ProfileField label="Spouse" value={infoTarget.spouse} />
+              <ProfileField label="Illness / health notes" value={infoTarget.illness} />
+              <ProfileField label="Birth certificate" value={infoTarget.hasBirthCertificate} />
+              {infoTarget.isVerified && <ProfileField label="Verified on" value={formatDateTime(infoTarget.verifiedAt) || undefined} />}
+              {!infoTarget.isVerified && <ProfileField label="Awaiting verification since" value={formatDateTime(infoTarget.createdAt) || undefined} />}
+            </ScrollView>}
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={confirmationTarget !== null} transparent animationType="fade" onRequestClose={() => setConfirmationTarget(null)}>
         <View style={s.confirmBackdrop}>
@@ -224,10 +316,12 @@ const s = StyleSheet.create({
   search: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, borderRadius: 16, backgroundColor: C.surface, borderWidth: 1, borderColor: C.line },
   searchInput: { flex: 1, minWidth: 0, paddingVertical: 13, color: C.ink, fontSize: 15 },
   card: { flexDirection: 'row', alignItems: 'center', gap: 13, padding: 16, borderRadius: 17, backgroundColor: C.surface, borderWidth: 1, borderColor: C.line },
+  cardActions: { alignItems: 'stretch', gap: 7 }, infoButton: { minWidth: 92, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: C.brand },
+  infoButtonText: { color: C.brand, fontSize: 12, fontWeight: '800' },
   avatar: { width: 46, height: 46, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0F3EF' },
   details: { flex: 1, minWidth: 0, gap: 4 }, name: { color: C.ink, fontSize: 15, fontWeight: '800' },
   addressRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 4 }, address: { color: C.muted, fontSize: 13, flex: 1 },
-  status: { fontSize: 11, fontWeight: '800', marginTop: 2 },
+  status: { fontSize: 11, fontWeight: '800', marginTop: 2 }, dateMeta: { color: C.muted, fontSize: 11, lineHeight: 15 },
   button: { minWidth: 92, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15, paddingVertical: 10, borderRadius: 11, backgroundColor: C.brand },
   buttonText: { color: '#FFF', fontSize: 13, fontWeight: '800' }, unverify: { backgroundColor: C.dangerSoft }, unverifyText: { color: C.danger },
   state: { alignItems: 'center', justifyContent: 'center', gap: 10, padding: 36, borderRadius: 18, backgroundColor: C.surface },
@@ -239,6 +333,14 @@ const s = StyleSheet.create({
   confirmCard: { width: '100%', maxWidth: 440, alignItems: 'center', gap: 12, padding: 24, borderRadius: 22, backgroundColor: C.surface, borderWidth: 1, borderColor: C.line },
   confirmIcon: { width: 56, height: 56, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: C.brandSoft },
   confirmIconDanger: { backgroundColor: C.dangerSoft },
+  infoCard: { width: '100%', maxWidth: 560, maxHeight: '88%', padding: 22, borderRadius: 22, backgroundColor: C.surface, borderWidth: 1, borderColor: C.line },
+  infoHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 14 },
+  infoTitle: { color: C.ink, fontSize: 20, fontWeight: '800' },
+  closeInfoButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#F0F3EF' },
+  infoScroll: { flexShrink: 1 }, infoFields: { gap: 8, paddingBottom: 2 },
+  profileField: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: C.line },
+  profileLabel: { width: '38%', color: C.muted, fontSize: 12, fontWeight: '600' },
+  profileValue: { flex: 1, color: C.ink, fontSize: 13, fontWeight: '600' },
   confirmTitle: { color: C.ink, fontSize: 19, fontWeight: '800', textAlign: 'center' },
   confirmMessage: { color: C.muted, fontSize: 14, lineHeight: 21, textAlign: 'center' },
   confirmActions: { flexDirection: 'row', alignSelf: 'stretch', justifyContent: 'flex-end', gap: 10, marginTop: 6 },

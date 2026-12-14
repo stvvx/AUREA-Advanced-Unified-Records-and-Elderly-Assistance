@@ -64,8 +64,8 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Allow AUREA to take a photo for an emergency report or senior citizen ID.",
-          "photosPermission": "Allow AUREA to select a photo for an emergency report or senior citizen ID."
+          "cameraPermission": "Allow AUREA to take photos for profile documents, emergency reports, or senior citizen ID.",
+          "photosPermission": "Allow AUREA to select photos for profile documents, emergency reports, or senior citizen ID."
         }
       ],
       "expo-notifications",

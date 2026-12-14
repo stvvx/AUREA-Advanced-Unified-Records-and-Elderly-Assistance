@@ -6,6 +6,7 @@ import {
   Image,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StatusBar,
@@ -106,6 +107,7 @@ export default function ChatScreen() {
   const [loadingMessages, setLoadingMessages] = useState(true);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
+  const [quickPromptOpen, setQuickPromptOpen] = useState(false);
 
   // Measured height of header (+ banner) so KeyboardAvoidingView offset works
   // correctly on every device/notch size instead of a hardcoded number.
@@ -559,22 +561,44 @@ export default function ChatScreen() {
         {/* Senior Quick Inquiry Prompt Chips */}
         {!isAdmin && messages.length <= 4 && (
           <View style={s.quickPromptsWrap}>
-            <Text style={s.quickPromptHeader}>Pumili ng katanungan:</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.quickPromptsRow}>
+            <TouchableOpacity
+              style={[s.quickPromptDropdown, webPointer]}
+              onPress={() => setQuickPromptOpen(true)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: quickPromptOpen }}
+              accessibilityLabel="Pumili ng katanungan"
+              activeOpacity={0.8}
+            >
+              <Text style={s.quickPromptHeader}>Pumili ng katanungan</Text>
+              <Ionicons name="chevron-down" size={18} color={C.primary} />
+            </TouchableOpacity>
+          </View>
+        )}
+
+        <Modal visible={quickPromptOpen} transparent animationType="fade" onRequestClose={() => setQuickPromptOpen(false)}>
+          <View style={s.quickPromptBackdrop}>
+            <TouchableOpacity style={StyleSheet.absoluteFill} onPress={() => setQuickPromptOpen(false)} accessibilityRole="button" accessibilityLabel="Close questions" />
+            <View style={s.quickPromptMenu}>
+              <View style={s.quickPromptMenuHeader}>
+                <Text style={s.quickPromptMenuTitle}>Pumili ng katanungan</Text>
+                <TouchableOpacity onPress={() => setQuickPromptOpen(false)} accessibilityRole="button" accessibilityLabel="Close questions" style={s.quickPromptClose}>
+                  <Ionicons name="close" size={19} color={C.inkSoft} />
+                </TouchableOpacity>
+              </View>
               {QUICK_PROMPTS.map((prompt, idx) => (
                 <TouchableOpacity
                   key={idx}
-                  style={[s.promptChip, webPointer]}
-                  onPress={() => handleSend(prompt)}
+                  style={[s.quickPromptOption, webPointer]}
+                  onPress={() => { setQuickPromptOpen(false); void handleSend(prompt); }}
                   activeOpacity={0.8}
                 >
-                  <Ionicons name="help-circle-outline" size={14} color={C.primaryDark} />
-                  <Text style={s.promptChipText}>{prompt}</Text>
+                  <Ionicons name="help-circle-outline" size={18} color={C.primary} />
+                  <Text style={s.quickPromptOptionText}>{prompt}</Text>
                 </TouchableOpacity>
               ))}
-            </ScrollView>
+            </View>
           </View>
-        )}
+        </Modal>
 
         {/* Input Bar */}
         <View style={[s.inputContainer, { paddingBottom: sp(2.5) + (keyboardVisible ? 0 : insets.bottom) }]}>
@@ -939,29 +963,66 @@ const s = StyleSheet.create({
   },
   quickPromptHeader: {
     fontFamily: 'InterBody',
-    fontSize: 11,
+    fontSize: 15,
     fontWeight: '700',
-    color: C.inkFaint,
-    marginBottom: 6,
-    paddingLeft: 4,
+    color: C.primaryDark,
   },
-  quickPromptsRow: {
-    gap: 8,
-  },
-  promptChip: {
+  quickPromptDropdown: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: C.primarySoft,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 20,
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 14,
     borderWidth: 1,
     borderColor: '#C3E0CC',
+    borderRadius: 12,
+    backgroundColor: C.primarySoft,
   },
-  promptChipText: {
+  quickPromptBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    padding: 16,
+    paddingBottom: 24,
+    backgroundColor: 'rgba(10,24,16,0.48)',
+  },
+  quickPromptMenu: {
+    width: '100%',
+    maxWidth: 620,
+    alignSelf: 'center',
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: C.card,
+    borderWidth: 1,
+    borderColor: C.line,
+    elevation: 10,
+    shadowColor: '#102B1D',
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+  },
+  quickPromptMenuHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  quickPromptMenuTitle: { color: C.primaryDark, fontSize: 16, fontWeight: '700' },
+  quickPromptClose: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: C.bg },
+  quickPromptOption: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: C.line,
+  },
+  quickPromptOptionText: {
+    flex: 1,
     fontFamily: 'InterBody',
-    fontSize: 12,
+    fontSize: 14,
     fontWeight: '600',
     color: C.primaryDark,
   },

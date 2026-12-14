@@ -205,6 +205,48 @@ export async function deleteBirthCertificate(userId: number, token: string): Pro
   return data as { message: string; birthcert: null };
 }
 
+export type SupportingDocument = {
+  id: string;
+  documentType: string;
+  imageUrl: string;
+  createdAt?: string | null;
+};
+
+export async function getSupportingDocuments(userId: number, token: string): Promise<SupportingDocument[]> {
+  const response = await fetch(`${API_BASE_URL}/api/user/${userId}/supporting-documents`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.message || 'Could not load supporting documents.');
+  return Array.isArray(data.documents) ? data.documents : [];
+}
+
+export async function uploadSupportingDocument(
+  userId: number,
+  token: string,
+  documentType: string,
+  image: string,
+  mimeType: string,
+): Promise<SupportingDocument> {
+  const response = await fetch(`${API_BASE_URL}/api/user/${userId}/supporting-documents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ documentType, image, mimeType }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.message || 'Could not save supporting document.');
+  return data.document as SupportingDocument;
+}
+
+export async function deleteSupportingDocument(userId: number, token: string, documentId: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/api/user/${userId}/supporting-documents/${encodeURIComponent(documentId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.message || 'Could not remove supporting document.');
+}
+
 export async function updateUser(
   userId: number,
   token: string,

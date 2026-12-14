@@ -12,6 +12,7 @@ from services.senior_ids import format_senior_id
 from services.user_sessions import authenticated_user_from_token
 from config import Config
 from services.memory_service import _supabase
+from services.text_moderation import mask_bad_words
 
 benefit_applications_bp = Blueprint(
     "benefit_applications",
@@ -627,6 +628,7 @@ def birthday_benefit_feedback(application_id):
             return jsonify({"error": "Pumili ng rating mula 1 hanggang 5."}), 400
         if not isinstance(comments, str) or not 1 <= len(comments.strip()) <= 2000:
             return jsonify({"error": "Maglagay ng feedback na may 1 hanggang 2,000 characters."}), 400
+        comments = mask_bad_words(comments.strip())
         rows = _supabase("POST", "service_feedback", payload={
             "user_id": user_id, "service_key": "birthday_benefits", "service_record_id": application_id,
             "rating": rating, "comments": comments.strip(),

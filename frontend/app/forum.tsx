@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
+import { maskBadWords } from '../lib/textModeration';
 
 const AVATAR_COLORS = ['#1F5C3E', '#7E5417', '#2F6F8F', '#8A4B6B', '#5B6B2E'];
 const MAX_POST = 500;
@@ -56,6 +57,8 @@ export default function ForumScreen() {
   const [editingComment, setEditingComment] = useState<string | null>(null);
   const [editBody, setEditBody] = useState('');
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [pendingCommentIds, setPendingCommentIds] = useState<Set<string>>(() => new Set());
+  const pendingCommentIdsRef = useRef<Set<string>>(new Set());
   const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
 
   const token = user?.token;
@@ -97,7 +100,7 @@ export default function ForumScreen() {
       const response = await fetch(`${API_BASE_URL}/api/community/posts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
-        body: JSON.stringify({ body }),
+        body: JSON.stringify({ body: maskBadWords(body.trim()) }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Could not publish your post.');
@@ -112,7 +115,7 @@ export default function ForumScreen() {
     if (!user?.token) return;
     const response = await fetch(`${API_BASE_URL}/api/community/posts/${postId}`, {
       method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
-      ...(body ? { body: JSON.stringify({ body }) } : {}),
+      ...(body ? { body: JSON.stringify({ body: maskBadWords(body.trim()) }) } : {}),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Could not update the post.');
@@ -154,23 +157,38 @@ export default function ForumScreen() {
 
   const addComment = async (postId: string) => {
     const text = (commentDrafts[postId] || '').trim();
-    if (!user?.token || !text) return;
-    const response = await fetch(`${API_BASE_URL}/api/community/posts/${postId}/comments`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
-      body: JSON.stringify({ body: text }),
-    });
-    const data = await response.json();
-    if (!response.ok) { setMessage(data.message || 'Could not add the comment.'); return; }
-    setCommentDrafts((current) => ({ ...current, [postId]: '' }));
-    setOpenComments((current) => ({ ...current, [postId]: true }));
-    await load();
+    if (!user?.token || !text || pendingCommentIdsRef.current.has(postId)) return;
+
+    // Set the ref synchronously so two taps in the same render cannot both post.
+    pendingCommentIdsRef.current.add(postId);
+    setPendingCommentIds(new Set(pendingCommentIdsRef.current));
+    setMessage('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/community/posts/${postId}/comments`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+        body: JSON.stringify({ body: maskBadWords(text) }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || data.error || 'Could not add the comment.');
+
+      setCommentDrafts((current) => current[postId]?.trim() === text
+        ? { ...current, [postId]: '' }
+        : current);
+      setOpenComments((current) => ({ ...current, [postId]: true }));
+      await load();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not add the comment.');
+    } finally {
+      pendingCommentIdsRef.current.delete(postId);
+      setPendingCommentIds(new Set(pendingCommentIdsRef.current));
+    }
   };
 
   const changeComment = async (commentId: string, method: 'PATCH' | 'DELETE', body?: string) => {
     if (!user?.token) return;
     const response = await fetch(`${API_BASE_URL}/api/community/comments/${commentId}`, {
       method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
-      ...(body ? { body: JSON.stringify({ body }) } : {}),
+      ...(body ? { body: JSON.stringify({ body: maskBadWords(body.trim()) }) } : {}),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Could not update the comment.');
@@ -370,11 +388,15 @@ export default function ForumScreen() {
                   />
                   <Pressable
                     onPress={() => addComment(post.id)}
-                    style={[styles.sendButton, !(commentDrafts[post.id] || '').trim() && styles.sendButtonDisabled]}
+                    disabled={pendingCommentIds.has(post.id) || !(commentDrafts[post.id] || '').trim()}
+                    style={[styles.sendButton, (!(commentDrafts[post.id] || '').trim() || pendingCommentIds.has(post.id)) && styles.sendButtonDisabled]}
                     accessibilityRole="button"
                     accessibilityLabel="Send comment"
+                    accessibilityState={{ disabled: pendingCommentIds.has(post.id) }}
                   >
-                    <Ionicons name="send" size={16} color="#fff" />
+                    {pendingCommentIds.has(post.id)
+                      ? <ActivityIndicator size="small" color="#fff" />
+                      : <Ionicons name="send" size={16} color="#fff" />}
                   </Pressable>
                 </View>
               </View>

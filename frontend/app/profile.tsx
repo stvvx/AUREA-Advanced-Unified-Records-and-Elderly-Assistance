@@ -35,6 +35,10 @@ import {
   uploadAvatar,
   uploadBirthCertificate,
   deleteBirthCertificate,
+  getSupportingDocuments,
+  uploadSupportingDocument,
+  deleteSupportingDocument,
+  type SupportingDocument,
   type ChildProfile,
 } from '../lib/authApi';
 
@@ -324,6 +328,23 @@ function PickerModal({
 const snapshotOf = (f: Record<string, any>, kids: ChildProfile[]) =>
   JSON.stringify([f.firstName, f.middleName, f.lastName, f.email, f.dob, f.placeOfBirth, f.gender, f.civilStatus, f.category, f.illness, f.spouse, f.monthlyIncome, f.sourceOfIncome, f.occupation, f.contact, f.address, f.addressSpecification, kids]);
 
+const SUPPORTING_DOCUMENT_TYPES = [
+  'Other Valid IDs',
+  'Marriage Certificate',
+  'CENOMAR',
+  'Barangay Certificate / Residency',
+  'Medical Record',
+];
+
+type SupportingDocumentField = {
+  localId: string;
+  documentType: string;
+  imageUri: string | null;
+  imageBase64: string | null;
+  mimeType: string;
+  savedDocument?: SupportingDocument;
+};
+
 export default function ProfileScreen() {
   const { C, styles, dark } = useScreenTheme();
   const router = useRouter();
@@ -347,6 +368,10 @@ export default function ProfileScreen() {
   const [birthcertUploading, setBirthcertUploading] = useState(false);
   const [birthcertDeleting, setBirthcertDeleting] = useState(false);
   const [viewerVisible, setViewerVisible] = useState(false);
+  const [supportingDocuments, setSupportingDocuments] = useState<SupportingDocumentField[]>([]);
+  const [supportingTypeFieldId, setSupportingTypeFieldId] = useState<string | null>(null);
+  const [savingSupportingId, setSavingSupportingId] = useState<string | null>(null);
+  const [deletingSupportingId, setDeletingSupportingId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     firstName: user?.firstName ?? '',
@@ -431,6 +456,18 @@ export default function ProfileScreen() {
         setBirthcert(profile.birthcert ?? user.birthcert ?? null);
         updateProfile({ hasBirthCertificate: Boolean(profile.hasBirthCertificate) });
         if (nextProfilePhoto) setAvatarUri(nextProfilePhoto);
+        void getSupportingDocuments(user.id, user.token).then((documents) => {
+          setSupportingDocuments(documents.map((document) => ({
+            localId: document.id,
+            documentType: document.documentType,
+            imageUri: document.imageUrl,
+            imageBase64: null,
+            mimeType: 'image/jpeg',
+            savedDocument: document,
+          })));
+        }).catch((error) => {
+          console.warn('[Profile] Supporting documents could not be loaded:', error?.message);
+        });
       })
       .catch((err) => {
         console.warn('[Profile] getUser failed:', err?.message);
@@ -527,6 +564,94 @@ export default function ProfileScreen() {
     } catch (error) {
       Alert.alert('Could not open document', error instanceof Error ? error.message : 'Please try again.');
     }
+  };
+
+  const addSupportingDocumentField = () => {
+    setSupportingDocuments((current) => [...current, {
+      localId: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      documentType: '',
+      imageUri: null,
+      imageBase64: null,
+      mimeType: 'image/jpeg',
+    }]);
+  };
+
+  const handleSupportingTypeSelect = (fieldId: string, documentType: string) => {
+    setSupportingDocuments((current) => current.map((field) =>
+      field.localId === fieldId ? { ...field, documentType } : field));
+  };
+
+  const handleSupportingImagePick = async (fieldId: string, source: 'camera' | 'library') => {
+    try {
+      const permission = source === 'camera'
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (permission.status !== 'granted') {
+        Alert.alert('Permission required', `Please allow access to your ${source === 'camera' ? 'camera' : 'photo library'}.`);
+        return;
+      }
+
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        quality: 0.75,
+        base64: true,
+      };
+      const result = source === 'camera'
+        ? await ImagePicker.launchCameraAsync(options)
+        : await ImagePicker.launchImageLibraryAsync(options);
+      const asset = result.canceled ? null : result.assets?.[0];
+      if (!asset?.base64) {
+        if (asset) Alert.alert('Image unavailable', 'Please choose another photo and try again.');
+        return;
+      }
+      const mimeType = asset.mimeType?.toLowerCase() === 'image/png' ? 'image/png' : 'image/jpeg';
+      setSupportingDocuments((current) => current.map((field) => field.localId === fieldId
+        ? { ...field, imageUri: asset.uri, imageBase64: asset.base64 || null, mimeType, savedDocument: undefined }
+        : field));
+    } catch (error) {
+      Alert.alert('Could not open camera', error instanceof Error ? error.message : 'Please try again.');
+    }
+  };
+
+  const saveSupportingDocument = async (field: SupportingDocumentField) => {
+    if (!user?.id || !user.token || !field.documentType || !field.imageBase64) return;
+    setSavingSupportingId(field.localId);
+    try {
+      const savedDocument = await uploadSupportingDocument(
+        user.id, user.token, field.documentType, field.imageBase64, field.mimeType,
+      );
+      setSupportingDocuments((current) => current.map((item) => item.localId === field.localId
+        ? { ...item, localId: savedDocument.id, imageUri: savedDocument.imageUrl, imageBase64: null, savedDocument }
+        : item));
+      Alert.alert('Saved', `${field.documentType} saved to your profile.`);
+    } catch (error) {
+      Alert.alert('Save failed', error instanceof Error ? error.message : 'Could not save this document.');
+    } finally {
+      setSavingSupportingId(null);
+    }
+  };
+
+  const removeSupportingDocument = (field: SupportingDocumentField) => {
+    if (!field.savedDocument) {
+      setSupportingDocuments((current) => current.filter((item) => item.localId !== field.localId));
+      return;
+    }
+    if (!user?.id || !user.token) return;
+    Alert.alert('Remove document', `Remove ${field.documentType} from your profile?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: async () => {
+        setDeletingSupportingId(field.localId);
+        try {
+          await deleteSupportingDocument(user.id, user.token, field.savedDocument!.id);
+          setSupportingDocuments((current) => current.filter((item) => item.localId !== field.localId));
+        } catch (error) {
+          Alert.alert('Remove failed', error instanceof Error ? error.message : 'Could not remove this document.');
+        } finally {
+          setDeletingSupportingId(null);
+        }
+      } },
+    ]);
   };
 
   // ── Children ──
@@ -1077,6 +1202,115 @@ export default function ProfileScreen() {
                 )}
               </Section>
 
+              <Section
+                icon="folder-open-outline"
+                title="Supporting Docs"
+                subtitle="Add photos of other documents that support your profile."
+                right={(
+                  <TouchableOpacity
+                    style={[styles.smallBtn, webPointer]}
+                    onPress={addSupportingDocumentField}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add Field"
+                  >
+                    <Ionicons name="add" size={17} color={C.white} />
+                    <Text style={styles.smallBtnText}>Add Field</Text>
+                  </TouchableOpacity>
+                )}
+              >
+                {supportingDocuments.length === 0 ? (
+                  <Text style={styles.docSub}>No supporting documents added yet.</Text>
+                ) : supportingDocuments.map((field) => {
+                  const isSaved = Boolean(field.savedDocument);
+                  const isSaving = savingSupportingId === field.localId;
+                  const isDeleting = deletingSupportingId === field.localId;
+                  return (
+                    <View key={field.localId} style={styles.supportingField}>
+                      <TouchableOpacity
+                        style={[styles.supportingTypeButton, webPointer]}
+                        onPress={() => setSupportingTypeFieldId(field.localId)}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel={field.documentType || 'Choose supporting document type'}
+                      >
+                        <Text style={field.documentType ? styles.valueText : styles.placeholderText}>
+                          {field.documentType || 'Select document type'}
+                        </Text>
+                        <Ionicons name="chevron-down" size={16} color={C.inkFaint} />
+                      </TouchableOpacity>
+
+                      {field.imageUri ? (
+                        <Image source={{ uri: field.imageUri }} style={styles.supportingPreview} resizeMode="cover" />
+                      ) : null}
+
+                      {isSaved ? (
+                        <View style={styles.supportingSavedRow}>
+                          <View style={styles.supportingSavedLabel}>
+                            <Ionicons name="checkmark-circle" size={17} color={C.accent} />
+                            <Text style={styles.docSub}>Saved to your profile</Text>
+                          </View>
+                          <TouchableOpacity
+                            style={[styles.supportingRemoveButton, webPointer]}
+                            onPress={() => removeSupportingDocument(field)}
+                            disabled={isDeleting}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove ${field.documentType}`}
+                          >
+                            {isDeleting
+                              ? <ActivityIndicator size="small" color={C.error} />
+                              : <Ionicons name="trash-outline" size={18} color={C.error} />}
+                          </TouchableOpacity>
+                        </View>
+                      ) : (
+                        <>
+                          <View style={styles.supportingPhotoActions}>
+                            <TouchableOpacity
+                              style={[styles.supportingPhotoButton, webPointer]}
+                              onPress={() => void handleSupportingImagePick(field.localId, 'camera')}
+                              activeOpacity={0.8}
+                            >
+                              <Ionicons name="camera-outline" size={17} color={C.primary} />
+                              <Text style={styles.supportingPhotoText}>Take photo</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[styles.supportingPhotoButton, webPointer]}
+                              onPress={() => void handleSupportingImagePick(field.localId, 'library')}
+                              activeOpacity={0.8}
+                            >
+                              <Ionicons name="image-outline" size={17} color={C.primary} />
+                              <Text style={styles.supportingPhotoText}>Choose photo</Text>
+                            </TouchableOpacity>
+                          </View>
+                          <View style={styles.supportingFooter}>
+                            <TouchableOpacity
+                              style={[styles.supportingRemoveButton, webPointer]}
+                              onPress={() => removeSupportingDocument(field)}
+                              accessibilityRole="button"
+                              accessibilityLabel="Remove document field"
+                            >
+                              <Ionicons name="close-circle-outline" size={20} color={C.inkFaint} />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[styles.supportingSaveButton, (!field.documentType || !field.imageBase64 || isSaving) && styles.saveBtnDisabled, webPointer]}
+                              onPress={() => void saveSupportingDocument(field)}
+                              disabled={!field.documentType || !field.imageBase64 || isSaving}
+                              accessibilityRole="button"
+                              accessibilityLabel="Save supporting document"
+                            >
+                              {isSaving
+                                ? <ActivityIndicator size="small" color={C.white} />
+                                : <Ionicons name="save-outline" size={16} color={C.white} />}
+                              <Text style={styles.smallBtnText}>Save</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </>
+                      )}
+                    </View>
+                  );
+                })}
+              </Section>
+
               {/* Children */}
               <Section
                 icon="people-outline"
@@ -1315,6 +1549,17 @@ export default function ProfileScreen() {
           updateField('monthlyIncome', midpoint);
         }}
         onClose={() => setMonthlyIncomeOpen(false)}
+      />
+
+      <PickerModal
+        visible={!!supportingTypeFieldId}
+        title="Select supporting document"
+        options={SUPPORTING_DOCUMENT_TYPES}
+        value={supportingDocuments.find((field) => field.localId === supportingTypeFieldId)?.documentType || ''}
+        onSelect={(documentType) => {
+          if (supportingTypeFieldId) handleSupportingTypeSelect(supportingTypeFieldId, documentType);
+        }}
+        onClose={() => setSupportingTypeFieldId(null)}
       />
 
       {/* Birth certificate viewer */}
@@ -1743,6 +1988,62 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   },
   docTitle: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '700', color: C.ink },
   docSub: { fontFamily: 'InterBody', fontSize: 12, color: C.inkSoft, marginTop: 2 },
+  supportingField: {
+    gap: 10,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: C.line,
+    backgroundColor: dark ? C.bg : '#FBFDFA',
+    marginBottom: 10,
+  },
+  supportingTypeButton: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: C.line,
+    backgroundColor: C.card,
+  },
+  supportingPreview: {
+    width: '100%',
+    height: 190,
+    borderRadius: 12,
+    backgroundColor: C.lineSoft,
+  },
+  supportingPhotoActions: { flexDirection: 'row', gap: 8 },
+  supportingPhotoButton: {
+    flex: 1,
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: C.line,
+    backgroundColor: C.card,
+  },
+  supportingPhotoText: { fontFamily: 'InterBody', fontSize: 12, fontWeight: '600', color: C.ink },
+  supportingFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  supportingSavedRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  supportingSavedLabel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  supportingRemoveButton: { minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' },
+  supportingSaveButton: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    borderRadius: 11,
+    backgroundColor: C.primaryDark,
+  },
   docActions: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.line },
   docActionBtn: {
     flex: 1,

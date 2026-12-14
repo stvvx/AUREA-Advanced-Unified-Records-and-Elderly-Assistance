@@ -68,6 +68,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
 
   // Visemes
   private visemeListeners: Set<VisemeCallback> = new Set();
+  private recognitionLanguage = 'fil-PH';
   private visemeTimer: any = null;
 
   // Word-timing lip sync state
@@ -165,7 +166,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
 
       this.recognition.continuous = false;
       this.recognition.interimResults = true;
-      this.recognition.lang = 'fil-PH';
+      this.recognition.lang = this.recognitionLanguage;
 
       console.log('[LOLO STT] Browser SpeechRecognition initialized.');
     } catch (error) {
@@ -1341,6 +1342,11 @@ if (!sound.isLoaded) {
     return true;
   }
 
+  public setRecognitionLanguage(language: string): void {
+    this.recognitionLanguage = language || 'fil-PH';
+    if (this.recognition) this.recognition.lang = this.recognitionLanguage;
+  }
+
     // ===========================================================================
   // HANDS-FREE LISTENING
   // ===========================================================================
@@ -1490,7 +1496,7 @@ if (!sound.isLoaded) {
     };
 
     try {
-      this.recognition.lang = 'fil-PH';
+      this.recognition.lang = this.recognitionLanguage;
       this.recognition.continuous = true;
       this.recognition.start();
       this.isListeningActive = true;
@@ -1920,7 +1926,7 @@ if (!sound.isLoaded) {
         };
 
       this.recognition.lang =
-        'fil-PH';
+        this.recognitionLanguage;
 
       this.recognition.start();
 

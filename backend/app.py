@@ -20,6 +20,7 @@ from services.email_notifications import ACTIVITY_LABELS, PROFILE_CHECKLIST, is_
 from flask import Flask, jsonify, request, send_file
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from services.registration_id import scan_registration_id
+from services.text_moderation import mask_bad_words
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import face_verifier
@@ -1449,7 +1450,7 @@ def _birth_certificate_signed_url(storage_path):
         timeout=15,
     )
     if not response.ok:
-        raise RuntimeError("Could not create a private birth certificate link.")
+        raise RuntimeError("Could not create a private document link.")
     payload = response.json()
     signed_path = payload.get("signedURL") or payload.get("signedUrl")
     if not signed_path:
@@ -1646,6 +1647,131 @@ def upload_birth_certificate(user_id):
         return jsonify({"message": "Invalid birth certificate file data."}), 400
     except Exception as exc:
         return jsonify({"message": str(exc)}), 500
+
+
+SUPPORTING_DOCUMENT_TYPES = {
+    "Other Valid IDs",
+    "Marriage Certificate",
+    "CENOMAR",
+    "Barangay Certificate / Residency",
+    "Medical Record",
+}
+
+
+@app.route("/api/user/<int:user_id>/supporting-documents", methods=["GET", "POST", "OPTIONS"])
+def user_supporting_documents(user_id):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, auth_error = require_own_user_session(user_id)
+    if auth_error:
+        return auth_error
+
+    if request.method == "GET":
+        try:
+            rows = supabase_rest("GET", "profile_supporting_documents", params={
+                "user_id": f"eq.{user_id}",
+                "select": "id,document_type,storage_path,created_at",
+                "order": "created_at.desc",
+            }) or []
+            if isinstance(rows, dict):
+                rows = [rows]
+            documents = [{
+                "id": row["id"],
+                "documentType": row["document_type"],
+                "imageUrl": _birth_certificate_signed_url(row["storage_path"]),
+                "createdAt": row.get("created_at"),
+            } for row in rows if isinstance(row, dict)]
+            response = jsonify({"documents": documents})
+            response.headers["Cache-Control"] = "no-store"
+            return response, 200
+        except Exception as exc:
+            app.logger.exception("Could not load profile supporting documents")
+            return jsonify({"message": str(exc) or "Could not load supporting documents."}), 500
+
+    data = request.get_json(silent=True) or {}
+    document_type = str(data.get("documentType") or "").strip()
+    mime_type = str(data.get("mimeType") or "").lower()
+    image_b64 = data.get("image") or ""
+    if document_type not in SUPPORTING_DOCUMENT_TYPES:
+        return jsonify({"message": "Choose a valid supporting document type."}), 400
+    if mime_type not in {"image/jpeg", "image/jpg", "image/png"}:
+        return jsonify({"message": "Supporting documents must be JPG or PNG images."}), 400
+    if not isinstance(image_b64, str) or not image_b64.strip():
+        return jsonify({"message": "Choose or take a document photo first."}), 400
+
+    try:
+        clean_b64 = image_b64.split(",", 1)[1] if image_b64.startswith("data:") and "," in image_b64 else image_b64
+        file_bytes = base64.b64decode(clean_b64.strip(), validate=True)
+        if not file_bytes or len(file_bytes) > 10 * 1024 * 1024:
+            return jsonify({"message": "The image must be smaller than 10 MB."}), 400
+        extension = ".png" if mime_type == "image/png" else ".jpg"
+        file_path = f"user_{user_id}/supporting_documents/{secrets.token_hex(12)}{extension}"
+        storage_url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_DOCUMENTS_BUCKET}/{file_path}"
+        upload = requests.put(storage_url, headers={
+            **_storage_headers(mime_type), "x-upsert": "false",
+        }, data=file_bytes, timeout=30)
+        if not upload.ok:
+            return jsonify({"message": f"Supporting document upload failed: {upload.text or upload.reason}"}), 500
+
+        try:
+            signed_url = _birth_certificate_signed_url(file_path)
+            rows = supabase_rest("POST", "profile_supporting_documents", payload={
+                "user_id": user_id,
+                "document_type": document_type,
+                "storage_path": file_path,
+            })
+            row = rows[0] if isinstance(rows, list) and rows else rows
+            if not isinstance(row, dict) or not row.get("id"):
+                raise RuntimeError("Supporting document record could not be saved.")
+        except Exception:
+            requests.delete(
+                f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_DOCUMENTS_BUCKET}/{file_path}",
+                headers=_storage_headers(), timeout=10,
+            )
+            raise
+
+        response = jsonify({"document": {
+            "id": row.get("id"),
+            "documentType": row.get("document_type", document_type),
+            "imageUrl": signed_url,
+            "createdAt": row.get("created_at"),
+        }})
+        response.headers["Cache-Control"] = "no-store"
+        return response, 201
+    except (ValueError, base64.binascii.Error):
+        return jsonify({"message": "Invalid image data. Please choose the photo again."}), 400
+    except Exception as exc:
+        app.logger.exception("Could not save profile supporting document")
+        return jsonify({"message": str(exc) or "Could not save supporting document."}), 500
+
+
+@app.route("/api/user/<int:user_id>/supporting-documents/<document_id>", methods=["DELETE", "OPTIONS"])
+def delete_user_supporting_document(user_id, document_id):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, auth_error = require_own_user_session(user_id)
+    if auth_error:
+        return auth_error
+    try:
+        rows = supabase_rest("GET", "profile_supporting_documents", params={
+            "id": f"eq.{document_id}", "user_id": f"eq.{user_id}",
+            "select": "id,storage_path", "limit": "1",
+        }) or []
+        if not rows:
+            return jsonify({"message": "Supporting document not found."}), 404
+        row = rows[0]
+        supabase_rest("DELETE", "profile_supporting_documents", params={
+            "id": f"eq.{document_id}", "user_id": f"eq.{user_id}",
+        })
+        if row.get("storage_path"):
+            requests.delete(
+                f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_DOCUMENTS_BUCKET}/{row['storage_path'].lstrip('/')}",
+                headers=_storage_headers(), timeout=10,
+            )
+        return jsonify({"message": "Supporting document removed."}), 200
+    except Exception as exc:
+        app.logger.exception("Could not delete profile supporting document")
+        return jsonify({"message": str(exc) or "Could not delete supporting document."}), 500
 
 
 # ---------------------------------------------------------------------------
@@ -4274,7 +4400,7 @@ def submit_service_feedback():
         rating = int(payload.get("rating"))
     except (TypeError, ValueError):
         return jsonify({"message": "Choose a rating from 1 to 5 stars."}), 400
-    comments = str(payload.get("comments") or "").strip()
+    comments = mask_bad_words(str(payload.get("comments") or "").strip())
     if rating < 1 or rating > 5:
         return jsonify({"message": "Choose a rating from 1 to 5 stars."}), 400
     if not comments or len(comments) > 2000:
@@ -4391,7 +4517,7 @@ def community_posts():
         if request.method == "POST":
             data = request.get_json(silent=True) or {}
             title = str(data.get("title") or "").strip()
-            body = str(data.get("body") or "").strip()
+            body = mask_bad_words(str(data.get("body") or "").strip())
             if not body:
                 return jsonify({"message": "A message is required."}), 400
             if not title:
@@ -4659,7 +4785,7 @@ def update_community_post(post_id):
         if request.method == "DELETE":
             supabase_rest("DELETE", "community_posts", params={"id": f"eq.{post_id}"})
             return jsonify({"message": "Post deleted."}), 200
-        body = str((request.get_json(silent=True) or {}).get("body") or "").strip()
+        body = mask_bad_words(str((request.get_json(silent=True) or {}).get("body") or "").strip())
         if not body:
             return jsonify({"message": "A message is required."}), 400
         updated = supabase_rest("PATCH", "community_posts", params={"id": f"eq.{post_id}"}, payload={
@@ -4677,7 +4803,7 @@ def create_community_comment(post_id):
     user, error = require_admin_session({"user", "senior", "senior citizen", *ADMIN_ROLES})
     if error:
         return error
-    body = str((request.get_json(silent=True) or {}).get("body") or "").strip()
+    body = mask_bad_words(str((request.get_json(silent=True) or {}).get("body") or "").strip())
     if not body:
         return jsonify({"message": "A comment is required."}), 400
     try:
@@ -4702,7 +4828,7 @@ def update_community_comment(comment_id):
         if request.method == "DELETE":
             supabase_rest("DELETE", "community_comments", params={"id": f"eq.{comment_id}"})
             return jsonify({"message": "Comment deleted."}), 200
-        body = str((request.get_json(silent=True) or {}).get("body") or "").strip()
+        body = mask_bad_words(str((request.get_json(silent=True) or {}).get("body") or "").strip())
         if not body:
             return jsonify({"message": "A comment is required."}), 400
         updated = supabase_rest("PATCH", "community_comments", params={"id": f"eq.{comment_id}"}, payload={

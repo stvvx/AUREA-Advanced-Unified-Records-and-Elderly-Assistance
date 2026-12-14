@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
@@ -7,6 +7,7 @@ import { API_BASE_URL } from '../services/loloApi';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
+import { Text as NativeText } from './AppText';
 import { publishAccountVerificationCount, subscribeAccountVerificationCount } from '../lib/accountVerificationCount';
 
 type QueueRecord = {
@@ -196,6 +197,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         { key: 'services', label: 'Service records', icon: 'documents', route: '/admin-records' },
         { key: 'blockchain', label: 'Polygon blockchain', icon: 'cube', route: '/admin-blockchain' },
         { key: 'audit', label: 'Audit logs', icon: 'server', route: '/admin-management', params: { section: 'audit' } },
+        { key: 'settings', label: 'Settings', icon: 'settings-outline', route: '/settings' },
       ]
     : medicalRole
       ? [
@@ -206,6 +208,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
             { key: 'checkup-feedback', label: 'Check-up feedback', icon: 'chatbox-ellipses', route: '/admin-checkup-feedback' },
             { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
           ] : []),
+          { key: 'settings', label: 'Settings', icon: 'settings-outline', route: '/settings' },
         ]
       : [
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
@@ -216,6 +219,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         { key: 'service-delivery', label: 'Service Delivery', icon: 'briefcase', route: '/admin-service-delivery' },
         { key: 'services', label: 'Service records', icon: 'documents', route: '/admin-records' },
         { key: 'chat', label: 'Senior chat', icon: 'chatbubbles', route: '/chat' },
+        { key: 'settings', label: 'Settings', icon: 'settings-outline', route: '/settings' },
       ];
 
   const navigate = (item: { route: string; params?: Record<string, string> }) => {
