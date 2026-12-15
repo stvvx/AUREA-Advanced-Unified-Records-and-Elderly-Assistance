@@ -33,7 +33,7 @@ type Account = {
   oscaIdNumber?: string;
   role?: string;
   isVerified?: boolean;
-  createdAt?: string;
+  createdAt?: string | null;
   verifiedAt?: string | null;
 };
 
@@ -56,6 +56,15 @@ function formatDateTime(value?: string | null) {
   }).format(date);
 }
 
+function formatAccountCreatedAt(value?: string | null) {
+  if (!value) return 'Unavailable';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return 'Unavailable';
+  return new Intl.DateTimeFormat('en-PH', {
+    timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short',
+  }).format(date);
+}
+
 function accountActivityDate(account: Account) {
   return account.isVerified ? account.verifiedAt || account.createdAt : account.createdAt;
 }
@@ -71,20 +80,12 @@ function dateInputValue(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-function waitingDuration(value?: string) {
-  if (!value) return '';
-  const created = new Date(value).getTime();
-  if (!Number.isFinite(created)) return '';
-  const elapsedMinutes = Math.max(0, Math.floor((Date.now() - created) / 60_000));
-  if (elapsedMinutes < 60) return `${elapsedMinutes} ${elapsedMinutes === 1 ? 'minute' : 'minutes'}`;
-  const elapsedHours = Math.floor(elapsedMinutes / 60);
-  if (elapsedHours < 24) return `${elapsedHours} ${elapsedHours === 1 ? 'hour' : 'hours'}`;
-  const elapsedDays = Math.floor(elapsedHours / 24);
-  if (elapsedDays < 30) return `${elapsedDays} ${elapsedDays === 1 ? 'day' : 'days'}`;
-  const elapsedMonths = Math.floor(elapsedDays / 30);
-  if (elapsedMonths < 12) return `${elapsedMonths} ${elapsedMonths === 1 ? 'month' : 'months'}`;
-  const elapsedYears = Math.floor(elapsedDays / 365);
-  return `${elapsedYears} ${elapsedYears === 1 ? 'year' : 'years'}`;
+function pendingDurationDays(value?: string | null) {
+  if (!value) return 'Unavailable';
+  const createdAt = new Date(value).getTime();
+  if (!Number.isFinite(createdAt)) return 'Unavailable';
+  const fullDays = Math.max(0, Math.floor((Date.now() - createdAt) / 86_400_000));
+  return `${fullDays} days`;
 }
 
 function ProfileField({ label, value }: { label: string; value?: string | number | boolean | null }) {
@@ -292,9 +293,10 @@ export default function AccountVerificationScreen() {
                   <Text style={s.name}>{fullName(account)}</Text>
                   <View style={s.addressRow}><Ionicons name="location-outline" size={16} color={C.muted} /><Text style={s.address}>{address}</Text></View>
                   <Text style={[s.status, { color: verified ? C.brand : C.amber }]}>{verified ? 'Verified by OSCA' : 'Pending verification'}</Text>
+                  <Text style={s.dateMeta}>Account Creation: {formatAccountCreatedAt(account.createdAt)}</Text>
                   {verified
                     ? !!formatDateTime(account.verifiedAt) && <Text style={s.dateMeta}>Verified {formatDateTime(account.verifiedAt)}</Text>
-                    : !!formatDateTime(account.createdAt) && <Text style={s.dateMeta}>Awaiting since {formatDateTime(account.createdAt)} · {waitingDuration(account.createdAt)}</Text>}
+                    : <Text style={s.dateMeta}>Pending for {pendingDurationDays(account.createdAt)}</Text>}
                 </View>
                 <View style={s.cardActions}>
                   <Pressable onPress={() => setInfoTarget(account)} accessibilityRole="button"
@@ -344,8 +346,9 @@ export default function AccountVerificationScreen() {
               <ProfileField label="Spouse" value={infoTarget.spouse} />
               <ProfileField label="Illness / health notes" value={infoTarget.illness} />
               <ProfileField label="Birth certificate" value={infoTarget.hasBirthCertificate} />
+              <ProfileField label="Date created" value={formatAccountCreatedAt(infoTarget.createdAt)} />
+              {!infoTarget.isVerified && <ProfileField label="Pending for" value={pendingDurationDays(infoTarget.createdAt)} />}
               {infoTarget.isVerified && <ProfileField label="Verified on" value={formatDateTime(infoTarget.verifiedAt) || undefined} />}
-              {!infoTarget.isVerified && <ProfileField label="Awaiting verification since" value={formatDateTime(infoTarget.createdAt) || undefined} />}
             </ScrollView>}
           </View>
         </View>
