@@ -61,6 +61,33 @@ const QUICK_PROMPTS = [
   'May available po bang medical assistance ngayon?',
 ];
 
+const CHAT_BAD_WORDS = [
+  'motherfucker', 'bullshit', 'asshole', 'bastard', 'bitch', 'cunt', 'dammit',
+  'dick', 'fucker', 'fuck', 'piss', 'shit', 'slut', 'whore', 'gago', 'gaga',
+  'bobo', 'tanga', 'ulol', 'putang ina', 'puta', 'tite', 'puke', 'leche',
+  'bwisit', 'crap', 'damn', 'ass', 'nigga', 'nigger', 
+
+  // Filipino and Taglish additions
+  'putangina', 'putang ina mo', 'tangina', 'tang ina', 'tangina mo',
+  'punyeta', 'peste', 'lintik', 'hinayupak', 'hayop ka',
+  'kupal', ' kupal ka', 'tarantado', 'engot', 'unggoy',
+  'buwisit', 'yawa', 'atay', 'demonyo', 'kingina',
+  'nakakabwisit', 'leche ka', 'gago ka', 'bobo ka', 'ulol ka',
+  'inutil', 'siraulo', 'tanga ka', 'pakyu', 'pak u', 'gago', 'kumag', 'bwiset', 'tangina niyo', 
+];
+const CHAT_BAD_WORD_PATTERN = new RegExp(
+  `(^|[^a-z0-9_])(?:${CHAT_BAD_WORDS.sort((a, b) => b.length - a.length)
+    .map((word) => word.split('').filter((char) => /[a-z0-9]/i.test(char)).join('[\\W_]*'))
+    .join('|')})(?![a-z0-9_])`,
+  'gi',
+);
+
+function censorChatText(value: string): string {
+  return value.replace(CHAT_BAD_WORD_PATTERN, (match, prefix: string) =>
+    `${prefix}${'*'.repeat(match.length - prefix.length)}`,
+  );
+}
+
 function formatTime(isoString?: string): string {
   if (!isoString) return '';
   try {
@@ -69,6 +96,38 @@ function formatTime(isoString?: string): string {
   } catch {
     return '';
   }
+}
+
+function getDateDividerLabel(isoString?: string): string {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  if (!Number.isFinite(date.getTime())) return '';
+
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const messageDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const dayDiff = Math.round((today.getTime() - messageDay.getTime()) / 86400000);
+  const dayLabel = dayDiff === 0
+    ? 'Today'
+    : dayDiff === 1
+      ? 'Yesterday'
+      : date.toLocaleDateString([], { month: 'short', day: 'numeric', year: date.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  const timeLabel = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return `${dayLabel}, ${timeLabel}`;
+}
+
+function shouldShowTimeDivider(current?: string, previous?: string): boolean {
+  if (!current) return false;
+  const currentDate = new Date(current);
+  if (!Number.isFinite(currentDate.getTime())) return false;
+  if (!previous) return true;
+  const previousDate = new Date(previous);
+  if (!Number.isFinite(previousDate.getTime())) return true;
+
+  const crossedDate = currentDate.getFullYear() !== previousDate.getFullYear()
+    || currentDate.getMonth() !== previousDate.getMonth()
+    || currentDate.getDate() !== previousDate.getDate();
+  return crossedDate || currentDate.getTime() - previousDate.getTime() >= 30 * 60 * 1000;
 }
 
 export default function ChatScreen() {
@@ -215,7 +274,7 @@ export default function ChatScreen() {
       senderId: user.id,
       senderRole: isAdmin ? 'osca admin' : 'user',
       senderName,
-      message: text,
+      message: censorChatText(text),
       read: false,
       createdAt: new Date().toISOString(),
     };
@@ -273,11 +332,19 @@ export default function ChatScreen() {
   }, [threads, contacts, searchQuery]);
 
   // ── Render Message Item ───────────────────────────────────────────────────
-  const renderMessageItem = ({ item }: { item: ChatMessage }) => {
+  const renderMessageItem = ({ item, index }: { item: ChatMessage; index: number }) => {
+    const previousMessage = index > 0 ? messages[index - 1] : undefined;
+    const showTimeDivider = shouldShowTimeDivider(item.createdAt, previousMessage?.createdAt);
     const isMe = item.senderId === user?.id || (isAdmin && item.senderRole !== 'user') || (!isAdmin && item.senderRole === 'user');
 
     return (
-      <View style={[s.bubbleRow, isMe ? s.bubbleRowMe : s.bubbleRowOther]}>
+      <View>
+        {showTimeDivider && (
+          <View style={s.timeDividerWrap}>
+            <Text style={s.timeDividerText}>{getDateDividerLabel(item.createdAt)}</Text>
+          </View>
+        )}
+        <View style={[s.bubbleRow, isMe ? s.bubbleRowMe : s.bubbleRowOther]}>
         {!isMe && (
           <View style={s.senderAvatar}>
             <Ionicons
@@ -311,6 +378,7 @@ export default function ChatScreen() {
               />
             )}
           </View>
+        </View>
         </View>
       </View>
     );
@@ -879,6 +947,21 @@ const s = StyleSheet.create({
   messageList: {
     padding: sp(4),
     paddingBottom: sp(6),
+  },
+  timeDividerWrap: {
+    alignSelf: 'center',
+    marginTop: 10,
+    marginBottom: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: '#E7EEE9',
+  },
+  timeDividerText: {
+    fontFamily: 'InterBody',
+    fontSize: 11,
+    fontWeight: '600',
+    color: C.inkSoft,
   },
   bubbleRow: {
     flexDirection: 'row',

@@ -29,6 +29,7 @@ import requests
 from config import Config
 from services.memory_service import _supabase
 from services.user_sessions import authenticated_user_from_token
+from services.text_moderation import mask_bad_words
 
 osca_chat_bp = Blueprint("osca_chat", __name__, url_prefix="/api/chat")
 
@@ -101,7 +102,9 @@ def _serialize_message(row: dict | sqlite3.Row) -> dict:
         "senderId": row.get("sender_id"),
         "senderRole": row.get("sender_role") or "user",
         "senderName": row.get("sender_name") or "",
-        "message": row.get("message") or "",
+        # Apply moderation at the API boundary as well as when storing new
+        # messages, so older messages are censored for both chat participants.
+        "message": mask_bad_words(row.get("message") or ""),
         "read": bool(row.get("read")),
         "createdAt": row.get("created_at") or "",
     }
@@ -210,7 +213,7 @@ def messages():
     message_text = body.get("message")
     if user_id is None or not isinstance(message_text, str) or not message_text.strip():
         return jsonify({"message": "A valid userId and message are required."}), 400
-    message_text = message_text.strip()
+    message_text = mask_bad_words(message_text.strip())
     if len(message_text) > 4000:
         return jsonify({"message": "Messages must be 4,000 characters or fewer."}), 400
     if not is_admin and user_id != int(requester["id"]):
@@ -305,7 +308,7 @@ def threads():
                 "userId": uid,
                 "userName": f"Senior Citizen #{uid}",
                 "avatarUrl": None,
-                "lastMessage": r.get("message", ""),
+                "lastMessage": mask_bad_words(r.get("message", "")),
                 "lastMessageAt": r.get("created_at", ""),
                 "lastSenderRole": r.get("sender_role", "user"),
                 "lastSenderName": r.get("sender_name", ""),
