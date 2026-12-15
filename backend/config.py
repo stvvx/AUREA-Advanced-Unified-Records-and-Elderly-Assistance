@@ -62,7 +62,7 @@ class Config:
     # ── AI / Gemini ───────────────────────────────────────────────────────────
     GEMINI_API_KEY: str = os.environ.get("GEMINI_API_KEY", "").strip()
 
-    # The Gemini model to use for LOLO AUREA conversations.
+    # The Gemini model to use for LOLO PAT conversations.
     # gemini-1.5-flash is fast and cost-effective for real-time chat.
     GEMINI_MODEL: str = os.environ.get("GEMINI_MODEL", "gemini-1.5-flash")
 
@@ -70,7 +70,7 @@ class Config:
     GROQ_API_KEY: str = os.environ.get("GROQ_API_KEY", "").strip()
     GROQ_STT_MODEL: str = os.environ.get("GROQ_STT_MODEL", "whisper-large-v3-turbo")
 
-    # ── LOLO AUREA Conversation Settings ─────────────────────────────────────
+    # ── LOLO PAT Conversation Settings ─────────────────────────────────────
 
     # Maximum number of past messages to include in each AI prompt.
     # Higher = better context but more tokens used.
@@ -93,9 +93,9 @@ class Config:
         os.environ.get("LOLO_MEMORY_EXTRACTION_THRESHOLD", "0.7")
     )
 
-    # ── LOLO AUREA Voice Settings ─────────────────────────────────────────────
+    # ── LOLO PAT Voice Settings ─────────────────────────────────────────────
 
-    # Default language for LOLO AUREA (BCP 47).
+    # Default language for LOLO PAT (BCP 47).
     # 'fil-PH' = Filipino/Tagalog, 'en-PH' = English (Philippine)
     LOLO_DEFAULT_LANGUAGE: str = os.environ.get("LOLO_DEFAULT_LANGUAGE", "fil-PH")
 
@@ -150,7 +150,7 @@ class Config:
         if not cls.GEMINI_API_KEY:
             warnings.append(
                 "WARNING: GEMINI_API_KEY is not set. "
-                "LOLO AUREA will use fallback rule-based responses only."
+                "LOLO PAT will use fallback rule-based responses only."
             )
 
         return warnings

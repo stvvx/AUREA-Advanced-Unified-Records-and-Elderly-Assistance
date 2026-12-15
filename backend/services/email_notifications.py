@@ -514,7 +514,7 @@ def notify_announcement_push(announcement):
     messages = [
         {
             "to": token,
-            "title": "New Announcement from Lolo Aurea",
+            "title": "New Announcement from Lolo Pat",
             "body": f"{title}: {preview}",
             "sound": "default",
             "channelId": "announcements",

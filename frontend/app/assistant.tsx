@@ -17,11 +17,16 @@ import { useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 
 import BlenderElder3D from '../components/assistant/BlenderElder3D';
-import { speechEngine } from '../lib/speechEngine';
+import { speechEngine, type SpeechWordBoundary } from '../lib/speechEngine';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
 import { Emotion } from '../types/lolo';
+import {
+  detectLoloReplyLanguage,
+  matchLoloFastIntent,
+  type LoloReplyLanguage,
+} from '../lib/loloFastIntents';
 import {
   requestLoloTTS,
   streamLoloMessage,
@@ -180,15 +185,6 @@ function takeSpeechUnit(
     : { text: '', rest: buffer };
 }
 
-function splitSubtitleParts(text: string): string[] {
-  const words = text.replace(/\[ACTION:[A-Z_]+\]/g, '').trim().split(/\s+/).filter(Boolean);
-  const parts: string[] = [];
-  for (let index = 0; index < words.length; index += 9) {
-    parts.push(words.slice(index, index + 9).join(' '));
-  }
-  return parts;
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // SCREEN
 // ─────────────────────────────────────────────────────────────────────────────
@@ -202,9 +198,6 @@ export default function AssistantScreen() {
   useEffect(() => {
     speechEngine.setRecognitionLanguage(speechLanguage === 'fil' ? 'fil-PH' : 'en-US');
   }, [speechLanguage]);
-  const thinkingText = language === 'filipino'
-    ? 'Sandali lang po, iniisip ni Lolo Pat ang inyong tanong...'
-    : 'Please wait while Lolo Pat thinks about your question...';
   const styles = dark ? darkStyles : lightStyles;
   const { width } = useWindowDimensions();
 
@@ -216,8 +209,60 @@ export default function AssistantScreen() {
   const responseAbortRef = useRef<AbortController | null>(null);
   const responseGenerationRef = useRef(0);
   const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const subtitleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const subtitleHoldRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const processingFillersRef = useRef(new Map<LoloReplyLanguage, { text: string; audioBase64: string; wordBoundaries?: SpeechWordBoundary[]; speechText?: string }[]>());
+  const fillerLoadRef = useRef(new Map<LoloReplyLanguage, Promise<void>>());
+  const fillerAttemptedRef = useRef(new Set<LoloReplyLanguage>());
+  const lastFillerTextRef = useRef('');
   const [handsFree, setHandsFree] = useState(true);
+
+  const preloadProcessingFillers = (replyLanguage: LoloReplyLanguage): Promise<void> => {
+    if (processingFillersRef.current.has(replyLanguage)) return Promise.resolve();
+    const existingLoad = fillerLoadRef.current.get(replyLanguage);
+    if (existingLoad) return existingLoad;
+    if (fillerAttemptedRef.current.has(replyLanguage)) return Promise.resolve();
+    const fillerTexts: Record<LoloReplyLanguage, string[]> = {
+      fil: ['Sandali lang po, nag-iisip si Lolo.', 'Teka lang po, iniisip ni Lolo.'],
+      en: ['One moment, I am thinking.', 'Please give me a moment to think.'],
+      ceb: ['Kadiyot lang, naghunahuna pa ko.', 'Hulat sa kadiyot, palihug.'],
+      ilo: ['Uray man, panpanunotek pay.', 'Sagpaminsan, utobek daytoy.'],
+    };
+
+    const preloadStartedAt = Date.now();
+    const load = Promise.all(
+      fillerTexts[replyLanguage].map(async (text) => {
+        try {
+          const result = await requestLoloTTS({
+            text,
+            language: replyLanguage === 'fil' ? 'fil' : replyLanguage === 'en' ? 'en' : 'fil',
+          });
+          return result.success && result.audioBase64
+            ? { text, audioBase64: result.audioBase64, wordBoundaries: result.wordBoundaries, speechText: result.speechText }
+            : null;
+        } catch (error) {
+          console.warn('[LOLO TTS] A waiting phrase could not be preloaded:', error);
+          return null;
+        }
+      })
+    ).then((items) => {
+      const ready = items.filter((item) => item !== null);
+      if (ready.length) {
+        processingFillersRef.current.set(replyLanguage, ready);
+        fillerAttemptedRef.current.add(replyLanguage);
+        console.log(`[LATENCY] processing_fillers_cached language=${replyLanguage} ms=${Date.now() - preloadStartedAt}`);
+      } else {
+        fillerAttemptedRef.current.delete(replyLanguage);
+      }
+    }).catch((error) => {
+      fillerAttemptedRef.current.delete(replyLanguage);
+      console.warn('[LOLO TTS] Could not preload thinking fillers:', error);
+    }).finally(() => {
+      fillerLoadRef.current.delete(replyLanguage);
+    });
+
+    fillerLoadRef.current.set(replyLanguage, load);
+    return load;
+  };
 
    const resumeListening = () => {
     if (!handsFreeRef.current || busyRef.current) return;
@@ -266,43 +311,52 @@ export default function AssistantScreen() {
   const speakAndResume = (
     text: string,
     audioBase64?: string,
-    onComplete?: () => void
+    onComplete?: () => void,
+    ttsLanguage: string = speechLanguage === 'fil' ? 'fil-PH' : 'en-US'
   ) => {
     busyRef.current = true;
-    if (subtitleTimerRef.current) clearTimeout(subtitleTimerRef.current);
-    const subtitleParts = splitSubtitleParts(text);
-    let subtitleIndex = 0;
-    const scheduleSubtitle = () => {
-      if (subtitleTimerRef.current) clearTimeout(subtitleTimerRef.current);
-      if (subtitleIndex >= subtitleParts.length - 1) return;
-      const wordsInPart = subtitleParts[subtitleIndex].split(/\s+/).length;
-      subtitleTimerRef.current = setTimeout(() => {
-        subtitleIndex += 1;
-        setCurrentSpeech(subtitleParts[subtitleIndex]);
-        scheduleSubtitle();
-      }, Math.max(1800, wordsInPart * 430));
-    };
+    const speechGeneration = responseGenerationRef.current;
+    if (subtitleHoldRef.current) clearTimeout(subtitleHoldRef.current);
     const onStart = () => {
+      if (speechGeneration !== responseGenerationRef.current) return;
       setIsSpeaking(true);
       setIsListening(false);
-      if (subtitleParts[0]) setCurrentSpeech(subtitleParts[0]);
-      scheduleSubtitle();
+      setCurrentSpeech('');
     };
     const finish = () => {
-      if (subtitleTimerRef.current) clearTimeout(subtitleTimerRef.current);
-      subtitleTimerRef.current = null;
-      setIsSpeaking(false);
-      busyRef.current = false;
-      onComplete?.();
-      resumeListening();
+      if (speechGeneration !== responseGenerationRef.current) return;
+      setCurrentSpeech(text.replace(/\[ACTION:[A-Z_]+\]/g, '').trim());
+      subtitleHoldRef.current = setTimeout(() => {
+        subtitleHoldRef.current = null;
+        if (speechGeneration !== responseGenerationRef.current) return;
+        setIsSpeaking(false);
+        busyRef.current = false;
+        onComplete?.();
+        resumeListening();
+      }, 300);
     };
 
     speechEngine.stopHandsFree();
 
     if (audioBase64) {
-      speechEngine.speakFromBase64(audioBase64, text, onStart, finish);
+      speechEngine.speakFromBase64(
+        audioBase64,
+        text,
+        onStart,
+        finish,
+        ttsLanguage,
+        undefined,
+        (displayText) => {
+          if (speechGeneration === responseGenerationRef.current) setCurrentSpeech(displayText);
+        }
+      );
     } else {
-      speechEngine.speak(text, onStart, finish, { language: speechLanguage === 'fil' ? 'fil-PH' : 'en-US' });
+      speechEngine.speak(text, onStart, finish, {
+        language: ttsLanguage,
+        onProgress: (displayText) => {
+          if (speechGeneration === responseGenerationRef.current) setCurrentSpeech(displayText);
+        },
+      });
     }
   };
 
@@ -408,9 +462,17 @@ export default function AssistantScreen() {
       ? `${user.firstName} ${user.lastName || ''}`.trim()
       : '';
 
-    const greetingText = language === 'filipino'
-      ? `Magandang araw po${fullName ? `, ${fullName}` : ''}! Ako po si Lolo Pat, ang inyong companion sa AUREA. Nandito po ako upang ipaliwanag ang mga serbisyo sa Pateros. Magsalita lamang po kayo, nakikinig po ako.`
-      : `Good day${fullName ? `, ${fullName}` : ''}! I am Lolo Pat, your AUREA companion. I can explain the services available in Pateros. Please speak whenever you are ready; I am listening.`;
+    // Warm fillers before hands-free listening starts; Filipino is always ready.
+    void preloadProcessingFillers('fil');
+    if (speechLanguage === 'en') void preloadProcessingFillers('en');
+    (['ceb', 'ilo'] as const).forEach((replyLanguage) => {
+      void preloadProcessingFillers(replyLanguage);
+    });
+
+    const greetingText =
+  language === 'filipino'
+    ? `Magandang araw po${fullName ? `, ${fullName}` : ''}! Ako po si Lolo Pat, ang inyong companion sa AUREA. Magsalita lamang po kayo, nakikinig po ako.`
+    : `Good day${fullName ? `, ${fullName}` : ''}! I am Lolo Pat, your AUREA companion. Please speak whenever you are ready; I am listening.`;
 
     setCurrentSpeech(greetingText);
 
@@ -420,7 +482,7 @@ export default function AssistantScreen() {
 
     return () => {
       clearTimeout(timer);
-      if (subtitleTimerRef.current) clearTimeout(subtitleTimerRef.current);
+      if (subtitleHoldRef.current) clearTimeout(subtitleHoldRef.current);
       responseAbortRef.current?.abort();
       handsFreeRef.current = false;
       speechEngine.stopHandsFree();
@@ -493,6 +555,43 @@ export default function AssistantScreen() {
   const handleVoiceQuestion = async (queryText: string) => {
     const textToSend = queryText.trim();
     if (!textToSend) return;
+    if (subtitleHoldRef.current) {
+      clearTimeout(subtitleHoldRef.current);
+      subtitleHoldRef.current = null;
+    }
+
+    const transcriptReceivedAt = Date.now();
+    const selectedReplyLanguage: LoloReplyLanguage = speechLanguage === 'fil' ? 'fil' : 'en';
+    console.log(`[LATENCY] transcript_received chars=${textToSend.length}`);
+    const intentStartedAt = Date.now();
+    const fastReply = matchLoloFastIntent(textToSend, selectedReplyLanguage);
+    console.log(`[LATENCY] intent_detection=${Date.now() - intentStartedAt}ms matched=${Boolean(fastReply)}`);
+
+    if (fastReply) {
+      responseAbortRef.current?.abort();
+      const fastResponseId = ++responseGenerationRef.current;
+      responseAbortRef.current = null;
+      speechEngine.stopHandsFree();
+      speechEngine.stop();
+      busyRef.current = true;
+      setIsListening(false);
+      setIsSpeaking(false);
+      setIsLoading(false);
+      setCurrentEmotion('neutral');
+      setCurrentSpeech(fastReply.text);
+      conversationHistoryRef.current = [
+        ...conversationHistoryRef.current,
+        { role: 'user', content: textToSend },
+        { role: 'assistant', content: fastReply.text },
+      ].slice(-20);
+      console.log(`[LATENCY] fast_intent=${fastReply.intent} transcript_to_match=${Date.now() - transcriptReceivedAt}ms`);
+      if (fastResponseId === responseGenerationRef.current) {
+        speakAndResume(fastReply.text, undefined, () => {
+          console.log(`[LATENCY] total_response_time=${Date.now() - transcriptReceivedAt}ms fast_intent=true`);
+        }, fastReply.language === 'en' ? 'en-US' : 'fil-PH');
+      }
+      return;
+    }
 
     const responseId = ++responseGenerationRef.current;
     responseAbortRef.current?.abort();
@@ -508,18 +607,26 @@ export default function AssistantScreen() {
     setIsLoading(true);
     setCurrentEmotion('thinking');
 
-    setCurrentSpeech(thinkingText);
+    setCurrentSpeech('');
 
-    const requestStartedAt = Date.now();
-    const audioQueue: { audioBase64: string; text: string }[] = [];
+    const requestStartedAt = transcriptReceivedAt;
+    const replyLanguage = detectLoloReplyLanguage(textToSend, selectedReplyLanguage);
+    const ttsLanguage = replyLanguage === 'en' ? 'en' : 'fil';
+    const nativeTtsLanguage = replyLanguage === 'en' ? 'en-US' : 'fil-PH';
+    const audioQueue: { audioBase64: string; text: string; wordBoundaries?: SpeechWordBoundary[]; speechText?: string }[] = [];
     let responseText = '';
     let pendingSpeech = '';
     let audioPlaybackActive = false;
+    let audioChunkGeneration = 0;
     let hasPlayedAudio = false;
     let firstAudioChunk = true;
     let streamFinished = false;
     let fallbackStarted = false;
     let receivedCompleteEvent = false;
+    let responseAudioReady = false;
+    let fillerPlaying = false;
+    let fillerPlaybackToken = 0;
+    let fillerTimer: ReturnType<typeof setTimeout> | null = null;
     let emotion: Emotion = 'neutral';
 
     const finishPlayback = () => {
@@ -532,22 +639,79 @@ export default function AssistantScreen() {
       resumeListening();
     };
 
-    const playNextAudio = () => {
-      if (responseId !== responseGenerationRef.current || audioPlaybackActive) {
+    let playNextAudio = () => {};
+
+    const startProcessingFiller = () => {
+      if (
+        responseId !== responseGenerationRef.current ||
+        responseAudioReady ||
+        fillerPlaying ||
+        hasPlayedAudio
+      ) return;
+
+      const choices = processingFillersRef.current.get(replyLanguage) || [];
+      if (!choices.length) return;
+      const previousIndex = choices.findIndex((item) => item.text === lastFillerTextRef.current);
+      const selected = choices[(previousIndex + 1) % choices.length];
+      if (!selected || selected.text === lastFillerTextRef.current) return;
+
+      fillerPlaying = true;
+      const playbackToken = ++fillerPlaybackToken;
+      lastFillerTextRef.current = selected.text;
+      console.log(`[LATENCY] processing_filler=starting after ${Date.now() - requestStartedAt}ms`);
+      speechEngine.speakFromBase64(
+        selected.audioBase64,
+        selected.text,
+        () => {
+          if (playbackToken !== fillerPlaybackToken || responseId !== responseGenerationRef.current) return;
+          const firstWord = selected.text.match(/\S+/)?.[0] || selected.text;
+          setCurrentSpeech(firstWord);
+          setIsSpeaking(true);
+          console.log(`[LATENCY] frontend_filler_playback_start=${Date.now() - requestStartedAt}ms`);
+        },
+        () => {
+          if (playbackToken !== fillerPlaybackToken || responseId !== responseGenerationRef.current) return;
+          fillerPlaying = false;
+          setIsSpeaking(false);
+          if (responseId === responseGenerationRef.current) playNextAudio();
+        },
+        nativeTtsLanguage,
+        selected.wordBoundaries,
+        (displayText) => {
+          if (playbackToken === fillerPlaybackToken && responseId === responseGenerationRef.current) {
+            setCurrentSpeech(displayText);
+          }
+        },
+        selected.speechText
+      );
+    };
+
+    const maybeStartProcessingFiller = () => {
+      if (responseAudioReady || fillerPlaying || hasPlayedAudio) return;
+      // Never make a TTS network request while a response is in flight.
+      if (!processingFillersRef.current.has(replyLanguage)) return;
+      startProcessingFiller();
+    };
+
+    playNextAudio = () => {
+      if (responseId !== responseGenerationRef.current || audioPlaybackActive || fillerPlaying) {
         return;
       }
 
       const next = audioQueue.shift();
       if (next) {
         audioPlaybackActive = true;
+        const chunkId = ++audioChunkGeneration;
         const onStart = () => {
+          if (responseId !== responseGenerationRef.current || chunkId !== audioChunkGeneration) return;
           hasPlayedAudio = true;
-          setCurrentSpeech(next.text);
+          setCurrentSpeech('');
           if (firstAudioChunk) {
             firstAudioChunk = false;
             console.log(
               `[LATENCY] frontend_audio_playback_start=${Date.now() - requestStartedAt}ms`
             );
+            console.log(`[LATENCY] frontend_answer_playback_start=${Date.now() - requestStartedAt}ms`);
             setIsSpeaking(true);
             setIsListening(false);
           }
@@ -558,9 +722,19 @@ export default function AssistantScreen() {
           next.text,
           onStart,
           () => {
+            if (responseId !== responseGenerationRef.current || chunkId !== audioChunkGeneration) return;
+            setCurrentSpeech('');
             audioPlaybackActive = false;
             playNextAudio();
-          }
+          },
+          nativeTtsLanguage,
+          next.wordBoundaries,
+          (displayText) => {
+            if (responseId === responseGenerationRef.current && chunkId === audioChunkGeneration) {
+              setCurrentSpeech(displayText);
+            }
+          },
+          next.speechText
         );
         return;
       }
@@ -572,14 +746,15 @@ export default function AssistantScreen() {
           console.log(
             `[LATENCY] total_response_time=${Date.now() - requestStartedAt}ms`
           );
-        });
+        }, nativeTtsLanguage);
         return;
       }
       finishPlayback();
     };
 
-        let ttsQueue = Promise.resolve();
-          let firstSentenceSent = false;
+    let ttsQueue = Promise.resolve();
+    let firstSentenceSent = false;
+    let firstTtsRequestLogged = false;
     let firstSentenceDone: Promise<unknown> = Promise.resolve();
 
     const enqueueSpeech = (rawSentence: string) => {
@@ -588,12 +763,16 @@ export default function AssistantScreen() {
 
       const isFirst = !firstSentenceSent;
       firstSentenceSent = true;
+      if (!firstTtsRequestLogged) {
+        firstTtsRequestLogged = true;
+        console.log(`[LATENCY] frontend_first_tts_request=${Date.now() - requestStartedAt}ms`);
+      }
 
       // First sentence goes out alone; the others wait for it, then run together
       const request = isFirst
-        ? requestLoloTTS({ text: sentence, language: speechLanguage }, abortController.signal)
+        ? requestLoloTTS({ text: sentence, language: ttsLanguage }, abortController.signal)
         : firstSentenceDone.then(() =>
-            requestLoloTTS({ text: sentence, language: speechLanguage }, abortController.signal)
+            requestLoloTTS({ text: sentence, language: ttsLanguage }, abortController.signal)
           );
       if (isFirst) firstSentenceDone = request.catch(() => undefined);
       request.catch(() => {});
@@ -606,12 +785,28 @@ export default function AssistantScreen() {
         if (!tts.success || !tts.audioBase64) {
           throw new Error(tts.error || 'TTS returned no audio.');
         }
+        if (fillerPlaying) {
+          fillerPlaybackToken += 1;
+          fillerPlaying = false;
+          speechEngine.stop();
+          setIsSpeaking(false);
+        }
+        responseAudioReady = true;
+        if (fillerTimer) {
+          clearTimeout(fillerTimer);
+          fillerTimer = null;
+        }
         if (!hasPlayedAudio && audioQueue.length === 0) {
           console.log(
             `[LATENCY] frontend_first_audio_received=${Date.now() - requestStartedAt}ms`
           );
         }
-        audioQueue.push({ audioBase64: tts.audioBase64, text: sentence });
+        audioQueue.push({
+          audioBase64: tts.audioBase64,
+          text: sentence,
+          wordBoundaries: tts.wordBoundaries,
+          speechText: tts.speechText,
+        });
         playNextAudio();
       }).catch((error: unknown) => {
         if (!abortController.signal.aborted) {
@@ -630,11 +825,17 @@ export default function AssistantScreen() {
       pendingSpeech = next.rest;
     };
 
+    fillerTimer = setTimeout(() => {
+      fillerTimer = null;
+      maybeStartProcessingFiller();
+    }, 700);
+
     try {
+      console.log(`[LATENCY] frontend_backend_request_start=${Date.now() - requestStartedAt}ms`);
       await streamLoloMessage({
         userId: Number((user as any)?.id || 0),
         message: textToSend,
-        language: speechLanguage,
+        language: ttsLanguage,
         history: conversationHistoryRef.current.slice(-6),
         userProfile: user
           ? {
@@ -694,9 +895,13 @@ export default function AssistantScreen() {
           console.log(
             `[LATENCY] total_response_time=${Date.now() - requestStartedAt}ms`
           );
-        });
+        }, nativeTtsLanguage);
       }
     } finally {
+      if (fillerTimer) {
+        clearTimeout(fillerTimer);
+        fillerTimer = null;
+      }
       if (responseId === responseGenerationRef.current) {
         responseAbortRef.current = null;
         setIsLoading(false);
@@ -873,7 +1078,7 @@ export default function AssistantScreen() {
                         styles.speakingPillText
                       }
                     >
-                      Lolo Aurea is speaking...
+                      Lolo Pat is speaking...
                     </Text>
                   </View>
                 )}
@@ -903,7 +1108,7 @@ export default function AssistantScreen() {
                         styles.speakingPillText
                       }
                     >
-                      Nakikinig si Lolo Aurea...
+                      Nakikinig si Lolo Pat...
                     </Text>
                   </View>
                 )}
@@ -956,7 +1161,7 @@ export default function AssistantScreen() {
               <Text
                 style={styles.sectionSubtitle}
               >
-                Pindutin ang alinmang kard upang ipaliwanag ito ni Lolo Aurea.
+                Pindutin ang alinmang kard upang ipaliwanag ito ni Lolo Pat.
               </Text>
 
               <View style={styles.topicGrid}>

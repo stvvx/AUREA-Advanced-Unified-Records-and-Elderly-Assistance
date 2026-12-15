@@ -4875,7 +4875,7 @@ def toggle_community_like(post_id):
 @app.route("/api/assistant/chat", methods=["POST", "OPTIONS"])
 def assistant_chat():
     """
-    Conversational AI Assistant (Kuya A / Lolo Aurea).
+    Conversational AI Assistant (Kuya A / Lolo Pat).
     """
     if request.method == "OPTIONS":
         return ("", 204)
@@ -4948,7 +4948,7 @@ def assistant_identify_image():
 
 
 # ---------------------------------------------------------------------------
-# LOLO AUREA — Register AI Companion Routes (Phase 2+)
+# LOLO PAT — Register AI Companion Routes (Phase 2+)
 # ---------------------------------------------------------------------------
 
 register_lolo_routes(app)
@@ -4961,7 +4961,7 @@ register_lolo_routes(app)
 if __name__ == "__main__":
 
     print("[AUREA] Starting backend...")
-    print("[AUREA] LOLO AUREA AI Companion routes registered.")
+    print("[AUREA] LOLO PAT AI Companion routes registered.")
 
     try:
 

@@ -10,6 +10,7 @@ Endpoints:
 """
 
 from flask import Blueprint, request, jsonify
+import time
 from services.tts_service import TTSService
 from services.stt_service import STTService
 from config import Config
@@ -67,6 +68,7 @@ def speech_to_text():
       "language": "fil"
     }
     """
+    request_started_at = time.perf_counter()
     data = request.get_json(silent=True) or {}
     audio_b64 = data.get("audio") or data.get("audio_b64") or data.get("image_b64")
 
@@ -82,6 +84,7 @@ def speech_to_text():
             mime_type=mime_type,
             language=language,
         )
+        print(f"[LATENCY] stt_endpoint_total_ms={(time.perf_counter() - request_started_at) * 1000:.0f}")
         status_code = 200 if result.get("success") else 400
         return jsonify(result), status_code
     except Exception as exc:

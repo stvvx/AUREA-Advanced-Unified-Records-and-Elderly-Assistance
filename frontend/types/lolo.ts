@@ -1,7 +1,7 @@
 /**
  * types/lolo.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * Shared TypeScript types for the LOLO AUREA AI Companion feature.
+ * Shared TypeScript types for the Lolo Pat AI Companion feature.
  *
  * All interfaces used across:
  *   - frontend/services/loloApi.ts
@@ -14,7 +14,7 @@
 // ─── Emotions ────────────────────────────────────────────────────────────────
 
 /**
- * The set of emotions LOLO AUREA can express.
+ * The set of emotions Lolo Pat can express.
  * The AI backend returns one of these with every response.
  * The frontend uses it to control 3D avatar animations and facial expressions.
  */
@@ -87,7 +87,7 @@ export interface ChatRequest {
   /** The authenticated user's ID. */
   userId: number;
 
-  /** The user's text message to LOLO AUREA. */
+  /** The user's text message to Lolo Pat. */
   message: string;
 
   /**
@@ -123,7 +123,7 @@ export interface ChatResponse {
   /** Whether the request succeeded. */
   success: boolean;
 
-  /** LOLO AUREA's text reply. */
+  /** Lolo Pat's text reply. */
   message: string;
 
   /** The emotion detected/selected for this response. */
@@ -323,13 +323,13 @@ export interface VisemeFrame {
 // ─── UI State ─────────────────────────────────────────────────────────────────
 
 /**
- * The overall UI state of the LOLO AUREA companion screen.
+ * The overall UI state of the Lolo Pat companion screen.
  */
 export type CompanionUIState =
   | 'idle'        // Waiting for user input
   | 'listening'   // Mic is active, recording user speech
   | 'processing'  // Waiting for AI response
-  | 'speaking'    // LOLO AUREA is playing TTS audio
+  | 'speaking'    // Lolo Pat is playing TTS audio
   | 'error';      // An error occurred
 
 /**

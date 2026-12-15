@@ -118,7 +118,7 @@ export default function AnnouncementScreen() {
                 resizeMode="cover"
               />
             ) : null}
-            <Text style={styles.eyebrow}>FROM LOLO AUREA</Text>
+            <Text style={styles.eyebrow}>FROM LOLO PAT</Text>
             <Text style={styles.title}>{currentState.announcement.title}</Text>
             <Text style={styles.body}>{currentState.announcement.body}</Text>
             {currentState.announcement.created_at ? (

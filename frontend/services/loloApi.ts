@@ -1,7 +1,7 @@
 /**
  * services/loloApi.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * API service layer for LOLO AUREA AI Companion.
+ * API service layer for the Lolo Pat AI Companion.
  *
  * All network calls to the Flask backend go through this file.
  * No other file should directly call fetch() for LOLO endpoints.
@@ -103,12 +103,12 @@ async function apiRequest<T>(
   return data as T;
 }
 
-// ─── LOLO AUREA Endpoints ────────────────────────────────────────────────────
+// ─── LOLO PAT Endpoints ────────────────────────────────────────────────────
 
 /**
  * POST /api/lolo/chat
  *
- * Sends a message to LOLO AUREA and receives an AI response with emotion.
+ * Sends a message to Lolo Pat and receives an AI response with emotion.
  *
  * @example
  * const res = await sendLoloMessage({
@@ -219,7 +219,7 @@ export async function streamLoloMessage(
 /**
  * GET /api/lolo/health
  *
- * Checks if the LOLO AUREA backend is online and AI is configured.
+ * Checks if the LOLO PAT backend is online and AI is configured.
  * Used by the companion UI to show connection status.
  */
 export async function checkLoloHealth(): Promise<{
@@ -274,6 +274,8 @@ interface LoloTTSResult {
   durationMs: number;
   visemes: { timeMs: number; visemeId: number; amplitude: number; phoneme: string }[];
   voiceName: string;
+  speechText?: string;
+  wordBoundaries?: { wordIndex: number; text: string; startSec: number; endSec: number }[];
 }
 
 export async function requestLoloTTS(payload: {

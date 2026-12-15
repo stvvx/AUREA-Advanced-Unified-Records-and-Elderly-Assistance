@@ -1,7 +1,7 @@
 /**
  * hooks/useLolo.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * Central state hook for the LOLO AUREA AI Companion.
+ * Central state hook for the Lolo Pat AI Companion.
  *
  * Responsibilities:
  *   - Manages the full conversation message list
@@ -88,7 +88,7 @@ export interface UseLoloReturn {
   aiMode: string;
 
   /**
-   * Send a message to LOLO AUREA.
+   * Send a message to Lolo Pat.
    * Adds the user message and LOLO reply to `messages`.
    * @returns The AI response, or null on error.
    */

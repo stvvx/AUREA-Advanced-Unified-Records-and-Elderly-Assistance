@@ -1,7 +1,7 @@
 /**
  * frontend/components/assistant/AudioVisualizer.tsx
  * ─────────────────────────────────────────────────────────────────────────────
- * Premium Audio Waveform & Acoustic Ripple Visualizer for LOLO AUREA.
+ * Premium Audio Waveform & Acoustic Ripple Visualizer for LOLO PAT.
  * Supports:
  *   - Real-time amplitude-driven harmonic waveform bars
  *   - Concentric expanding acoustic pulse ripples
@@ -161,9 +161,9 @@ export default function AudioVisualizer({
   const textColor = isListening ? '#1D4ED8' : '#92400E';
 
   const defaultLabel = isListening
-    ? '🎙️ Nakikinig si Lolo Aurea...'
+    ? '🎙️ Nakikinig si Lolo Pat...'
     : isActive
-    ? '🔊 Nagsasalita si Lolo Aurea...'
+    ? '🔊 Nagsasalita si Lolo Pat...'
     : '💤 Tahimik / Nakatayo si Lolo';
 
   return (

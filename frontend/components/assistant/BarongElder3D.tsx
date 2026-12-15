@@ -1,7 +1,7 @@
 /**
  * frontend/components/assistant/BarongElder3D.tsx
  * ─────────────────────────────────────────────────────────────────────────────
- * Lolo Aurea — Pixar-Quality 3D-Shaded Filipino Senior Avatar in Barong
+ * Lolo Pat — Pixar-Quality 3D-Shaded Filipino Senior Avatar in Barong
  *
  * Uses advanced SVG sphere shading (multi-layer radial gradients + specular
  * highlights) to create genuine 3D depth — no CDN, no packages, works offline.
@@ -222,7 +222,7 @@ export default function BarongElder3D({
         },
       ]} />
 
-      <TouchableOpacity activeOpacity={0.94} onPress={handleTap} style={styles.touch} accessibilityLabel="Lolo Aurea Avatar">
+      <TouchableOpacity activeOpacity={0.94} onPress={handleTap} style={styles.touch} accessibilityLabel="Lolo Pat Avatar">
         <Animated.View style={[styles.avatarRig, { transform: [{ scale: tapBounce }] }]}>
           <Svg width={320} height={320} viewBox="0 0 320 320">
             <Defs>

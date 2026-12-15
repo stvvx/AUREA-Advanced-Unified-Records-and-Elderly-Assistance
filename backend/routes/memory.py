@@ -1,7 +1,7 @@
 """
 backend/routes/memory.py
 ─────────────────────────────────────────────────────────────────────────────
-LOLO AUREA Memory API Blueprint — Phase 6
+LOLO PAT Memory API Blueprint — Phase 6
 
 Endpoints:
   GET    /api/lolo/memory             → list all memories for a user

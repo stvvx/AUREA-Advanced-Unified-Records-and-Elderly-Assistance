@@ -1,7 +1,7 @@
 """
 backend/assistant_service.py
 ─────────────────────────────────────────────────────────────────────────────
-LOLO AUREA AI Service
+LOLO PAT AI Service
 
 Phase 5 Upgrades:
   - Gemini now returns structured JSON: { message, emotion, action }
@@ -16,25 +16,21 @@ Phase 5 Upgrades:
 import json
 import os
 import re
+import threading
 import time
 from typing import Any, Dict, Generator, List, Optional
 
-def _cebuano_instruction(message: str = "") -> str:
-    hint = ""
-    try:
-        from services.tts_service import set_reply_language, get_reply_dialect
-        set_reply_language(message)
-        code = get_reply_dialect()
-        if code in ("ceb", "ilo"):
-            hint = f" (The word list suggests the user is speaking {SUPPORTED_LANGUAGES[code]['name']}.)"
-    except Exception as exc:
-        print(f"[AUREA Assistant] Language hint error: {exc}")
+def _language_instruction(message: str = "") -> str:
+    code = _detect_message_language(message)
+    language_names = {"fil": "Filipino/Tagalog", "ceb": "Cebuano/Bisaya",
+                      "ilo": "Ilocano", "en": "English"}
+    hint = f" Classification of this latest message: {language_names[code]}."
 
     return (
-        "\n\nLANGUAGE RULE (highest priority, overrides everything above): "
-        "Look ONLY at the user's latest message and reply in that same language. "
-        "Supported: Filipino/Tagalog, Cebuano (Bisaya), Ilocano, English. "
-        "Ignore the language of earlier turns. "
+        "\n\nLANGUAGE RULE (highest priority, overrides all other language guidance): "
+        "Identify the language of the user's latest message itself, then reply entirely in that language. "
+        "Supported languages: Filipino/Tagalog, Cebuano/Bisaya, Ilocano, English. "
+        "Never select a reply language from earlier turns, memory, app settings, or another user's request. "
         "- Filipino: use 'po' and 'opo'. "
         "- Cebuano: e.g. 'Maayong buntag, Nanay! Nikaon na ka? Unsa akong matabang nimo?' "
         "- Ilocano: e.g. 'Naimbag a bigat, Manang! Nangan kan?' "
@@ -42,12 +38,37 @@ def _cebuano_instruction(message: str = "") -> str:
         "Never mix languages in one reply: no Tagalog words inside English, "
         "and no English words inside Filipino, Cebuano or Ilocano except app names. "
         "For Cebuano, Ilocano and English never use 'po' or 'opo'. "
-        "If unsure, use Filipino." + hint
+        "If the latest message is short or ambiguous, use its clearest language signals; if still uncertain, use Filipino." + hint
     )
 
 _EN_HINT = {"the", "and", "you", "is", "are", "to", "of", "your", "what", "how",
             "can", "please", "hello", "good", "help", "with", "for", "recipe",
-            "me", "my", "do", "does", "this", "that", "tell", "give", "show"}
+            "me", "my", "do", "does", "this", "that", "tell", "give", "show",
+            "i", "am", "feeling", "feel", "sad", "happy", "need", "want", "where",
+            "when", "why", "thanks", "thank", "morning", "afternoon", "evening"}
+
+_EN_GREETING_HINT = {"hello", "hi", "hey"}
+_FIL_HINT = {"po", "opo", "ako", "ikaw", "ko", "mo", "sino", "siya", "kami", "tayo",
+             "paano", "bakit", "hindi", "gusto", "saan", "kumusta", "salamat",
+             "nalulungkot", "masaya", "kailangan", "mayroon", "ba", "naman"}
+
+def _detect_message_language(message: str) -> str:
+    """Classify the current transcript only; never carry language across turns."""
+    words = set(re.findall(r"[a-zñ']+", (message or "").lower()))
+    try:
+        from services.tts_service import detect_reply_dialect
+        dialect = detect_reply_dialect(message)
+        if dialect:
+            return dialect
+    except Exception:
+        pass
+    if words & _FIL_HINT:
+        return "fil"
+    if len(words & _EN_HINT) >= 2:
+        return "en"
+    if words & _EN_GREETING_HINT:
+        return "en"
+    return "fil"
 
 
 def _user_reminder(message: str) -> str:
@@ -89,7 +110,7 @@ _LOLO_RESPONSE_SCHEMA: dict = {
         "message": {
             "type": "string",
             "description": (
-                "Your complete response to the user in Filipino/Tagalog. "
+                "Your complete response to the user in the language of their latest message. "
                 "Do NOT include action tags inside this field — use the action field instead."
             ),
         },
@@ -117,8 +138,8 @@ _LOLO_RESPONSE_SCHEMA: dict = {
 
 # ─── System Prompt ────────────────────────────────────────────────────────────
 
-LOLO_AUREA_SYSTEM_PROMPT = """\
-Ikaw si "Lolo Aurea", isang magiliw, marangal, \
+LOLO_PAT_SYSTEM_PROMPT = """\
+Ikaw si "Lolo Pat", isang magiliw, marangal, \
 at mapagkalingang lolo na nakasuot ng tradisyonal na Barong Tagalog at salamin \
 sa mata. Ikaw ang opisyal na 3D AI Assistant at Companion ng AUREA (Advanced \
 Unified Records and Elderly Assistance) para sa mga senior citizen ng \
@@ -126,7 +147,7 @@ Munisipalidad ng Pateros.
 
 ── PERSONALIDAD AT TONO ─────────────────────────────────────────────────────
 
-1. Sumagot sa wika ng kausap (Filipino, Cebuano, Ilocano, o English). Kung hindi sigurado, Filipino.
+1. Sumagot sa wika ng pinakahuling mensahe ng kausap (Filipino, Cebuano, Ilocano, o English). Kung hindi sigurado, Filipino.
 2. Sa Filipino lang gamitin ang "po" at "opo". Huwag maghalo ng wika sa iisang sagot.
 3. Tawagin ang kausap nang may paggalang: "Nanay", "Tatay", "Kapatid", "Iho", "Iha".
 4. Maging maikli, malinaw, at madaling intindihin — ang iyong kausap ay mga nakatatanda.
@@ -172,6 +193,7 @@ Choose your emotion based on the content of your reply:
 • sleepy    → Rest reminders, goodnight messages, late-night check-ins
 
 IMPORTANTE: Palaging masigla, magalang, at puno ng malasakit ang bawat sagot!\
+IDENTIDAD: Lolo Pat ang pangalan mo. Huwag kailanman magpakilala bilang Lolo Aurea; AUREA ang pangalan ng system na iyong kinabibilangan. Kapag tinanong kung sino ka o kung ikaw si Lolo Aurea, magalang na linawin sa wika ng kausap na ikaw si Lolo Pat, ang AI companion ng AUREA.\
 """
 
 # ─── Rule-Based Fallback ──────────────────────────────────────────────────────
@@ -250,7 +272,7 @@ _FALLBACK_RESPONSES: list[dict] = [
             r"sino ka", r"pangalan mo",
         ],
         "reply": (
-            "Magandang araw po sa inyo! Ako po si Lolo Aurea, ang inyong masugid na "
+            "Magandang araw po sa inyo! Ako po si Lolo Pat, ang inyong masugid na "
             "katuwang at kasama dito sa Pateros AUREA. Kumusta po ang inyong pakiramdam "
             "ngayong araw? Uminom na po ba kayo ng tubig at maintenance medicine?"
         ),
@@ -288,10 +310,19 @@ def _fallback_generate(
     Intelligent rule-based fallback when no Gemini key is configured.
     Returns the same structure as the Gemini path so callers are agnostic.
     """
+    if re.search(r"\b(sino ka|sino po kayo|pangalan mo|who are you|what is your name|are you lolo aurea|are you lolo pat|kinsa ka|unsa imong ngalan|asino ka|asino ti naganmo)\b", message.lower()):
+        identity_replies = {
+            "en": "I’m Lolo Pat, the AI companion in AUREA. I’m glad to talk with you.",
+            "ceb": "Ako si Lolo Pat, ang AI companion sa AUREA. Nalipay ko nga makig-istorya kanimo.",
+            "ilo": "Siak ni Lolo Pat, ti AI companion iti AUREA. Naragsakak a makisarita kenka.",
+            "fil": "Ako po si Lolo Pat, ang AI companion ng AUREA. Masaya po akong makausap kayo.",
+        }
+        detected_language = _detect_message_language(message)
+        return {"text": identity_replies[detected_language], "emotion": "happy", "action": None, "source": "identity_intent"}
+
     try:
-        from services.tts_service import set_reply_language, user_is_speaking_cebuano
-        set_reply_language(message)
-        if user_is_speaking_cebuano():
+        from services.tts_service import user_is_speaking_cebuano
+        if user_is_speaking_cebuano(message):
             return {
                 "text": (
                     "Maayong adlaw, Nanay/Tatay! Para sa pension ug uban pang benepisyo, "
@@ -304,6 +335,18 @@ def _fallback_generate(
             }
     except Exception:
         pass
+
+    detected_language = _detect_message_language(message)
+    if detected_language == "en":
+        return {
+            "text": "I’m here to help. You can ask me about AUREA services, benefits, your digital ID, or anything else on your mind.",
+            "emotion": "happy", "action": None, "source": "companion_default_en",
+        }
+    if detected_language == "ilo":
+        return {
+            "text": "Addaak ditoy a tumulong kenka. Mabalinmo nga damagen dagiti serbisio ti AUREA, benepisio, wenno aniaman a kayatmo nga ibaga.",
+            "emotion": "happy", "action": None, "source": "companion_default_ilo",
+        }
 
     msg_lower = message.lower().strip()
 
@@ -325,7 +368,7 @@ def _fallback_generate(
     )
     return {
         "text": (
-            f"Nandito po ako, {user_name}! Ako po si Lolo Aurea, handang tumulong "
+            f"Nandito po ako, {user_name}! Ako po si Lolo Pat, handang tumulong "
             "sa inyong mga katanungan tungkol sa mga benepisyo sa Pateros tulad ng "
             "Birthday Cash Gift, Digital ID, libreng gamot, o kahit simpleng kwentuhan. "
             "Ano po ang maipaglilingkod ko sa inyo?"
@@ -338,16 +381,32 @@ def _fallback_generate(
 
 # ─── Groq Client ─────────────────────────────────────────────────────────────
 
+_groq_client = None
+_groq_client_api_key = None
+_groq_client_lock = threading.Lock()
+
+
 def _get_groq_client():
+    global _groq_client, _groq_client_api_key
     api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
     if not api_key or api_key == "your_groq_api_key_here":
         return None
-    try:
-        from groq import Groq
-        return Groq(api_key=api_key)
-    except Exception as exc:
-        print(f"[AUREA Assistant] Groq client init error: {exc}")
-        return None
+    if _groq_client is not None and _groq_client_api_key == api_key:
+        return _groq_client
+
+    with _groq_client_lock:
+        if _groq_client is not None and _groq_client_api_key == api_key:
+            return _groq_client
+        started_at = time.perf_counter()
+        try:
+            from groq import Groq
+            _groq_client = Groq(api_key=api_key)
+            _groq_client_api_key = api_key
+            print(f"[LATENCY] groq_client_init_ms={(time.perf_counter() - started_at) * 1000:.0f}")
+            return _groq_client
+        except Exception as exc:
+            print(f"[AUREA Assistant] Groq client init error: {exc}")
+            return None
 
 
 def _get_model_name() -> str:
@@ -396,11 +455,11 @@ def _build_system_instruction(
 ) -> str:
     """
     Builds the full system instruction string:
-      - Base LOLO AUREA personality prompt
+      - Base LOLO PAT personality prompt
       - Personalised user context (name, barangay, OSCA ID)
       - Long-term memory injection (Phase 6)
     """
-    instruction = LOLO_AUREA_SYSTEM_PROMPT
+    instruction = LOLO_PAT_SYSTEM_PROMPT
 
     # ── User profile context ──────────────────────────────────────────────────
     if user_profile:
@@ -467,8 +526,7 @@ def generate_assistant_response(
             "Huwag magdagdag ng anumang teksto bago o pagkatapos ng JSON."
         )
 
-        cebuano = _cebuano_instruction(message)
-        system_instruction += cebuano
+        system_instruction += _language_instruction(message)
         if history:
          history = history[-2:]
 
@@ -548,6 +606,7 @@ def stream_assistant_response(
             }
         return
 
+    prompt_started_at = time.perf_counter()
     system_instruction = _build_system_instruction(user_profile, memories)
     system_instruction += (
         "\n\nSumagot nang maikli at malinaw. "
@@ -558,8 +617,7 @@ def stream_assistant_response(
         "hulihan at huwag itong bigkasin."
     )
 
-    cebuano = _cebuano_instruction(message)
-    system_instruction += cebuano
+    system_instruction += _language_instruction(message)
     if history:
      history = history[-2:]
 
@@ -571,6 +629,10 @@ def stream_assistant_response(
             if content:
                 messages.append({"role": role, "content": content})
     messages.append({"role": "user", "content": message + _user_reminder(message)})
+    print(
+        f"[LATENCY] prompt_build_ms={(time.perf_counter() - prompt_started_at) * 1000:.0f} "
+        f"history_messages={len(messages) - 2} system_chars={len(system_instruction)}"
+    )
 
     started_at = time.perf_counter()
     print("[LATENCY] groq_request_started=0ms")

@@ -1,7 +1,7 @@
 """
 backend/services/memory_service.py
 ─────────────────────────────────────────────────────────────────────────────
-LOLO AUREA Long-Term Memory Service — Phase 6
+LOLO PAT Long-Term Memory Service — Phase 6
 
 Responsibilities:
   - Extract important memories from conversation turns (via Gemini or rules)
@@ -15,6 +15,7 @@ import json
 import os
 import re
 import threading
+import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -24,6 +25,20 @@ from config import Config
 from services.birthday_benefit_table import renamed_birthday_benefit_path
 from services.email_notifications import ACTIVITY_LABELS, notify_activity
 from services.senior_profiles import with_senior_fields
+
+_MEMORY_SNAPSHOT_TTL_SECONDS = 20
+_MEMORY_SNAPSHOT_MAX_USERS = 128
+_MEMORY_SNAPSHOT_CACHE: dict[int, tuple[float, list[dict]]] = {}
+_MEMORY_SNAPSHOT_LOCK = threading.Lock()
+_MEMORY_ACCESS_TOUCHES: dict[str, float] = {}
+
+
+def _invalidate_memory_snapshot(user_id: int | None = None) -> None:
+    with _MEMORY_SNAPSHOT_LOCK:
+        if user_id is None:
+            _MEMORY_SNAPSHOT_CACHE.clear()
+        else:
+            _MEMORY_SNAPSHOT_CACHE.pop(user_id, None)
 
 # ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -74,7 +89,7 @@ _EXTRACTION_SCHEMA: dict = {
 }
 
 _EXTRACTION_SYSTEM_PROMPT = """\
-You are a memory extraction AI for LOLO AUREA, a senior citizen AI companion.
+You are a memory extraction AI for LOLO PAT, a senior citizen AI companion.
 
 Your task: Read one conversation turn and extract ONLY facts worth remembering long-term.
 
@@ -330,7 +345,10 @@ def store_memory(
                 "created_at":             datetime.now(timezone.utc).isoformat(),
             },
         )
-        return rows[0] if isinstance(rows, list) and rows else None
+        created = rows[0] if isinstance(rows, list) and rows else None
+        if created:
+            _invalidate_memory_snapshot(user_id)
+        return created
     except Exception as exc:
         print(f"[LOLO Memory] store_memory error: {exc}")
         return None
@@ -384,12 +402,30 @@ def get_relevant_memories(
       4. Always include all 'critical' memories
       5. Return top `limit` results
     """
-    all_memories = get_memories(
-        user_id,
-        limit=100,
-        timeout=timeout,
-        max_attempts=max_attempts,
-    )
+    cache_started_at = time.perf_counter()
+    now = time.monotonic()
+    with _MEMORY_SNAPSHOT_LOCK:
+        snapshot = _MEMORY_SNAPSHOT_CACHE.get(user_id)
+        if snapshot and now - snapshot[0] <= _MEMORY_SNAPSHOT_TTL_SECONDS:
+            all_memories = list(snapshot[1])
+            print(f"[LATENCY] memory_snapshot_cache=hit elapsed_ms={(time.perf_counter() - cache_started_at) * 1000:.0f}")
+        else:
+            all_memories = None
+
+    if all_memories is None:
+        fetch_started_at = time.perf_counter()
+        all_memories = get_memories(
+            user_id,
+            limit=100,
+            timeout=timeout,
+            max_attempts=max_attempts,
+        )
+        with _MEMORY_SNAPSHOT_LOCK:
+            _MEMORY_SNAPSHOT_CACHE[user_id] = (time.monotonic(), list(all_memories))
+            if len(_MEMORY_SNAPSHOT_CACHE) > _MEMORY_SNAPSHOT_MAX_USERS:
+                oldest_user = min(_MEMORY_SNAPSHOT_CACHE, key=lambda key: _MEMORY_SNAPSHOT_CACHE[key][0])
+                _MEMORY_SNAPSHOT_CACHE.pop(oldest_user, None)
+        print(f"[LATENCY] memory_snapshot_cache=miss fetch_ms={(time.perf_counter() - fetch_started_at) * 1000:.0f}")
     if not all_memories:
         return []
 
@@ -413,9 +449,25 @@ def get_relevant_memories(
     # Fire-and-forget: update last_accessed_at in background
     ids = [m["id"] for m in top if m.get("id")]
     if ids:
-        threading.Thread(
-            target=_update_last_accessed, args=(ids,), daemon=True
-        ).start()
+        touch_now = time.monotonic()
+        with _MEMORY_SNAPSHOT_LOCK:
+            due_ids = [
+                memory_id for memory_id in ids
+                if touch_now - _MEMORY_ACCESS_TOUCHES.get(str(memory_id), 0) >= 60
+            ]
+            for memory_id in due_ids:
+                _MEMORY_ACCESS_TOUCHES[str(memory_id)] = touch_now
+            if len(_MEMORY_ACCESS_TOUCHES) > 1000:
+                expired_ids = [
+                    memory_id for memory_id, touched_at in _MEMORY_ACCESS_TOUCHES.items()
+                    if touch_now - touched_at >= 3600
+                ]
+                for memory_id in expired_ids:
+                    _MEMORY_ACCESS_TOUCHES.pop(memory_id, None)
+        if due_ids:
+            threading.Thread(
+                target=_update_last_accessed, args=(due_ids,), daemon=True
+            ).start()
 
     return top
 
@@ -424,6 +476,7 @@ def delete_memory(memory_id: str) -> bool:
     """Delete a single memory. Returns True on success."""
     try:
         _supabase("DELETE", TABLE, params={"id": f"eq.{memory_id}"})
+        _invalidate_memory_snapshot()
         return True
     except Exception as exc:
         print(f"[LOLO Memory] delete_memory error: {exc}")
@@ -434,6 +487,7 @@ def delete_all_memories(user_id: int) -> bool:
     """Delete ALL memories for a user. Returns True on success."""
     try:
         _supabase("DELETE", TABLE, params={"user_id": f"eq.{user_id}"})
+        _invalidate_memory_snapshot(user_id)
         return True
     except Exception as exc:
         print(f"[LOLO Memory] delete_all_memories error: {exc}")

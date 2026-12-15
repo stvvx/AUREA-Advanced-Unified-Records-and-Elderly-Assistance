@@ -10,8 +10,8 @@ identifies the real language from the text.
 """
 
 import base64
-import tempfile
-import os
+from io import BytesIO
+import time
 from typing import Dict, Any
 from config import Config
 
@@ -55,6 +55,7 @@ class STTService:
         mime_type: str = "audio/m4a",
         language: str = "fil",
     ) -> Dict[str, Any]:
+        request_started_at = time.perf_counter()
         if not audio_b64:
             return {"success": False, "error": "audio_b64 is required."}
 
@@ -62,10 +63,12 @@ class STTService:
         if "," in audio_b64:
             audio_b64 = audio_b64.split(",", 1)[1]
 
+        decode_started_at = time.perf_counter()
         try:
             audio_bytes = base64.b64decode(audio_b64)
         except Exception as exc:
             return {"success": False, "error": f"Invalid base64 audio: {exc}"}
+        print(f"[LATENCY] stt_base64_decode_ms={(time.perf_counter() - decode_started_at) * 1000:.0f} bytes={len(audio_bytes)}")
 
         if len(audio_bytes) < 100:
             return {"success": False, "error": "Audio recording is too short or empty."}
@@ -95,23 +98,22 @@ class STTService:
             iso_lang = _WHISPER_LANG.get(base_lang, "tl")
             hint = None
 
-        tmp_path = None
+        upload_started_at = time.perf_counter()
+        audio_file = BytesIO(audio_bytes)
         try:
-            with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=False) as tmp:
-                tmp.write(audio_bytes)
-                tmp_path = tmp.name
+            kwargs = {
+                "model": Config.GROQ_STT_MODEL,
+                "file": (f"audio.{ext}", audio_file, mime_type),
+                "response_format": "text",
+                "language": iso_lang,
+            }
+            if hint:
+                kwargs["prompt"] = hint
 
-            with open(tmp_path, "rb") as audio_file:
-                kwargs = {
-                    "model": Config.GROQ_STT_MODEL,
-                    "file": (f"audio.{ext}", audio_file, mime_type),
-                    "response_format": "text",
-                    "language": iso_lang,
-                }
-                if hint:
-                    kwargs["prompt"] = hint
-
-                transcription = client.audio.transcriptions.create(**kwargs)
+            print(f"[LATENCY] stt_upload_prepare_ms={(time.perf_counter() - upload_started_at) * 1000:.0f}")
+            whisper_started_at = time.perf_counter()
+            transcription = client.audio.transcriptions.create(**kwargs)
+            print(f"[LATENCY] whisper_inference_ms={(time.perf_counter() - whisper_started_at) * 1000:.0f}")
 
             text = (transcription if isinstance(transcription, str) else str(transcription)).strip()
 
@@ -135,8 +137,6 @@ class STTService:
             return {"success": False, "text": "", "error": str(exc), "language": language}
 
         finally:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except Exception:
-                    pass
+            audio_file.close()
+            print(f"[LATENCY] stt_service_total_ms={(time.perf_counter() - request_started_at) * 1000:.0f}")
+            audio_file.close()

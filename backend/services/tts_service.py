@@ -17,7 +17,6 @@ import os
 import re
 import time
 from typing import Any, Dict, List, Optional
-import time
 
 import edge_tts
 
@@ -31,30 +30,20 @@ _DIALECT_WORDS = {
             "dili", "naa", "buntag", "gikapoy", "palihug", "ngano", "gyud",
             "ayaw", "kinsa", "diha", "dinhi", "didto", "bitaw", "pud", "lagi",
             "adto", "gutom", "ngalan", "nindot", "tabang", "kamo"},
-    "ilo": {"naimbag", "agyamanak", "nagan", "ania", "siasino", "kasano", "wen",
+    "ilo": {"naimbag", "agyamanak", "nagan", "ania", "siasino", "asino", "kasano", "wen",
             "haan", "adda", "awan", "ditoy", "kayat", "ammo", "agsapa", "ngarud"},
 }
 
-_sticky = {"lang": None, "t": 0.0}
-
-
-def set_reply_language(user_text: str) -> None:
+def detect_reply_dialect(user_text: str):
+    """Return a Cebuano/Ilocano hint for this message without shared state."""
     words = [w.split("'")[0] for w in re.findall(r"[a-zñ'-]+", (user_text or "").lower())]
     scores = {c: sum(1 for w in words if w in v) for c, v in _DIALECT_WORDS.items()}
     best = max(scores, key=scores.get)
-    if scores[best] >= 1:  # short replies like "sige" don't reset it
-        _sticky["lang"] = best
-        _sticky["t"] = time.time()
+    return best if scores[best] >= 1 else None
 
 
-def get_reply_dialect():
-    if _sticky["lang"] and time.time() - _sticky["t"] < 120:
-        return _sticky["lang"]
-    return None
-
-
-def user_is_speaking_cebuano() -> bool:  # old imports keep working
-    return get_reply_dialect() == "ceb"
+def user_is_speaking_cebuano(user_text: str = "") -> bool:
+    return detect_reply_dialect(user_text) == "ceb"
 
 
 # Male Filipino voice. For a female voice use "fil-PH-BlessicaNeural".
@@ -99,6 +88,22 @@ def clean_text_for_speech(text: str) -> str:
     cleaned = re.sub(r"[\*\_#`~>]", "", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
+
+
+_PRONUNCIATION_REPLACEMENTS = (
+    # Deliberate, standalone overrides; ordinary words containing "ai" stay intact.
+    (re.compile(r"(?<![\w])Aia(?![\w])"), "Aya"),
+    (re.compile(r"(?<![\w])A\.I(?![\w])"), "Ey-Ai"),
+    (re.compile(r"(?<![\w])AI(?![\w])"), "Ey-Ai"),
+)
+
+
+def normalize_pronunciation(text: str) -> str:
+    """Prepare speech-only text while preserving the original display spelling."""
+    normalized = text
+    for pattern, replacement in _PRONUNCIATION_REPLACEMENTS:
+        normalized = pattern.sub(replacement, normalized)
+    return normalized
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -240,6 +245,8 @@ def _build_alignment(boundaries: List[Dict[str, Any]]) -> Optional[Dict[str, Any
     prev_end = 0.0
 
     for b in boundaries:
+        if b.get("type") not in (None, "WordBoundary"):
+            continue
         word = b.get("text") or ""
         if not word:
             continue
@@ -268,6 +275,24 @@ def _build_alignment(boundaries: List[Dict[str, Any]]) -> Optional[Dict[str, Any
         "character_start_times_seconds": starts,
         "character_end_times_seconds": ends,
     }
+
+
+def _build_word_boundaries(boundaries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Return Edge TTS word timing in seconds for subtitle and lip-sync playback."""
+    result: List[Dict[str, Any]] = []
+    for boundary in boundaries:
+        if boundary.get("type") not in (None, "WordBoundary"):
+            continue
+        word = boundary.get("text") or ""
+        if not word:
+            continue
+        result.append({
+            "wordIndex": len(result),
+            "text": word,
+            "startSec": boundary["offset"] / 10_000_000,
+            "endSec": (boundary["offset"] + boundary["duration"]) / 10_000_000,
+        })
+    return result
 
 _EN_WORDS = {"the", "and", "you", "is", "are", "to", "of", "your", "what", "how",
              "can", "please", "hello", "good", "morning", "help", "with", "for"}
@@ -321,6 +346,7 @@ class TTSService:
             "audioBase64": base64.b64encode(audio_bytes).decode("ascii"),
             "alignment": alignment,
             "normalizedAlignment": alignment,
+            "wordBoundaries": _build_word_boundaries(boundaries),
         }
 
         try:
@@ -356,16 +382,19 @@ class TTSService:
         pitch = speech_pitch if speech_pitch is not None else Config.LOLO_TTS_PITCH
         lang = language or Config.LOLO_LANGUAGE
 
-        duration_ms = estimate_speech_duration_ms(clean_text, rate)
-        visemes = generate_visemes_for_text(clean_text, rate)
+        speech_text = normalize_pronunciation(clean_text)
+
+        duration_ms = estimate_speech_duration_ms(speech_text, rate)
+        visemes = generate_visemes_for_text(speech_text, rate)
 
         t = time.time()
-        audio_result = cls.generate_audio(clean_text, speech_rate=rate)
+        audio_result = cls.generate_audio(speech_text, speech_rate=rate)
         print(f"TTS took {time.time() - t:.2f}s for {len(clean_text)} chars")
 
         result = {
             "success": True,
             "text": clean_text,
+            "speechText": speech_text,
             "language": lang,
             "speechRate": rate,
             "speechPitch": pitch,
@@ -376,6 +405,7 @@ class TTSService:
             "audioBase64": audio_result["audioBase64"],
             "alignment": audio_result["alignment"],
             "normalizedAlignment": audio_result["normalizedAlignment"],
+            "wordBoundaries": audio_result.get("wordBoundaries", []),
         }
         print(
             f"[LATENCY] tts_processing="
