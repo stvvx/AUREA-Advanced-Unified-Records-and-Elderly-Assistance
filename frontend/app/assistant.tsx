@@ -204,7 +204,6 @@ export default function AssistantScreen() {
   const isWebDesktop =
     Platform.OS === 'web' && width > 768;
 
-  const handsFreeRef = useRef(true);   // false when the user mutes the mic
   const busyRef = useRef(false);       // true while waiting for an AI answer
   const responseAbortRef = useRef<AbortController | null>(null);
   const responseGenerationRef = useRef(0);
@@ -214,7 +213,12 @@ export default function AssistantScreen() {
   const fillerLoadRef = useRef(new Map<LoloReplyLanguage, Promise<void>>());
   const fillerAttemptedRef = useRef(new Set<LoloReplyLanguage>());
   const lastFillerTextRef = useRef('');
-  const [handsFree, setHandsFree] = useState(true);
+  // SpeechEngine is the authoritative mute state; React mirrors it for UI.
+  const [handsFree, setHandsFree] = useState(() => speechEngine.isHandsFreeEnabled());
+  const updateHandsFreeEnabled = (enabled: boolean, reason: string) => {
+    speechEngine.setHandsFreeEnabled(enabled, reason);
+    setHandsFree(enabled);
+  };
 
   const preloadProcessingFillers = (replyLanguage: LoloReplyLanguage): Promise<void> => {
     if (processingFillersRef.current.has(replyLanguage)) return Promise.resolve();
@@ -264,8 +268,12 @@ export default function AssistantScreen() {
     return load;
   };
 
-   const resumeListening = () => {
-    if (!handsFreeRef.current || busyRef.current) return;
+   const resumeListening = (reason = 'unspecified') => {
+    if (!speechEngine.isHandsFreeEnabled()) {
+      console.warn(`[LOLO MIC] Listening restart blocked while muted reason=${reason}`);
+      return;
+    }
+    if (busyRef.current) return;
 
     // cancel any earlier pending start so we never start twice
     if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
@@ -273,11 +281,15 @@ export default function AssistantScreen() {
     // small gap so the mic doesn't catch the tail of Lolo's voice
     resumeTimerRef.current = setTimeout(() => {
       resumeTimerRef.current = null;
-      if (!handsFreeRef.current || busyRef.current) return;
+      if (!speechEngine.isHandsFreeEnabled()) {
+        console.warn(`[LOLO MIC] Delayed listening restart blocked while muted reason=${reason}`);
+        return;
+      }
+      if (busyRef.current) return;
 
       setIsListening(true);
 
-      speechEngine.startHandsFree(
+      void speechEngine.startHandsFree(
         (text) => {
           setIsListening(false);
           setMicLevel(0);
@@ -299,10 +311,21 @@ export default function AssistantScreen() {
             return;
           }
           // retry after a short pause so a mic error doesn't permanently kill listening
-          setTimeout(() => resumeListening(), 1500);
+          if (speechEngine.isHandsFreeEnabled()) {
+            setTimeout(() => resumeListening('mic_error_retry'), 1500);
+          } else {
+            console.warn('[LOLO MIC] Mic error retry suppressed because microphone is muted.');
+          }
         },
         (level) => setMicLevel(Math.max(0, Math.min(1, level)))
-      );
+      ).then((started) => {
+        if (!started) {
+          setIsListening(false);
+          if (!speechEngine.isHandsFreeEnabled()) {
+            console.warn(`[LOLO MIC] Start completion ignored while muted reason=${reason}`);
+          }
+        }
+      });
     }, 150);
   };
 
@@ -332,7 +355,7 @@ export default function AssistantScreen() {
         setIsSpeaking(false);
         busyRef.current = false;
         onComplete?.();
-        resumeListening();
+        resumeListening('tts_complete');
       }, 300);
     };
 
@@ -479,13 +502,19 @@ export default function AssistantScreen() {
     const timer = setTimeout(() => {
       speakAndResume(greetingText);
     }, 600);
+    console.log(`[LOLO MIC] Assistant mount mute_state=${speechEngine.isHandsFreeEnabled() ? 'unmuted' : 'muted'}`);
 
     return () => {
       clearTimeout(timer);
+      if (resumeTimerRef.current) {
+        clearTimeout(resumeTimerRef.current);
+        resumeTimerRef.current = null;
+      }
       if (subtitleHoldRef.current) clearTimeout(subtitleHoldRef.current);
       responseAbortRef.current?.abort();
-      handsFreeRef.current = false;
-      speechEngine.stopHandsFree();
+      // Stop capture but preserve the mute preference across this effect's
+      // language changes and screen remounts.
+      speechEngine.stopHandsFree('assistant_effect_cleanup');
       speechEngine.stop();
     };
   }, [user, language]);
@@ -636,7 +665,7 @@ export default function AssistantScreen() {
       );
       setIsSpeaking(false);
       busyRef.current = false;
-      resumeListening();
+      resumeListening('response_complete');
     };
 
     let playNextAudio = () => {};
@@ -913,18 +942,19 @@ export default function AssistantScreen() {
   // ───────────────────────────────────────────────────────────────────────────
 
     const handleToggleListening = () => {
-    if (handsFreeRef.current) {
+    if (speechEngine.isHandsFreeEnabled()) {
       // mute
-      handsFreeRef.current = false;
-      setHandsFree(false);
+      if (resumeTimerRef.current) {
+        clearTimeout(resumeTimerRef.current);
+        resumeTimerRef.current = null;
+      }
+      updateHandsFreeEnabled(false, 'mute_button');
       setIsListening(false);
       setMicLevel(0);
-      speechEngine.stopHandsFree();
     } else {
       // unmute
-      handsFreeRef.current = true;
-      setHandsFree(true);
-      resumeListening();
+      updateHandsFreeEnabled(true, 'unmute_button');
+      resumeListening('unmute_button');
     }
   };
   // ───────────────────────────────────────────────────────────────────────────

@@ -60,8 +60,10 @@ class SpeechEngine {
   private isWeb = Platform.OS === 'web';
 
   private handsFreeActive = false;
-private vadTimer: any = null;
-private handsFreeRecorder: AudioRecorder | null = null;
+  private handsFreeEnabled = true;
+  private vadTimer: any = null;
+  private handsFreeRecorder: AudioRecorder | null = null;
+  private handsFreeSttAbortController: AbortController | null = null;
 
   private handsFreeSession = 0;
   private handsFreeStopping: Promise<unknown> = Promise.resolve();
@@ -115,6 +117,7 @@ private handsFreeRecorder: AudioRecorder | null = null;
     (() => void) | null = null;
 
   constructor() {
+    console.log(`[LOLO MIC] Initial mute state muted=${!this.handsFreeEnabled}`);
     void this.initEngine();
   }
 
@@ -1568,21 +1571,49 @@ await this.waitForNativeAudioLoaded(sound);
     onError?: (e: any) => void,
     onVolume?: (level: number) => void
   ): Promise<boolean> {
+    if (!this.handsFreeEnabled) {
+      console.warn('[LOLO MIC] Start blocked because the user has muted the microphone.');
+      return false;
+    }
+    if (this.handsFreeActive) {
+      console.log('[LOLO MIC] Duplicate start ignored; hands-free session is already active.');
+      return true;
+    }
     this.stop();            // never listen while speaking
-    this.stopHandsFree();   // close any earlier recorder/timer first
+    this.stopHandsFree('replace_before_start');   // close any earlier recorder/timer first
     const session = ++this.handsFreeSession;
     this.handsFreeActive = true;
+    console.log(`[LOLO MIC] Hands-free session started session=${session} platform=${this.isWeb ? 'web' : 'native'}`);
 
     return this.isWeb
       ? this.handsFreeWeb(onTranscript, onError, session)
       : this.handsFreeNative(onTranscript, onError, session, onVolume);
   }
 
-  public stopHandsFree(): void {
+  public isHandsFreeEnabled(): boolean {
+    return this.handsFreeEnabled;
+  }
+
+  public setHandsFreeEnabled(enabled: boolean, reason: string): void {
+    if (this.handsFreeEnabled === enabled) {
+      console.log(`[LOLO MIC] Mute state unchanged muted=${!enabled} reason=${reason}`);
+      if (!enabled) this.stopHandsFree('mute_reasserted');
+      return;
+    }
+    this.handsFreeEnabled = enabled;
+    console.log(`[LOLO MIC] Mute state changed muted=${!enabled} reason=${reason}`);
+    if (!enabled) this.stopHandsFree('user_muted');
+  }
+
+  public stopHandsFree(reason = 'stop_requested'): void {
     const wasListening = this.isListeningActive;
     this.handsFreeSession++;   // cancels any running or pending recording cycle
     this.handsFreeActive = false;
     this.isListeningActive = false;
+    console.log(`[LOLO MIC] Hands-free stop requested reason=${reason} wasListening=${wasListening}`);
+
+    this.handsFreeSttAbortController?.abort();
+    this.handsFreeSttAbortController = null;
 
     if (this.vadTimer) {
       clearInterval(this.vadTimer);
@@ -1601,7 +1632,7 @@ await this.waitForNativeAudioLoaded(sound);
     } else if (this.handsFreeRecorder) {
       const r = this.handsFreeRecorder;
       this.handsFreeRecorder = null;
-      console.log('[LOLO STT] Native recording stopped by caller.');
+      console.log(`[LOLO MIC] Native recording stop reason=${reason}`);
       this.handsFreeStopping = Promise.resolve(r.stop()).catch(() => {});
     }
   }
@@ -1627,7 +1658,7 @@ await this.waitForNativeAudioLoaded(sound);
     const INTERIM_RESULT_PAUSE_MS = 1200;
 
     const isCurrentSession = () =>
-      this.handsFreeActive && session === this.handsFreeSession;
+      this.handsFreeEnabled && this.handsFreeActive && session === this.handsFreeSession;
 
     const scheduleDelivery = () => {
       if (this.webFinalizeTimer) {
@@ -1739,6 +1770,7 @@ await this.waitForNativeAudioLoaded(sound);
     session: number,
     onVolume?: (level: number) => void
   ): Promise<boolean> {
+    if (!this.handsFreeEnabled || session !== this.handsFreeSession) return false;
     const perm = await requestRecordingPermissionsAsync();
     if (!perm.granted) {
       onError?.(new Error('Mic permission denied'));
@@ -1746,14 +1778,14 @@ await this.waitForNativeAudioLoaded(sound);
     }
 
     await this.handsFreeStopping; // let the previous recorder finish closing
-    if (session !== this.handsFreeSession) return false;
+    if (!this.handsFreeEnabled || session !== this.handsFreeSession) return false;
 
     await setAudioModeAsync({
       allowsRecording: true,
       playsInSilentMode: true,
     });
     this.nativePlaybackModeConfigured = false;
-    if (session !== this.handsFreeSession) return false;
+    if (!this.handsFreeEnabled || session !== this.handsFreeSession) return false;
 
     this.isListeningActive = true;
 
@@ -1765,6 +1797,10 @@ await this.waitForNativeAudioLoaded(sound);
     const MARGIN_DB        = 12;
 
     const cycle = async () => {
+      if (!this.handsFreeEnabled) {
+        console.warn(`[LOLO MIC] Recording restart blocked while muted reason=vad_cycle session=${session}`);
+        return;
+      }
       if (!this.handsFreeActive || session !== this.handsFreeSession) return;
 
       try {
@@ -1777,11 +1813,17 @@ await this.waitForNativeAudioLoaded(sound);
         await rec.prepareToRecordAsync(options);
 
         // stopHandsFree()/startHandsFree() may have run while we were preparing
-        if (!this.handsFreeActive || session !== this.handsFreeSession) return;
+        if (!this.handsFreeEnabled || !this.handsFreeActive || session !== this.handsFreeSession) {
+          // Muting can happen while prepareToRecordAsync is pending, before
+          // this recorder is assigned to handsFreeRecorder. Close that local
+          // recorder here so it cannot keep capturing outside the session.
+          try { await rec.stop(); } catch {}
+          return;
+        }
 
         rec.record();
         this.handsFreeRecorder = rec;
-        console.log('[LOLO STT] Native recording started.');
+        console.log(`[LOLO MIC] Native recording started reason=vad_cycle session=${session} at=${Date.now()}`);
 
         const startedAt = Date.now();
         let floorDb: number | null = null;
@@ -1815,9 +1857,18 @@ await this.waitForNativeAudioLoaded(sound);
 
           try { await rec.stop(); } catch {}
 
-          if (session !== this.handsFreeSession || !this.handsFreeActive) return;
+          if (!this.handsFreeEnabled || session !== this.handsFreeSession || !this.handsFreeActive) {
+            if (!this.handsFreeEnabled) {
+              console.log(`[LOLO MIC] VAD restart/STT submission suppressed while muted session=${session}`);
+            }
+            return;
+          }
           if (fromIdle) {
-            console.log('[LOLO STT] No speech detected; restarting microphone capture.');
+            if (!this.handsFreeEnabled || session !== this.handsFreeSession || !this.handsFreeActive) {
+              console.log(`[LOLO MIC] No-speech restart blocked reason=session_cancelled session=${session}`);
+              return;
+            }
+            console.log(`[LOLO MIC] Recording restart reason=no_speech_idle session=${session}`);
             void cycle();
             return;
           }
@@ -1835,16 +1886,29 @@ await this.waitForNativeAudioLoaded(sound);
             });
             console.log(`[LATENCY] native_audio_base64_read_ms=${Date.now() - audioReadStartedAt} bytes=${b64.length}`);
 
+            if (!this.handsFreeEnabled || session !== this.handsFreeSession || !this.handsFreeActive) {
+              console.log(`[LOLO MIC] STT submission suppressed after mute session=${session}`);
+              return;
+            }
+
             const transcriptionStartedAt = Date.now();
+            const sttController = new AbortController();
+            this.handsFreeSttAbortController = sttController;
             let sttResponse: Response;
             try {
               sttResponse = await fetch(`${API_BASE_URL}/api/lolo/speech/stt`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ audio: b64, mimeType: 'audio/m4a', language: 'auto' }),
+                signal: sttController.signal,
               });
             } catch (netErr) {
+              if (sttController.signal.aborted) return;
               throw new Error(`Network error reaching STT endpoint: ${netErr instanceof Error ? netErr.message : String(netErr)}`);
+            } finally {
+              if (this.handsFreeSttAbortController === sttController) {
+                this.handsFreeSttAbortController = null;
+              }
             }
 
             let res: any;
@@ -1859,7 +1923,7 @@ await this.waitForNativeAudioLoaded(sound);
             }
 
             // cancelled while waiting for STT (user typed, muted, etc.)
-            if (session !== this.handsFreeSession) return;
+            if (!this.handsFreeEnabled || session !== this.handsFreeSession) return;
 
             console.log(
               `[LATENCY] stt_http_roundtrip_ms=${Date.now() - transcriptionStartedAt} success=${Boolean(res.success)}.`
@@ -1891,7 +1955,7 @@ await this.waitForNativeAudioLoaded(sound);
 
         const tick = (db: number | null) => {
           if (finished) return;
-          if (!this.handsFreeActive || session !== this.handsFreeSession) {
+          if (!this.handsFreeEnabled || !this.handsFreeActive || session !== this.handsFreeSession) {
             finished = true;
             cleanup();
             onVolume?.(0);
