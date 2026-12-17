@@ -22,7 +22,6 @@
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { router } from 'expo-router';
 import { sendLoloMessage, checkLoloHealth, API_BASE_URL } from '../services/loloApi';
 import type { Message, Emotion } from '../types/lolo';
 
@@ -101,7 +100,6 @@ export interface UseLoloReturn {
   clearConversation: () => void;
 
   /** Phase 6: Navigate to the memory manager screen. */
-  openMemories: () => void;
 }
 
 
@@ -316,12 +314,6 @@ export function useLolo({
     AsyncStorage.removeItem(storageKey).catch(() => undefined);
   }, [storageKey]);
 
-  // ── Open Memories Screen ──────────────────────────────────────────────────
-
-  const openMemories = useCallback(() => {
-    router.push('/memories');
-  }, []);
-
   return {
     messages,
     isLoading,
@@ -335,6 +327,5 @@ export function useLolo({
     sendMessage,
     checkConnection,
     clearConversation,
-    openMemories,   // Phase 6
   };
 }

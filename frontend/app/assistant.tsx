@@ -1012,23 +1012,6 @@ export default function AssistantScreen() {
                 <Text style={styles.backButtonText}>Bumalik</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.memoriesBtn}
-                onPress={() => {
-                  speechEngine.stop();
-                  router.push('/memories' as any);
-                }}
-                accessibilityLabel="Tingnan ang mga Alaala ni Lolo"
-              >
-                <Ionicons
-                  name="book-outline"
-                  size={20}
-                  color={dark ? DARK_SURFACES.accent : '#1F5C3E'}
-                />
-                <Text style={styles.memoriesBtnText}>
-                  Alaala
-                </Text>
-              </TouchableOpacity>
             </View>
 
             <View style={styles.headerCard}>
@@ -1437,22 +1420,6 @@ const lightStyles = StyleSheet.create({
     maxWidth: 520,
   },
 
-  memoriesBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#DDF3E4',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 16,
-  },
-
-  memoriesBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#1F5C3E',
-  },
-
   // ─────────────────────────────────────────────────────────────────────────
   // SCROLL
   // ─────────────────────────────────────────────────────────────────────────
@@ -1853,8 +1820,6 @@ const darkStyles = StyleSheet.create({
   safeArea: { ...lightStyles.safeArea, backgroundColor: DARK_SURFACES.bg },
   backButton: { ...lightStyles.backButton, backgroundColor: DARK_SURFACES.primarySoft },
   backButtonText: { ...lightStyles.backButtonText, color: DARK_SURFACES.accent },
-  memoriesBtn: { ...lightStyles.memoriesBtn, backgroundColor: DARK_SURFACES.primarySoft },
-  memoriesBtnText: { ...lightStyles.memoriesBtnText, color: DARK_SURFACES.accent },
   avatarStage: { ...lightStyles.avatarStage, borderColor: DARK_SURFACES.line },
   avatarGlow: { ...lightStyles.avatarGlow, backgroundColor: 'rgba(139,211,166,0.12)' },
   speakingPill: {
