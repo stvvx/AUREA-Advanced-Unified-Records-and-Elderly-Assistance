@@ -1023,7 +1023,7 @@ export default function AssistantScreen() {
                   Lolo Pat
                 </Text>
                 <Text style={styles.headerSubtitle}>
-                  Pasalitang gabay para sa senior citizens ng Pateros.
+                  Voice guide for senior citizens in Pateros.
                 </Text>
               </View>
             </View>
