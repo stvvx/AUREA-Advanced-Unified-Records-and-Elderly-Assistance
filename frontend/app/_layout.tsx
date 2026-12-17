@@ -53,7 +53,6 @@ export const unstable_settings = {
 };
 
 export default function RootLayout() {
-  const [modelPreloaded, setModelPreloaded] = useState(false);
   const [fontsLoaded] = useFonts({
     InterBody: Poppins_400Regular,
     FraunTitle: Poppins_600SemiBold,
@@ -64,32 +63,20 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
-    let cancelled = false;
-
-    void preloadBlenderElder3D()
-      .catch((error: unknown) => {
-        console.error('[APP] Failed to preload the Lolo 3D model:', error);
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setModelPreloaded(true);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    void preloadBlenderElder3D().catch((error: unknown) => {
+      console.error('[APP] Failed to preload the Lolo 3D model:', error);
+    });
   }, []);
 
   useEffect(() => {
-    if (fontsLoaded && modelPreloaded) {
+    if (fontsLoaded) {
       void SplashScreen.hideAsync().catch((error: unknown) => {
         console.error('[APP] Could not hide the splash screen:', error);
       });
     }
-  }, [fontsLoaded, modelPreloaded]);
+  }, [fontsLoaded]);
 
-  if (!fontsLoaded || !modelPreloaded) {
+  if (!fontsLoaded) {
     return null;
   }
 

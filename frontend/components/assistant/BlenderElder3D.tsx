@@ -8,6 +8,7 @@ import { Asset } from 'expo-asset';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinnedScene } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 import { speechEngine } from '../../lib/speechEngine';
 
@@ -1002,13 +1003,7 @@ export default function BlenderElder3D({
 
     console.log('[LOLO] Parsing GLB...');
 
-    const gltfPromise = getParsedGltf(prepared);
-
-    if (parsedGltfPromise === gltfPromise) {
-      parsedGltfPromise = null;
-    }
-
-    const gltf: any = await gltfPromise;
+    const gltf: any = await getParsedGltf(prepared);
 
     console.log('[LOLO] GLB parsed successfully');
 
@@ -1017,7 +1012,12 @@ export default function BlenderElder3D({
       return;
     }
 
-    const model: THREE.Object3D = gltf.scene;
+    // Keep the parsed asset as an immutable cache and make a per-render scene
+    // graph so returning to this screen never shares a live Three.js instance.
+    const model: THREE.Object3D = cloneSkinnedScene(gltf.scene);
+    const animations: THREE.AnimationClip[] = gltf.animations.map(
+      (clip: THREE.AnimationClip) => clip.clone()
+    );
 
     scene.add(model);
 
@@ -1129,7 +1129,7 @@ export default function BlenderElder3D({
 
     console.log(
       '[LOLO] Animations:',
-      gltf.animations.map((c: THREE.AnimationClip) => ({
+      animations.map((c: THREE.AnimationClip) => ({
         name: c.name,
         duration: c.duration,
         tracks: c.tracks.length,
@@ -1139,8 +1139,8 @@ export default function BlenderElder3D({
     const mixer = new THREE.AnimationMixer(model);
 
     const bodyAnimation: THREE.AnimationClip | undefined =
-      gltf.animations.find((c: THREE.AnimationClip) => c.name === 'mixamo.com') ||
-      gltf.animations.find(
+      animations.find((c: THREE.AnimationClip) => c.name === 'mixamo.com') ||
+      animations.find(
         (c: THREE.AnimationClip) =>
           !c.name.toLowerCase().includes('t-pose') &&
           !c.name.toLowerCase().includes('mouthopen')
@@ -1187,13 +1187,13 @@ export default function BlenderElder3D({
       name: string,
       nodeName: string
     ): THREE.AnimationClip | undefined => {
-      const byName = gltf.animations.find(
+      const byName = animations.find(
         (clip: THREE.AnimationClip) => normalizeName(clip.name) === name
       );
 
       if (byName) return byName;
 
-      return gltf.animations.find(
+      return animations.find(
         (clip: THREE.AnimationClip) =>
           clip !== bodyAnimation &&
           clip.tracks.length > 0 &&
@@ -1217,7 +1217,7 @@ export default function BlenderElder3D({
     }
 
     // Full dump so we can see exactly what the GLB contains.
-    gltf.animations.forEach((c: THREE.AnimationClip) => {
+    animations.forEach((c: THREE.AnimationClip) => {
       console.log(
         '[LOLO CLIP]',
         c.name,
@@ -1242,7 +1242,7 @@ export default function BlenderElder3D({
     if (!mouthInnerClip || !mouthOuterClip) {
       console.warn(
         '[LOLO] Mouth clips missing from GLB. Clips present:',
-        gltf.animations.map((c: THREE.AnimationClip) => c.name).join(', '),
+        animations.map((c: THREE.AnimationClip) => c.name).join(', '),
         '-> using scale fallback. Re-export from Blender with the mouth actions included.'
       );
     }
