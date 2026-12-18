@@ -8,6 +8,7 @@ const BILINGUAL: Array<[string, string]> = [
   ['Notifications', 'Mga Abiso'], ['Announcements', 'Mga Anunsyo'], ['Services', 'Mga Serbisyo'],
   ['Benefits', 'Mga Benepisyo'], ['Applications', 'Mga Aplikasyon'], ['Community', 'Komunidad'],
   ['Community Forum', 'Talakayan ng Komunidad'], ['Recent discussions', 'Mga kamakailang talakayan'],
+  ['Ask questions, share ideas, and connect with fellow residents.', 'Magtanong, magbahagi, at makipag-usap sa kapwa residente.'],
   ['No discussions yet', 'Wala pang mga talakayan'], ['Be the first to start one.', 'Ikaw ang maunang magsimula ng talakayan.'],
   ['Add a comment...', 'Magdagdag ng komento...'], ['Send comment', 'Ipadala ang komento'],
   ['Comment added.', 'Naidagdag ang komento.'], ['Could not add the comment.', 'Hindi maidagdag ang komento.'],

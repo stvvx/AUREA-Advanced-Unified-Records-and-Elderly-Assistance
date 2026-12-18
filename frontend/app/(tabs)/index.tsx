@@ -881,7 +881,7 @@ export default function DashboardScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={[s.aiTitle, s.forumTitle]}>Community Forum</Text>
-                <Text style={[s.aiDesc, s.forumDescription]}>Magtanong, magbahagi, at makipag-usap sa kapwa residente.</Text>
+                <Text style={[s.aiDesc, s.forumDescription]}>Ask questions, share ideas, and connect with fellow residents.</Text>
               </View>
               <View style={[s.aiArrow, s.forumAccent]}>
                 <Ionicons name="arrow-forward" size={18} color={C.white} />
