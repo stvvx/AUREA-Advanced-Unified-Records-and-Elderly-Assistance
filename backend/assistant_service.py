@@ -20,8 +20,8 @@ import threading
 import time
 from typing import Any, Dict, Generator, List, Optional
 
-def _language_instruction(message: str = "") -> str:
-    code = _detect_message_language(message)
+def _language_instruction(message: str = "", fallback_language: str = "fil") -> str:
+    code = _detect_message_language(message, fallback_language)
     language_names = {"fil": "Filipino/Tagalog", "ceb": "Cebuano/Bisaya",
                       "ilo": "Ilocano", "en": "English"}
     hint = f" Classification of this latest message: {language_names[code]}."
@@ -38,7 +38,7 @@ def _language_instruction(message: str = "") -> str:
         "Never mix languages in one reply: no Tagalog words inside English, "
         "and no English words inside Filipino, Cebuano or Ilocano except app names. "
         "For Cebuano, Ilocano and English never use 'po' or 'opo'. "
-        "If the latest message is short or ambiguous, use its clearest language signals; if still uncertain, use Filipino." + hint
+        "If the latest message is short or ambiguous, use its clearest language signals; if still uncertain, use the supplied app language fallback." + hint
     )
 
 _EN_HINT = {"the", "and", "you", "is", "are", "to", "of", "your", "what", "how",
@@ -52,26 +52,39 @@ _FIL_HINT = {"po", "opo", "ako", "ikaw", "ko", "mo", "sino", "siya", "kami", "ta
              "paano", "bakit", "hindi", "gusto", "saan", "kumusta", "salamat",
              "nalulungkot", "masaya", "kailangan", "mayroon", "ba", "naman"}
 
-def _detect_message_language(message: str) -> str:
-    """Classify the current transcript only; never carry language across turns."""
-    words = set(re.findall(r"[a-zñ']+", (message or "").lower()))
-    try:
-        from services.tts_service import detect_reply_dialect
-        dialect = detect_reply_dialect(message)
-        if dialect:
-            return dialect
-    except Exception:
-        pass
-    if words & _FIL_HINT:
-        return "fil"
-    if len(words & _EN_HINT) >= 2:
-        return "en"
-    if words & _EN_GREETING_HINT:
-        return "en"
-    return "fil"
+_LANGUAGE_WORDS = {
+    "ceb": {"naguol", "kapoy", "kaayo", "mingawon", "akong", "nahadlok", "unsa", "unsaon", "asa", "naa", "gyud", "dili", "nimo", "gikan", "adto", "ug", "og", "kinsa", "wala", "pamilya"},
+    "ilo": {"nalidayak", "nabannogak", "mailiwak", "agbutengak", "naimbag", "agyamanak", "kasano", "sadino", "apay", "wen", "haan", "ania", "adda", "awan", "ditoy", "daytoy", "kayat", "mapan", "iti", "ken", "ti", "dagiti"},
+    "fil": {"malungkot", "nalulungkot", "pagod", "namimiss", "miss", "pamilya", "ako", "ang", "mga", "saan", "paano", "bakit", "gusto", "hindi", "po", "opo", "kayo", "kausap", "magandang", "salamat", "kumuha", "nasaan", "dahil", "para"},
+    "en": {"the", "and", "you", "is", "are", "what", "how", "where", "can", "please", "hello", "need", "want", "get", "use", "my", "me", "thank", "good", "morning", "evening", "am", "feel", "i", "sad", "tired", "miss", "family", "your", "for", "with", "do", "does", "tell", "help", "would", "like"},
+}
+_LANGUAGE_PHRASES = {
+    "ceb": ("naguol ko", "kapoy na kaayo ko", "mingawon ko sa akong pamilya", "nahadlok ko", "unsaon pagkuha", "maayong buntag"),
+    "ilo": ("nalidayak", "nabannogak", "mailiwak iti pamilia", "agbutengak", "kasano ti panag ala", "naimbag a bigat"),
+    "fil": ("malungkot ako", "pagod na ako", "miss ko ang pamilya", "paano kumuha", "magandang umaga"),
+    "en": ("i feel sad", "i am tired", "i miss my family", "how to get", "where can i", "good morning", "thank you"),
+}
+
+def _detect_message_language(message: str, fallback_language: str = "fil") -> str:
+    """Score this transcript; use the app language only for ties or weak evidence."""
+    text = re.sub(r"[^a-z0-9\s]", " ", (message or "").lower())
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return fallback_language if fallback_language in _LANGUAGE_WORDS else "fil"
+    words = text.split()
+    scores = {language: 0 for language in _LANGUAGE_WORDS}
+    for language, phrases in _LANGUAGE_PHRASES.items():
+        scores[language] += 4 * sum(1 for phrase in phrases if f" {phrase} " in f" {text} ")
+        scores[language] += sum(1 for word in words if word in _LANGUAGE_WORDS[language])
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    if ranked[0][1] >= 2 and ranked[0][1] > ranked[1][1]:
+        return ranked[0][0]
+    return fallback_language if fallback_language in _LANGUAGE_WORDS else "fil"
 
 
 def _user_reminder(message: str) -> str:
+    if _detect_message_language(message, "fil") != "en":
+        return ""
     words = re.findall(r"[a-z']+", (message or "").lower())
     if len(words) >= 2 and sum(w in _EN_HINT for w in words) / len(words) > 0.3:
         return ("\n\n(Reply in English only. Use no Tagalog words at all, "
@@ -509,6 +522,7 @@ def generate_assistant_response(
     history: Optional[List[Dict[str, str]]] = None,
     user_profile: Optional[Dict[str, Any]] = None,
     memories: Optional[List[dict]] = None,
+    language: str = "fil",
 ) -> Dict[str, Any]:
     client = _get_groq_client()
 
@@ -526,7 +540,7 @@ def generate_assistant_response(
             "Huwag magdagdag ng anumang teksto bago o pagkatapos ng JSON."
         )
 
-        system_instruction += _language_instruction(message)
+        system_instruction += _language_instruction(message, language)
         if history:
          history = history[-2:]
 
@@ -586,6 +600,7 @@ def stream_assistant_response(
     history: Optional[List[Dict[str, str]]] = None,
     user_profile: Optional[Dict[str, Any]] = None,
     memories: Optional[List[dict]] = None,
+    language: str = "fil",
 ) -> Generator[dict[str, Any], None, None]:
     """Stream a concise plain-text response for incremental speech playback."""
     client = _get_groq_client()
@@ -617,7 +632,7 @@ def stream_assistant_response(
         "hulihan at huwag itong bigkasin."
     )
 
-    system_instruction += _language_instruction(message)
+    system_instruction += _language_instruction(message, language)
     if history:
      history = history[-2:]
 

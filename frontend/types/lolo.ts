@@ -96,8 +96,8 @@ export interface ChatRequest {
    */
   conversationId?: string;
 
-  /** ISO 639-1 language code. Default: 'fil' (Filipino). */
-  language?: 'fil' | 'en';
+  /** Detected language code. Default: 'fil' (Filipino). */
+  language?: 'fil' | 'en' | 'ceb' | 'ilo';
 
   /**
    * Previous messages for conversation context.

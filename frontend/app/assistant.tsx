@@ -238,7 +238,7 @@ export default function AssistantScreen() {
         try {
           const result = await requestLoloTTS({
             text,
-            language: replyLanguage === 'fil' ? 'fil' : replyLanguage === 'en' ? 'en' : 'fil',
+            language: replyLanguage,
           });
           return result.success && result.audioBase64
             ? { text, audioBase64: result.audioBase64, wordBoundaries: result.wordBoundaries, speechText: result.speechText }
@@ -590,7 +590,7 @@ export default function AssistantScreen() {
     }
 
     const transcriptReceivedAt = Date.now();
-    const selectedReplyLanguage: LoloReplyLanguage = speechLanguage === 'fil' ? 'fil' : 'en';
+    const selectedReplyLanguage: LoloReplyLanguage = speechLanguage;
     console.log(`[LATENCY] transcript_received chars=${textToSend.length}`);
     const intentStartedAt = Date.now();
     const fastReply = matchLoloFastIntent(textToSend, selectedReplyLanguage);
@@ -617,7 +617,7 @@ export default function AssistantScreen() {
       if (fastResponseId === responseGenerationRef.current) {
         speakAndResume(fastReply.text, undefined, () => {
           console.log(`[LATENCY] total_response_time=${Date.now() - transcriptReceivedAt}ms fast_intent=true`);
-        }, fastReply.language === 'en' ? 'en-US' : 'fil-PH');
+        }, fastReply.language === 'en' ? 'en-US' : fastReply.language === 'ceb' ? 'ceb-PH' : fastReply.language === 'ilo' ? 'ilo-PH' : 'fil-PH');
       }
       return;
     }
@@ -640,8 +640,8 @@ export default function AssistantScreen() {
 
     const requestStartedAt = transcriptReceivedAt;
     const replyLanguage = detectLoloReplyLanguage(textToSend, selectedReplyLanguage);
-    const ttsLanguage = replyLanguage === 'en' ? 'en' : 'fil';
-    const nativeTtsLanguage = replyLanguage === 'en' ? 'en-US' : 'fil-PH';
+    const ttsLanguage = replyLanguage;
+    const nativeTtsLanguage = replyLanguage === 'en' ? 'en-US' : replyLanguage === 'ceb' ? 'ceb-PH' : replyLanguage === 'ilo' ? 'ilo-PH' : 'fil-PH';
     const audioQueue: { audioBase64: string; text: string; wordBoundaries?: SpeechWordBoundary[]; speechText?: string }[] = [];
     let responseText = '';
     let pendingSpeech = '';

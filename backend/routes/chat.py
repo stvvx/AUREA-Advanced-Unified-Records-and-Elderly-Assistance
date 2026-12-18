@@ -181,6 +181,7 @@ def lolo_chat():
             history=history,
             user_profile=user_profile,
             memories=memories,          # Phase 6: pass memories to AI
+            language=language,
         )
 
         reply_text: str = result.get("text") or result.get("message") or ""
@@ -288,6 +289,7 @@ def lolo_chat_stream():
     conversation_id = data.get("conversationId") or str(uuid.uuid4())
     history = data.get("history") or []
     user_profile = data.get("userProfile") or data.get("user_profile") or {}
+    language = data.get("language") or "fil"
     print("[LATENCY] flask_stream_request_received=0ms")
 
     def emit(event: dict) -> str:
@@ -326,6 +328,7 @@ def lolo_chat_stream():
                 history=history,
                 user_profile=user_profile,
                 memories=memories,
+                language=language,
             ):
                 if chunk.get("type") == "metadata":
                     stream_metadata = chunk

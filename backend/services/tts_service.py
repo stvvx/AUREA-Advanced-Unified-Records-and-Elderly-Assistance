@@ -95,6 +95,8 @@ _PRONUNCIATION_REPLACEMENTS = (
     (re.compile(r"(?<![\w])Aia(?![\w])"), "Aya"),
     (re.compile(r"(?<![\w])A\.I(?![\w])"), "Ey-Ai"),
     (re.compile(r"(?<![\w])AI(?![\w])"), "Ey-Ai"),
+    # Spell out the Filipino letter names for standalone ID in speech only.
+    (re.compile(r"(?<![\w])ID(?![\w])", re.IGNORECASE), "Ay Di"),
 )
 
 
@@ -297,7 +299,15 @@ def _build_word_boundaries(boundaries: List[Dict[str, Any]]) -> List[Dict[str, A
 _EN_WORDS = {"the", "and", "you", "is", "are", "to", "of", "your", "what", "how",
              "can", "please", "hello", "good", "morning", "help", "with", "for"}
 
-def _pick_voice(text: str) -> str:
+def _pick_voice(text: str, language: Optional[str] = None) -> str:
+    # Keep language selection tied to the classified user message. Cebuano and
+    # Ilocano currently use the configured Filipino neural voice to speak their
+    # language-specific reply text; English uses the English neural voice.
+    language_code = (language or "").lower().split("-")[0]
+    if language_code == "en":
+        return os.getenv("EDGE_TTS_VOICE_EN", "en-PH-JamesNeural")
+    if language_code in {"fil", "ceb", "ilo"}:
+        return os.getenv("EDGE_TTS_VOICE", TTS_VOICE)
     words = re.findall(r"[a-z']+", text.lower())
     if words and sum(1 for w in words if w in _EN_WORDS) / len(words) > 0.25:
         return os.getenv("EDGE_TTS_VOICE_EN", "en-PH-JamesNeural")
@@ -311,9 +321,9 @@ class TTSService:
     """Core Text-to-Speech service for LOLO PAT."""
 
     @classmethod
-    def generate_audio(cls, text: str, speech_rate: float = 0.92) -> Dict[str, Any]:
+    def generate_audio(cls, text: str, speech_rate: float = 0.92, language: Optional[str] = None) -> Dict[str, Any]:
         started_at = time.perf_counter()
-        voice = _pick_voice(text)
+        voice = _pick_voice(text, language)
         rate = _rate_string(speech_rate)
 
         key = hashlib.sha256(f"{voice}|{rate}|{text}".encode("utf-8")).hexdigest()
@@ -347,6 +357,7 @@ class TTSService:
             "alignment": alignment,
             "normalizedAlignment": alignment,
             "wordBoundaries": _build_word_boundaries(boundaries),
+            "voiceId": voice,
         }
 
         try:
@@ -388,7 +399,7 @@ class TTSService:
         visemes = generate_visemes_for_text(speech_text, rate)
 
         t = time.time()
-        audio_result = cls.generate_audio(speech_text, speech_rate=rate)
+        audio_result = cls.generate_audio(speech_text, speech_rate=rate, language=lang)
         print(f"TTS took {time.time() - t:.2f}s for {len(clean_text)} chars")
 
         result = {
@@ -401,7 +412,7 @@ class TTSService:
             "durationMs": duration_ms,
             "visemes": visemes,
             "voiceName": "Microsoft Neural",
-            "voiceId": os.getenv("EDGE_TTS_VOICE", TTS_VOICE),
+            "voiceId": audio_result.get("voiceId", os.getenv("EDGE_TTS_VOICE", TTS_VOICE)),
             "audioBase64": audio_result["audioBase64"],
             "alignment": audio_result["alignment"],
             "normalizedAlignment": audio_result["normalizedAlignment"],

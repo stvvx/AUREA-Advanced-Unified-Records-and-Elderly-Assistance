@@ -1,29 +1,33 @@
 export type LoloReplyLanguage = 'fil' | 'en' | 'ceb' | 'ilo';
 
-export type LoloFastIntent = 'identity' | 'pateros_directions' | 'senior_id' | 'cedula' | 'senior_discount';
+export type LoloFastIntent = 'identity' | 'pateros_directions' | 'senior_id' | 'cedula' | 'senior_discount' | 'precoded';
+export type LoloPrecodedIntent =
+  | 'sad' | 'crying' | 'alone' | 'tired' | 'low_motivation' | 'family' | 'happy'
+  | 'no_one' | 'worried' | 'afraid' | 'thoughts' | 'problem' | 'greeting'
+  | 'senior_id' | 'assistance' | 'discount' | 'osca' | 'requirements' | 'movie' | 'transfer';
+type ExistingFastIntent = Exclude<LoloFastIntent, 'precoded'>;
 
 export interface LoloFastReply {
-  intent: LoloFastIntent;
+  intent: LoloFastIntent | LoloPrecodedIntent;
   language: LoloReplyLanguage;
   text: string;
 }
 
-const CEBUANO_HINTS = new Set([
-  'unsa', 'asa', 'padulong', 'paingon', 'gikan', 'adto', 'kaayo', 'dili',
-  'unsaon', 'palihug', 'bayad', 'kuhaa', 'nimo', 'nako', 'gusto', 'sulti', 'kinsa',
-]);
-const ILOCANO_HINTS = new Set([
-  'wen', 'haan', 'ania', 'kasano', 'sadino', 'apay', 'adda', 'awan', 'ditoy',
-  'daytoy', 'kayat', 'maaramid', 'mapan', 'iti', 'kasta', 'asino',
-]);
-const ENGLISH_HINTS = new Set([
-  'the', 'and', 'you', 'is', 'are', 'what', 'how', 'where', 'can', 'please',
-  'hello', 'need', 'want', 'get', 'use', 'my', 'me', 'go', 'directions',
-]);
-const FILIPINO_HINTS = new Set([
-  'ano', 'ang', 'paano', 'saan', 'sino', 'ka', 'ba', 'po', 'opo', 'ako', 'ko', 'mo',
-  'gusto', 'kumuha', 'diskwento', 'pumunta', 'papunta',
-]);
+const LANGUAGE_PHRASES: Record<LoloReplyLanguage, string[]> = {
+  ceb: ['naguol ko', 'kapoy na kaayo ko', 'mingawon ko sa akong pamilya', 'nahadlok ko', 'nanghihilak ko', 'nag inusara ko ug naguol', 'wala koy gana', 'malipayon ko', 'wala koy kastorya', 'nabalaka ko', 'daghan kog gihunahuna', 'naa koy problema', 'maayong buntag', 'maayong gabii', 'unsa ang mga requirements', 'unsaon pag apply', 'unsaon paggamit sa senior citizen discount', 'unsaon pagkuha', 'asa ang osca'],
+  ilo: ['nalidayak', 'nabannogak', 'mailiwak iti pamilia', 'agbutengak', 'aguy uyekak', 'agmaymaysaak ken naliday', 'awan gana ko', 'naragsakak', 'awan ti makisarita kaniak', 'agdanagak', 'adu ti pampanunotek', 'adda problema ko', 'naimbag a bigat', 'naimbag a rabii', 'ania dagiti kasapulan', 'kasano ti panag aplikar', 'kasano ti panagusar iti senior discount', 'kasano ti panag ala', 'sadino ti osca'],
+  fil: ['malungkot ako', 'naiiyak ako', 'nalulungkot ako mag isa', 'pagod na ako', 'wala akong gana', 'miss ko ang pamilya', 'masaya ako', 'wala akong makausap', 'nag aalala ako', 'natatakot ako', 'marami akong iniisip', 'may problema ako', 'magandang umaga', 'paano kumuha', 'saan makakakuha', 'paano mag apply ng financial assistance', 'paano gamitin ang senior citizen discount', 'nasaan ang osca', 'ano ang mga requirements', 'paano mag apply sa movie center', 'paano kumuha ng certificate of transfer', 'salamat po'],
+  en: ['i feel sad', 'i feel like crying', 'i feel alone and sad', 'i am tired', 'i have no motivation', 'i miss my family', 'i am happy', 'no one to talk to', 'i am worried', 'i feel scared', 'i have a lot on my mind', 'i have a problem', 'good morning', 'how to get a senior citizen id', 'where can i get a senior citizen id', 'how to apply for financial assistance', 'how do i use my senior discount', 'where is the osca office', 'what are the requirements', 'how to apply at the movie center', 'how to get a certificate of transfer', 'thank you'],
+};
+
+// Weighted vocabulary provides sentence-level evidence; shared pronouns and
+// borrowed service terms carry no weight on their own.
+const LANGUAGE_WORDS: Record<LoloReplyLanguage, Set<string>> = {
+  ceb: new Set(['naguol', 'kapoy', 'kaayo', 'mingawon', 'akong', 'nahadlok', 'unsa', 'unsaon', 'asa', 'naa', 'gyud', 'dili', 'nimo', 'nako', 'gikan', 'adto', 'pud', 'ug', 'og', 'ba', 'ta', 'gusto', 'sulti', 'kinsa', 'wala', 'pamilya']),
+  ilo: new Set(['nalidayak', 'nabannogak', 'mailiwak', 'agbutengak', 'naimbag', 'agyamanak', 'kasano', 'sadino', 'apay', 'wen', 'haan', 'ania', 'adda', 'awan', 'ditoy', 'daytoy', 'kayat', 'maaramid', 'mapan', 'iti', 'ken', 'ti', 'dagiti', 'siasino', 'pammati']),
+  fil: new Set(['malungkot', 'nalulungkot', 'pagod', 'namimiss', 'miss', 'pamilya', 'ako', 'ang', 'mga', 'saan', 'paano', 'bakit', 'gusto', 'hindi', 'po', 'opo', 'naman', 'kayo', 'kausap', 'magandang', 'salamat', 'kumuha', 'nasaan', 'dahil', 'para']),
+  en: new Set(['the', 'and', 'you', 'is', 'are', 'what', 'how', 'where', 'can', 'please', 'hello', 'need', 'want', 'get', 'use', 'my', 'me', 'go', 'thank', 'good', 'morning', 'evening', 'am', 'feel', 'i', 'sad', 'tired', 'miss', 'family', 'your', 'for', 'with', 'do', 'does', 'this', 'that', 'tell', 'help', 'would', 'like']),
+};
 
 function normalize(text: string): string {
   return text
@@ -40,18 +44,30 @@ export function detectLoloReplyLanguage(
   defaultLanguage: LoloReplyLanguage = 'fil'
 ): LoloReplyLanguage {
   const normalized = normalize(transcript);
-  const words = new Set(normalized.split(' '));
-  if ([...words].some((word) => CEBUANO_HINTS.has(word))) return 'ceb';
-  if ([...words].some((word) => ILOCANO_HINTS.has(word))) return 'ilo';
-  if ([...words].some((word) => FILIPINO_HINTS.has(word))) return 'fil';
-  if ([...words].filter((word) => ENGLISH_HINTS.has(word)).length >= 2) return 'en';
-  if ([...words].some((word) => ['hello', 'hi', 'hey'].includes(word))) return 'en';
-  return defaultLanguage;
+  if (!normalized) return defaultLanguage;
+  const words = normalized.split(' ');
+  const scores: Record<LoloReplyLanguage, number> = { fil: 0, en: 0, ceb: 0, ilo: 0 };
+  (Object.keys(scores) as LoloReplyLanguage[]).forEach((language) => {
+    for (const phrase of LANGUAGE_PHRASES[language]) {
+      if (containsAny(normalized, [phrase])) scores[language] += 4;
+    }
+    for (const word of words) {
+      if (LANGUAGE_WORDS[language].has(word)) scores[language] += 1;
+    }
+  });
+
+  const ranked = (Object.entries(scores) as [LoloReplyLanguage, number][])
+    .sort((a, b) => b[1] - a[1]);
+  const [winner, score] = ranked[0];
+  const runnerUp = ranked[1][1];
+  // Require more than generic/shared vocabulary; when evidence is weak or tied,
+  // respect the app's selected language instead of forcing Filipino or English.
+  return score >= 2 && score - runnerUp >= 1 ? winner : defaultLanguage;
 }
 
 // Cedula steps follow Pateros Citizen's Charter (Municipal Treasurer's Office);
 // discount wording follows RA 9994 and is limited to eligible covered purchases.
-const LANGUAGES: Record<LoloReplyLanguage, Record<LoloFastIntent, string>> = {
+const LANGUAGES: Record<LoloReplyLanguage, Record<ExistingFastIntent, string>> = {
   fil: {
     identity: 'Ako po si Lolo Pat, ang AI companion ng AUREA. Masaya po akong makausap kayo.',
     pateros_directions: 'Sige po. Para maibigay ko ang tamang ruta papuntang Pateros, saan po kayo manggagaling?',
@@ -82,11 +98,49 @@ const LANGUAGES: Record<LoloReplyLanguage, Record<LoloFastIntent, string>> = {
   },
 };
 
+export const PRECODED: Record<string, { phrases: string[]; replies: Record<LoloReplyLanguage, string> }> = {
+  sad: { phrases: ['malungkot ako', 'nalulungkot ako', 'i feel sad', 'i am sad', 'i’m sad', 'sad ko', 'masulub-on ko', 'naguol ko', 'nalidayak', 'agladladingitak'], replies: {
+    fil: 'Naku, apo. Bakit ka malungkot? Gusto mo bang ikuwento sa akin? Makikinig ako.', en: 'Oh, dear. Why are you feeling sad? Would you like to tell me about it? I’m here to listen.', ceb: 'Naku, apo. Nganong naguol ka? Gusto ba nimo isulti kanako? Maminaw ko.', ilo: 'Naku, apo. Apay a naliday ka? Kayatmo kadi nga ibaga kaniak? Dumngegak.' } },
+  crying: { phrases: ['naiiyak ako', 'i feel like crying', 'i want to cry', 'nanghihilak ko', 'aguy-uyekak'], replies: { fil: 'Huwag mong sarilinin ang nararamdaman mo, apo. Nandito lang ako para makinig.', en: 'You don’t have to keep your feelings to yourself, dear. I’m here to listen.', ceb: 'Ayaw itago ang imong gibati, apo. Ania ra ko aron maminaw.', ilo: 'Dika pagsarilinin ti riknam, apo. Addaak ditoy tapno dumngeg.' } },
+  alone: { phrases: ['nalulungkot ako mag isa', 'mag isa ako at malungkot', 'i feel alone and sad', 'i am lonely and sad', 'nag inusara ko ug naguol', 'agmaymaysaak ken naliday'], replies: { fil: 'Naku, apo. Hindi ka nag-iisa. Maaari mo akong kausapin.', en: 'You’re not alone, dear. You can talk with me.', ceb: 'Naku, apo. Dili ka nag-inusara. Mahimo kang makig-istorya kanako.', ilo: 'Naku, apo. Saan ka nga maymaysa. Mabalinmo nga makisarita kaniak.' } },
+  tired: { phrases: ['pagod na ako', 'pagod ako', 'i am tired', 'i feel tired', 'kapoy na ko', 'kapoy na kaayo ko', 'nabannogak'], replies: { fil: 'Magpahinga ka muna, apo. Hindi kailangang madaliin ang lahat.', en: 'Take a rest first, dear. There’s no need to rush everything.', ceb: 'Pahuway usa, apo. Dili kinahanglan magdali sa tanan.', ilo: 'Aginana ka pay, apo. Saan a masapul nga pagdarasen amin.' } },
+  low_motivation: { phrases: ['wala akong gana', 'i have no motivation', 'i don’t feel like doing anything', 'wala koy gana', 'awan gana ko'], replies: { fil: 'Ayos lang na may mga araw na ganyan, apo. Dahan-dahan lang tayo.', en: 'It’s okay to have days like that, dear. We can take things slowly.', ceb: 'Okay ra nga adunay mga adlaw nga ing-ana, apo. Hinay-hinay lang ta.', ilo: 'Normal laeng dagiti kasta nga aldaw, apo. In-inut laeng tayo.' } },
+  family: { phrases: ['namimiss ko ang pamilya ko', 'miss ko ang pamilya ko', 'i miss my family', 'mingawon ko sa akong pamilya', 'mailiwak iti pamilia'], replies: { fil: 'Ang pamilya talaga ay mahalaga, apo. Gusto mo bang ikuwento sa akin ang tungkol sa kanila?', en: 'Family is important, dear. Would you like to tell me about them?', ceb: 'Importante gyud ang pamilya, apo. Gusto ba nimo isulti kanako ang bahin nila?', ilo: 'Napateg ti pamilya, apo. Kayatmo kadi nga ibaga kaniak maipanggep kadakuada?' } },
+  happy: { phrases: ['masaya ako', 'masaya ako lolo', 'i am happy', 'i feel happy', 'malipayon ko', 'naragsakak'], replies: { fil: 'Ay, mabuti naman, apo! Ano ang nagpapasaya sa iyo ngayon?', en: 'Oh, that’s wonderful, dear! What’s making you happy today?', ceb: 'Ay, maayo kaayo, apo! Unsa ang nakapalipay nimo karon?', ilo: 'Naragsakak, apo! Ania ti mangragragsak kenka ita?' } },
+  no_one: { phrases: ['wala akong makausap', 'wala akong kausap', 'no one to talk to', 'i have nobody to talk to', 'wala koy kastorya', 'awan ti makisarita kaniak'], replies: { fil: 'Nandito ako, apo. Ano ang gusto mong pag-usapan natin?', en: 'I’m here, dear. What would you like to talk about?', ceb: 'Ania ra ko, apo. Unsay gusto nimo hisgotan nato?', ilo: 'Addaak ditoy, apo. Ania ti kayatmo a saritaantayo?' } },
+  worried: { phrases: ['nag aalala ako', 'nag aalala ako lolo', 'i am worried', 'i feel worried', 'nabalaka ko', 'agdanagak'], replies: { fil: 'Ano ang bumabagabag sa iyo, apo? Maaari mong ikuwento sa akin.', en: 'What’s troubling you, dear? You can tell me about it.', ceb: 'Unsa ang nakapabalaka nimo, apo? Mahimo nimo isulti kanako.', ilo: 'Ania ti mangririribuk kenka, apo? Mabalinmo nga ibaga kaniak.' } },
+  afraid: { phrases: ['natatakot ako', 'takot ako', 'i am afraid', 'i feel scared', 'nahadlok ko', 'agbutengak'], replies: { fil: 'Nandito lang ako, apo. Huminga muna tayo nang malalim.', en: 'I’m right here, dear. Let’s take a slow, deep breath together.', ceb: 'Ania ra ko, apo. Ginhawa una ta og lawom.', ilo: 'Addaak ditoy, apo. Aganges tayo iti nauneg.' } },
+  thoughts: { phrases: ['marami akong iniisip', 'ang dami kong iniisip', 'i have a lot on my mind', 'daghan kog gihunahuna', 'adu ti pampanunotek'], replies: { fil: 'Dahan-dahan lang, apo. Isa-isahin natin ang mga iniisip mo.', en: 'Take it slowly, dear. Let’s work through your thoughts one at a time.', ceb: 'Hinay-hinay lang, apo. Atong hisgotan usa-usa ang imong gihunahuna.', ilo: 'In-inut laeng, apo. Isa-isahon tayo dagiti pampanunotem.' } },
+  problem: { phrases: ['may problema ako', 'may problema ako lolo', 'i have a problem', 'naa koy problema', 'adda problema ko'], replies: { fil: 'Ano iyon, apo? Makikinig ako at susubukan nating maghanap ng solusyon.', en: 'What is it, dear? I’ll listen, and we can try to find a solution together.', ceb: 'Unsa man, apo? Maminaw ko ug mangita ta og solusyon.', ilo: 'Ania dayta, apo? Dumngegak ken sapulentayo ti solusyon.' } },
+  greeting: { phrases: ['kumusta ka lolo', 'magandang umaga lolo', 'magandang gabi lolo', 'salamat lolo', 'mahal kita lolo', 'kausapin mo naman ako', 'kwentuhan tayo', 'lolo are you there', 'good morning lolo', 'thank you lolo', 'maayong buntag lolo', 'maayong gabii lolo', 'salamat lolo', 'istorya ta lolo', 'adda ka kadi lolo', 'naimbag a bigat lolo', 'naimbag a rabii lolo', 'agyamanak lolo', 'sarita tayo lolo'], replies: { fil: 'Nandito ako, apo! Kumusta ka? Ano ang gusto mong ikuwento sa akin?', en: 'I’m here, dear! How are you? What would you like to tell me?', ceb: 'Ania ra ko, apo! Kumusta ka? Unsa ang gusto nimo isulti kanako?', ilo: 'Addaak ditoy, apo! Kumusta ka? Ania ti kayatmo nga ibaga kaniak?' } },
+  senior_id: { phrases: ['paano kumuha ng senior citizen id', 'saan makakakuha ng senior citizen id', 'how to get a senior citizen id', 'where can i get a senior citizen id', 'kasano ti panag-ala iti senior citizen id', 'unsaon pagkuha og senior citizen id'], replies: { fil: 'Mag-apply sa OSCA ng inyong lugar. Ihanda ang patunay ng edad at tirahan, at itanong sa OSCA ang kasalukuyang requirements at proseso.', en: 'Apply at your local OSCA office. Bring proof of age and residence, and confirm the current requirements and process with OSCA.', ceb: 'Pag-apply sa inyong OSCA. Dad-a ang pamatuod sa edad ug pinuy-anan, ug kumpirmaha kanila ang kasamtangang requirements.', ilo: 'Ag-aplikar iti OSCA iti lugaryo. Iyeg ti pammaneknek ti edad ken pagnaedan, ken kumpirmaen iti OSCA dagiti agdama a kasapulan.' } },
+  assistance: { phrases: ['paano mag apply ng financial assistance', 'paano mag apply sa financial assistance', 'how to apply for financial assistance', 'apply for financial aid', 'unsaon pag apply og financial assistance', 'kasano ti panag-aplikar iti financial assistance'], replies: { fil: 'Buksan ang Financial Assistance sa AUREA upang tingnan at isumite ang aplikasyon. Ihanda ang mga dokumentong hinihingi sa form; maaari ring magtanong sa OSCA tungkol sa kasalukuyang requirements.', en: 'Open Financial Assistance in AUREA to review and submit an application. Prepare the documents listed in the form, and ask OSCA about current requirements.', ceb: 'Ablihi ang Financial Assistance sa AUREA aron tan-awon ug isumite ang aplikasyon. Andama ang mga dokumento nga gilista ug pangutan-a ang OSCA sa kasamtangang requirements.', ilo: 'Luktam ti Financial Assistance iti AUREA tapno kitaem ken isumite ti aplikasyon. Isagana dagiti dokumento a nakalista, ken saludsodem ti OSCA kadagiti agdama a kasapulan.' } },
+  discount: { phrases: ['paano gamitin ang senior citizen discount', 'how to use the senior citizen discount', 'how do i use my senior discount', 'unsaon paggamit sa senior citizen discount', 'kasano ti panagusar iti senior discount'], replies: { fil: 'Ipakita ang balidong Senior Citizen ID bago magbayad at sabihin na gagamitin ninyo ang senior discount. Saklaw ito ng mga kwalipikadong produkto at serbisyo ayon sa batas.', en: 'Show your valid Senior Citizen ID before paying and ask to use the senior discount. It applies to eligible goods and services under the law.', ceb: 'Ipakita ang balidong Senior Citizen ID sa dili pa mobayad ug hangyoa ang senior discount para sa mga kwalipikadong produkto ug serbisyo.', ilo: 'Ipakitam ti balido a Senior Citizen ID sakbay ti panagbayad ken kiddawem ti senior discount kadagiti maikari a produkto ken serbisio.' } },
+  osca: { phrases: ['nasaan ang osca', 'where is the osca office', 'where can i find osca', 'asa ang osca', 'sadino ti osca'], replies: { fil: 'Ang OSCA office ay nasa munisipyo ng Pateros. Para sa eksaktong lokasyon at oras, tingnan ang AUREA announcements o makipag-ugnayan sa munisipyo.', en: 'The OSCA office is at the Pateros municipal hall. Check AUREA announcements or contact the municipality for its exact location and hours.', ceb: 'Ang OSCA naa sa munisipyo sa Pateros. Tan-awa ang AUREA announcements o kontaka ang munisipyo para sa oras ug eksaktong lokasyon.', ilo: 'Ti OSCA ket adda iti munisipyo ti Pateros. Kitaem dagiti AUREA announcement wenno kontaken ti munisipyo para iti eksakto a lugar ken oras.' } },
+  requirements: { phrases: ['ano ang mga requirements', 'what are the requirements', 'unsa ang mga requirements', 'ania dagiti kasapulan'], replies: { fil: 'Aling serbisyo o aplikasyon ang tinutukoy mo, apo? Nagkakaiba ang requirements, kaya sabihin mo kung para saan ito.', en: 'Which service or application do you mean, dear? Requirements vary, so tell me what you’re applying for.', ceb: 'Aling serbisyo o aplikasyon imong pasabot, apo? Nagkalahi ang requirements.', ilo: 'Ania a serbisio wenno aplikasyon ti kayatmo a sawen, apo? Agduduma dagiti kasapulan.' } },
+  movie: { phrases: ['paano mag apply sa movie center', 'how to apply at the movie center', 'apply for movie center', 'unsaon pag apply sa movie center', 'kasano ti panag-aplikar iti movie center'], replies: { fil: 'Buksan ang Movie Center sa AUREA at sundin ang mga hakbang sa aplikasyon. Kung hindi ito makita, magtanong sa OSCA tungkol sa enrollment.', en: 'Open Movie Center in AUREA and follow the application steps. If you can’t find it, ask OSCA about enrollment.', ceb: 'Ablihi ang Movie Center sa AUREA ug sunda ang mga lakang. Kung dili makita, pangutana sa OSCA bahin sa pag-enroll.', ilo: 'Luktam ti Movie Center iti AUREA ken surotem dagiti addang. No saan a makita, saludsodem ti OSCA maipanggep iti panagpalista.' } },
+  transfer: { phrases: ['paano kumuha ng certificate of transfer', 'how to get a certificate of transfer', 'how do i apply for a certificate of transfer', 'unsaon pagkuha og certificate of transfer', 'kasano ti panag-ala iti certificate of transfer'], replies: { fil: 'Sa AUREA, buksan ang OSCA Transfer at isumite ang aplikasyon para sa Certificate of Transfer. Ihanda ang hinihinging detalye at sundan ang status nito sa app.', en: 'In AUREA, open OSCA Transfer and submit an application for a Certificate of Transfer. Provide the requested details and track its status in the app.', ceb: 'Sa AUREA, ablihi ang OSCA Transfer ug isumite ang aplikasyon para sa Certificate of Transfer. Ibutang ang gikinahanglang detalye ug subaya sa app.', ilo: 'Iti AUREA, luktam ti OSCA Transfer ken isumitem ti aplikasyon para iti Certificate of Transfer. Isagana dagiti kasapulan a detalye ken subaybayan ti kasasaadna.' } },
+};
+
 function containsAny(text: string, phrases: string[]): boolean {
   return phrases.some((phrase) => ` ${text} `.includes(` ${normalize(phrase)} `));
 }
 
-function classifyIntent(text: string): LoloFastIntent | null {
+function matchPrecoded(text: string): [string, (typeof PRECODED)[string]] | undefined {
+  return Object.entries(PRECODED)
+    .flatMap(([intent, entry]) => entry.phrases
+      .filter((phrase) => containsAny(text, [phrase]))
+      .map((phrase) => ({ intent, entry, phrase })))
+    .sort((a, b) => normalize(b.phrase).length - normalize(a.phrase).length)
+    .map(({ intent, entry }) => [intent, entry] as [string, (typeof PRECODED)[string]])[0];
+}
+
+function classifyIntent(text: string): LoloFastIntent | LoloPrecodedIntent | null {
+  // Keep these phrase and paired-keyword checks deliberately specific. Broad
+  // words such as "sad", "discount", or "requirements" alone go to Groq.
+  const precoded = matchPrecoded(text);
+  if (precoded) return precoded[0] as LoloPrecodedIntent;
+
   if (containsAny(text, [
     'sino ka', 'sino po kayo', 'ano ang pangalan mo', 'ano pangalan mo', 'pangalan mo',
     'who are you', 'what is your name', 'whats your name', 'are you lolo aurea', 'are you lolo pat',
@@ -137,5 +191,9 @@ export function matchLoloFastIntent(
   const intent = classifyIntent(normalized);
   if (!intent) return null;
   const language = detectLoloReplyLanguage(normalized, defaultLanguage);
-  return { intent, language, text: LANGUAGES[language][intent] };
+  if (intent in PRECODED) {
+    const selected = PRECODED[intent as LoloPrecodedIntent];
+    return { intent, language, text: selected.replies[language] };
+  }
+  return { intent, language, text: LANGUAGES[language][intent as ExistingFastIntent] };
 }
