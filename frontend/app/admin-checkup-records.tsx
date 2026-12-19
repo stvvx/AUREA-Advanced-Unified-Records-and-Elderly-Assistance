@@ -51,7 +51,9 @@ export default function AdminCheckupRecords() {
   const { width } = useWindowDimensions();
   const compact = width < 720;
   const { user, loading: authLoading } = useAuth();
-  const allowed = ['med admin', 'health center', 'super admin'].includes(String(user?.role || '').trim().toLowerCase());
+  const role = String(user?.role || '').trim().toLowerCase();
+  const isSuperAdmin = role === 'super admin';
+  const allowed = ['med admin', 'health center', 'super admin'].includes(role);
   const [records, setRecords] = useState<CheckupRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -113,7 +115,7 @@ export default function AdminCheckupRecords() {
         <View style={[s.hero, compact && s.heroCompact]}>
           <View style={s.heroIcon}><Ionicons name="medkit" size={22} color="#F2C879" /></View>
           <View style={s.heroCopy}>
-            <Text style={s.eyebrow}>Medical Admin</Text>
+            <Text style={s.eyebrow}>{isSuperAdmin ? 'Super Admin' : role === 'health center' ? 'Health Center' : 'Medical Admin'}</Text>
             <Text style={[s.title, compact && s.titleCompact]}>Check-up records</Text>
             <Text style={s.subtitle}>All resident appointments, statuses, findings, and notes</Text>
           </View>
@@ -123,7 +125,7 @@ export default function AdminCheckupRecords() {
         </View>
 
         {authLoading ? <CenteredLoading message="Loading check-up records…" /> : !allowed ? (
-          <View style={s.state}><Ionicons name="lock-closed-outline" size={30} color="#B3432E" /><Text style={s.stateTitle}>Medical Admin access required</Text></View>
+          <View style={s.state}><Ionicons name="lock-closed-outline" size={30} color="#B3432E" /><Text style={s.stateTitle}>Administrator access required</Text></View>
         ) : <>
           <View style={s.summary}>
             {([

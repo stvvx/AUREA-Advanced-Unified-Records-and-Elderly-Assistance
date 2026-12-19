@@ -209,12 +209,10 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
         { key: 'users', label: 'Users', icon: 'people', route: '/admin-management', params: { section: 'users' } },
         { key: 'transactions', label: 'Transactions', icon: 'swap-horizontal', route: '/admin-management', params: { section: 'transactions' } },
-        { key: 'checkups', label: 'Check-up appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
-        { key: 'checkup-records', label: 'Check-up records', icon: 'documents', route: '/admin-checkup-records' },
-        { key: 'checkup-feedback', label: 'Check-up feedback', icon: 'chatbox-ellipses', route: '/admin-checkup-feedback' },
         { key: 'seniors', label: 'Seniors', icon: 'person', route: '/admin-senior-citizens' },
         { key: 'issues', label: 'Reports & feedback', icon: 'flag', route: '/admin-management', params: { section: 'issues' } },
         { key: 'services', label: 'Service records', icon: 'documents', route: '/admin-records' },
+        { key: 'checkup-records', label: 'Check-up records', icon: 'documents', route: '/admin-checkup-records' },
         { key: 'blockchain', label: 'Polygon blockchain', icon: 'cube', route: '/admin-blockchain' },
         { key: 'audit', label: 'Audit logs', icon: 'server', route: '/admin-management', params: { section: 'audit' } },
         { key: 'settings', label: 'Settings', icon: 'settings-outline', route: '/settings' },
@@ -227,8 +225,8 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
             { key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
             { key: 'checkup-records', label: 'Check-up records', icon: 'documents', route: '/admin-checkup-records' },
             { key: 'checkup-feedback', label: 'Check-up feedback', icon: 'chatbox-ellipses', route: '/admin-checkup-feedback' },
-            { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
           ] : []),
+          { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
           { key: 'settings', label: 'Settings', icon: 'settings-outline', route: '/settings' },
         ]
       : [

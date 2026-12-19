@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ScrollView, StatusBar, StyleSheet, Text as PreviewText, TouchableOpacity, View } from 'react-native';
+import { Platform, ScrollView, StatusBar, StyleSheet, Text as PreviewText, TouchableOpacity, View } from 'react-native';
 import { Text } from '../components/AppText';
 import { FONT_SCALES, useSettings, type FontSizePreference, type LanguagePreference, type ThemePreference } from '../context/SettingsContext';
 
@@ -75,8 +75,8 @@ export default function SettingsScreen() {
         <View style={[s.card, { backgroundColor: colors.card, borderColor: colors.line }]}>
           <Text style={[s.cardTitle, { color: colors.ink }]}>{words('Theme', 'Tema')}</Text>
           <View style={[s.optionRow, { marginTop: 12 }]} accessibilityRole="radiogroup" accessibilityLabel={words('Theme', 'Tema')}>
-            {themeOptions.map((option) => {
-              const selected = theme === option.value;
+            {(Platform.OS === 'web' ? themeOptions.filter((option) => option.value !== 'dark') : themeOptions).map((option) => {
+              const selected = (Platform.OS === 'web' && theme === 'dark' ? 'light' : theme) === option.value;
               return (
                 <TouchableOpacity key={option.value}
                   style={[s.option, { borderColor: selected ? colors.primary : colors.line, backgroundColor: selected ? `${colors.primary}22` : colors.card }]}

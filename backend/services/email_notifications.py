@@ -114,7 +114,7 @@ def service_requirements(table, request_type):
     return SERVICE_REQUIREMENTS.get(table, ())
 
 
-def set_branded_content(message, subject, body, requirements):
+def set_branded_content(message, subject, body, requirements, action_url=None, action_label=None):
     checklist_title = "Mga kailangang ihanda sa pag-submit"
     plain = f"{body}\n"
     checklist = ""
@@ -129,7 +129,12 @@ def set_branded_content(message, subject, body, requirements):
 
     paragraphs = "".join(f'<p style="margin:0 0 8px">{escape(line)}</p>' for line in body.splitlines() if line)
     pateros_id, aurea_id = (make_msgid(domain="aurea.local") for _ in range(2))
+    if action_url and action_label:
+        plain += f"\n{action_label}: {action_url}\n"
     message.set_content(plain + "\n— AUREA | Municipality of Pateros\n")
+    action = ""
+    if action_url and action_label:
+        action = f'''<p style="margin:24px 0"><a href="{escape(action_url, quote=True)}" style="display:inline-block;background:#174535;color:#fff;text-decoration:none;font-weight:bold;padding:14px 22px;border-radius:8px">{escape(action_label)}</a></p>'''
     message.add_alternative(f"""<!doctype html>
 <html lang="fil"><body style="margin:0;background:#f4f1e9;font-family:Arial,sans-serif;color:#24362d">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f1e9">
@@ -147,7 +152,7 @@ def set_branded_content(message, subject, body, requirements):
         <h1 style="margin:0;font-size:25px;line-height:1.25">{escape(subject)}</h1>
       </td></tr>
       <tr><td style="padding:22px;font-size:16px;line-height:1.55;color:#24362d">
-        {paragraphs}{checklist}
+        {paragraphs}{action}{checklist}
       </td></tr>
       <tr><td style="padding:14px 22px;background:#eaf0e9;color:#24362d;font-size:14px">
         AUREA · Municipality of Pateros
@@ -161,10 +166,10 @@ def set_branded_content(message, subject, body, requirements):
                               cid=content_id, disposition="inline")
 
 
-def notify_user(user_id, subject, body, *, email=None, requirements=()):
+def notify_user(user_id, subject, body, *, email=None, requirements=(), action_url=None, action_label=None):
     host = os.getenv("SMTP_HOST", "").strip()
     if not host or not user_id:
-        return
+        return False
 
     try:
         if email is None:
@@ -178,13 +183,13 @@ def notify_user(user_id, subject, body, *, email=None, requirements=()):
             rows = response.json()
             email = rows[0].get("email") if rows else None
         if not email:
-            return
+            return False
 
         message = EmailMessage()
         message["From"] = os.getenv("SMTP_FROM", "").strip()
         message["To"] = email
         message["Subject"] = subject
-        set_branded_content(message, subject, body, requirements)
+        set_branded_content(message, subject, body, requirements, action_url, action_label)
         recipient = message["To"]
         sender = message["From"]
         for address in (recipient, sender):
@@ -209,11 +214,13 @@ def notify_user(user_id, subject, body, *, email=None, requirements=()):
                 connection.login(username, password)
             connection.send_message(message, to_addrs=[recipient.addresses[0].addr_spec])
             logger.info("Email notification accepted by SMTP.")
+            return True
         finally:
             connection.close()
     except (OSError, ValueError, MessageError, smtplib.SMTPException) as error:
         logger.warning("Could not send email notification (error=%s, smtp_code=%s)",
                        type(error).__name__, getattr(error, "smtp_code", None))
+        return False
 
 
 def notify_profile(user_id, *, email=None):
@@ -381,6 +388,32 @@ def _normalize_ph_phone(value):
     if len(digits) == 10 and digits.startswith("9"):
         return f"+63{digits}"
     return None
+
+
+def send_sms_to_phone(phone_number, body):
+    """Send a transactional SMS through the configured UniSMS account."""
+    api_key = os.getenv("UNISMS_API_KEY", "").strip()
+    sender_id = os.getenv("UNISMS_SENDER_ID", "").strip()
+    recipient = _normalize_ph_phone(phone_number)
+    if not api_key or not sender_id or not recipient:
+        logger.warning("Transactional SMS skipped because UniSMS is not configured or the phone number is invalid.")
+        return False
+    try:
+        response = requests.post(
+            "https://unismsapi.com/api/sms",
+            auth=(api_key, ""),
+            json={"recipient": recipient, "content": str(body), "sender_id": sender_id},
+            timeout=10,
+        )
+        response.raise_for_status()
+        result = response.json()
+        if isinstance(result, dict) and (result.get("error") or result.get("errors")):
+            logger.warning("UniSMS rejected a transactional SMS.")
+            return False
+        return True
+    except (requests.RequestException, ValueError) as error:
+        logger.warning("Could not send transactional SMS (error=%s).", type(error).__name__)
+        return False
 
 
 def notify_emergency_push(user_ids, subject, body):

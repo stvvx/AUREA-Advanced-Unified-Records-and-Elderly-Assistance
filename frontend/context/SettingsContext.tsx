@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { useColorScheme } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 
 type ThemePreference = 'system' | 'light' | 'dark';
 type LanguagePreference = 'english' | 'filipino';
@@ -61,9 +61,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const [preferences, setPreferences] = useState(DEFAULTS);
   const [ready, setReady] = useState(false);
-  const colorScheme = preferences.theme === 'system'
-    ? (systemScheme === 'dark' ? 'dark' : 'light')
-    : preferences.theme;
+  const colorScheme = Platform.OS === 'web'
+    ? 'light'
+    : preferences.theme === 'system'
+      ? (systemScheme === 'dark' ? 'dark' : 'light')
+      : preferences.theme;
 
   useEffect(() => {
     let active = true;

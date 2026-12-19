@@ -6,7 +6,7 @@ from werkzeug.security import check_password_hash
 import app as backend_app
 
 
-PATEROS_ID = "11111111-1111-4111-8111-111111111111"
+MASIKAP_ID = "11111111-1111-4111-8111-111111111111"
 AGUHO_ID = "22222222-2222-4222-8222-222222222222"
 
 
@@ -95,23 +95,23 @@ class SuperAdminUserManagementTests(unittest.TestCase):
         )
         updated = {
             **target,
-            "health_center": "Pateros Municipal Health Center",
-            "health_center_id": PATEROS_ID,
+            "health_center": "Masikap Health Center",
+            "health_center_id": MASIKAP_ID,
         }
         mock_rest.side_effect = [
             [target],
-            [{"id": PATEROS_ID, "name": "Pateros Municipal Health Center", "is_active": True}],
+            [{"id": MASIKAP_ID, "name": "Masikap Health Center", "is_active": True}],
             [updated],
         ]
         with patch.object(backend_app, "current_session", return_value=self._session_for("super admin")):
             response = self.client.patch(
                 "/api/admin/users/10",
-                json={"healthCenterId": PATEROS_ID},
+                json={"healthCenterId": MASIKAP_ID},
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()["user"]["healthCenterId"], PATEROS_ID)
-        self.assertEqual(mock_rest.call_args_list[2].kwargs["payload"]["health_center_id"], PATEROS_ID)
+        self.assertEqual(response.get_json()["user"]["healthCenterId"], MASIKAP_ID)
+        self.assertEqual(mock_rest.call_args_list[2].kwargs["payload"]["health_center_id"], MASIKAP_ID)
 
     @patch.object(backend_app, "ensure_users_table")
     @patch.object(backend_app, "supabase_rest")
@@ -124,7 +124,7 @@ class SuperAdminUserManagementTests(unittest.TestCase):
                 "password": "Password123!",
                 "role": "med admin",
                 "medicalDesignation": "Nurse",
-                "healthCenterId": PATEROS_ID,
+                "healthCenterId": MASIKAP_ID,
             })
 
         self.assertEqual(response.status_code, 400)
@@ -134,7 +134,7 @@ class SuperAdminUserManagementTests(unittest.TestCase):
     def test_assignment_dropdown_returns_only_active_centers(self, mock_rest):
         mock_rest.return_value = [
             {"id": AGUHO_ID, "name": "Aguho Health Center"},
-            {"id": PATEROS_ID, "name": "Pateros Municipal Health Center"},
+            {"id": MASIKAP_ID, "name": "Masikap Health Center"},
         ]
         with patch.object(backend_app, "current_session", return_value=self._session_for("super admin")):
             response = self.client.get("/api/health-centers")

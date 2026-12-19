@@ -18,7 +18,7 @@ type RegisterPayload = {
 
 type LoginPayload = {
   email: string;
-  password: string;
+  password?: string;
 };
 
 const FACE_VERIFICATION_EXEMPT_ROLES = new Set([
@@ -106,8 +106,12 @@ export async function registerUser(payload: RegisterPayload): Promise<{ message:
   return request('/api/auth/register', payload);
 }
 
-export async function loginUser(payload: LoginPayload): Promise<{ message: string; user: { id: number; firstName: string; middleName?: string; lastName: string; dob?: string; placeOfBirth?: string; gender?: string; civilStatus?: string; contact?: string; address?: string; email: string; avatarUrl?: string | null; profilePhoto?: string | null; hasBirthCertificate?: boolean; oscaIdNumber?: string; role?: string; medicalDesignation?: string | null; healthCenter?: string | null; healthCenterId?: string | null; requiresFaceVerification?: boolean; faceEnrollmentToken?: string; children?: ChildProfile[]; token?: string; tokenExpiresAt?: string } }> {
+export async function loginUser(payload: LoginPayload): Promise<{ message: string; requiresAccountSetup?: boolean; user?: { id: number; firstName: string; middleName?: string; lastName: string; dob?: string; placeOfBirth?: string; gender?: string; civilStatus?: string; contact?: string; address?: string; email: string; avatarUrl?: string | null; profilePhoto?: string | null; hasBirthCertificate?: boolean; oscaIdNumber?: string; role?: string; medicalDesignation?: string | null; healthCenter?: string | null; healthCenterId?: string | null; requiresFaceVerification?: boolean; faceEnrollmentToken?: string; children?: ChildProfile[]; token?: string; tokenExpiresAt?: string } }> {
   return request('/api/auth/login', payload);
+}
+
+export async function completeAdminCreatedAccountSetup(payload: { token: string; password: string }): Promise<{ message: string }> {
+  return request('/api/auth/account-setup/complete', payload);
 }
 
 export type UserProfile = {

@@ -97,6 +97,7 @@ export default function LoginScreen() {
   const passwordRef = useRef<TextInputInstance>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [verificationEmailSent, setVerificationEmailSent] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -112,40 +113,52 @@ export default function LoginScreen() {
 
   const handleLogin = async () => {
     setSubmitted(true);
-    if (!email.trim() || !password.trim()) {
-      showToast('Please fill in all fields.', 'error');
+    if (!email.trim()) {
+      showToast('Enter your email address.', 'error');
       return;
     }
     setLoading(true);
     try {
-      const data = await loginUser({ email: email.trim(), password });
-      const role = (data.user.role ?? 'user').trim().toLowerCase();
+      const data = await loginUser({ email: email.trim(), ...(password ? { password } : {}) });
+      // The API flag is authoritative; the message fallback handles older proxies
+      // that may drop the optional flag.
+      const setupWasRequested = data.requiresAccountSetup === true ||
+        /verification link was sent/i.test(data.message ?? '');
+      if (setupWasRequested) {
+        setVerificationEmailSent(true);
+        setPassword('');
+        showToast('A verification link was sent to your email. Open it to create your password.', 'success');
+        return;
+      }
+      const account = data.user;
+      if (!account) throw new Error('Could not load your account. Please try again.');
+      const role = (account.role ?? 'user').trim().toLowerCase();
       const needsFaceVerification =
         role === 'super admin'
           ? false
-          : data.user.requiresFaceVerification ?? requiresFaceVerification(data.user.role);
+          : account.requiresFaceVerification ?? requiresFaceVerification(account.role);
 
       if (!needsFaceVerification) {
         await storeFaceEnrollmentChallenge(null);
-        await login(data.user);
+        await login(account);
         showToast('Login successful!', 'success');
         setTimeout(() => {
-          router.replace(isAdministrativeRole(data.user.role) ? '/admin-dashboard' : '/(tabs)');
+          router.replace(isAdministrativeRole(account.role) ? '/admin-dashboard' : '/(tabs)');
         }, 500);
         return;
       }
 
-      await storeFaceEnrollmentChallenge(data.user.faceEnrollmentToken);
+      await storeFaceEnrollmentChallenge(account.faceEnrollmentToken);
       showToast('Credentials verified! Please verify your face…', 'success');
 
       setTimeout(() => {
         router.replace({
           pathname: '/face-verification',
           params: {
-            userId: data.user.id.toString(),
-            userName: data.user.firstName,
-            avatarUrl: data.user.avatarUrl || data.user.profilePhoto || '',
-            role: data.user.role ?? 'user',
+            userId: account.id.toString(),
+            userName: account.firstName,
+            avatarUrl: account.avatarUrl || account.profilePhoto || '',
+            role: account.role ?? 'user',
           },
         } as any);
       }, 900);
@@ -237,64 +250,53 @@ export default function LoginScreen() {
                 blurOnSubmit={false}
               />
 
-              <Field
-                label="Password"
-                icon="lock-closed-outline"
-                error={passwordMissing}
-                inputRef={passwordRef}
-                value={password}
-                onChangeText={setPassword}
-                placeholder="Enter your password"
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-                autoComplete="password"
-                textContentType="password"
-                returnKeyType="done"
-                onSubmitEditing={handleLogin}
-                right={
-                  <TouchableOpacity
+              {verificationEmailSent && <Text style={styles.setupNotice}>Check your email and tap “Verify account” to create your password. The link is valid for 10 minutes.</Text>}
+                <Field
+                  label="Password"
+                  icon="lock-closed-outline"
+                  error={passwordMissing}
+                  inputRef={passwordRef}
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Enter your password"
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoComplete="password"
+                  textContentType="password"
+                  returnKeyType="done"
+                  onSubmitEditing={handleLogin}
+                  right={<TouchableOpacity
                     onPress={() => setShowPassword((p) => !p)}
                     activeOpacity={0.7}
                     hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                     accessibilityRole="button"
                     accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
                   >
-                    <Ionicons
-                      name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                      size={24}
-                      color={colors.primaryDeep}
-                    />
-                  </TouchableOpacity>
-                }
-              />
-
-              <TouchableOpacity
-                style={styles.forgotWrap}
-                activeOpacity={0.7}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                onPress={() => showToast("Password reset isn't available yet.", 'error')}
-                accessibilityRole="button"
-              >
-                <Text style={styles.forgotText}>Forgot password?</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.submitBtn, loading && { opacity: 0.7 }]}
-                onPress={handleLogin}
-                activeOpacity={0.85}
-                disabled={loading}
-                accessibilityRole="button"
-                accessibilityLabel="Log in"
-              >
-                {loading ? (
-                  <ActivityIndicator color={colors.white} />
-                ) : (
-                  <>
+                    <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={24} color={colors.primaryDeep} />
+                  </TouchableOpacity>}
+                />
+                <TouchableOpacity
+                  style={styles.forgotWrap}
+                  activeOpacity={0.7}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  onPress={() => showToast("Password reset isn't available yet.", 'error')}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.forgotText}>Forgot password?</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.submitBtn, loading && { opacity: 0.7 }]}
+                  onPress={handleLogin}
+                  activeOpacity={0.85}
+                  disabled={loading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Log in"
+                >
+                  {loading ? <ActivityIndicator color={colors.white} /> : <>
                     <Text style={styles.submitText}>Log in</Text>
                     <Ionicons name="arrow-forward" size={20} color={colors.white} />
-                  </>
-                )}
-              </TouchableOpacity>
+                  </>}
+                </TouchableOpacity>
             </View>
 
             {/* Face verification note */}
@@ -303,7 +305,7 @@ export default function LoginScreen() {
                 <Ionicons name="scan-outline" size={20} color={colors.primaryDeep} />
               </View>
               <Text style={styles.noteText}>
-                For your security, some accounts will be asked to verify their face after entering a password.
+                Super Admin-created accounts: enter your email and leave the password blank to receive an account verification link by email. Some resident accounts also require face verification.
               </Text>
             </View>
 
@@ -479,6 +481,12 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-end',
     marginTop: -space(2),
     paddingVertical: 2,
+  },
+  setupNotice: {
+    fontFamily: 'InterBody',
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.inkSoft,
   },
   forgotText: {
     fontFamily: 'InterBody',

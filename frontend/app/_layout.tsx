@@ -260,6 +260,7 @@ function AppNavigator() {
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="assistant" options={{ headerShown: false }} />
             <Stack.Screen name="login" options={{ headerShown: false }} />
+            <Stack.Screen name="account-setup" options={{ headerShown: false }} />
             <Stack.Screen name="face-verification" options={{ headerShown: false }} />
             <Stack.Screen name="register" options={{ headerShown: false }} />
             <Stack.Screen name="profile" options={{ headerShown: false }} />

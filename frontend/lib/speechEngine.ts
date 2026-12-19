@@ -1654,8 +1654,8 @@ await this.waitForNativeAudioLoaded(sound);
     let lastResultAt = 0;
     let lastResultWasFinal = false;
     let firstBrowserResultLogged = false;
-    const FINAL_RESULT_PAUSE_MS = 700;
-    const INTERIM_RESULT_PAUSE_MS = 1200;
+    const FINAL_RESULT_PAUSE_MS = 450;
+    const INTERIM_RESULT_PAUSE_MS = 850;
 
     const isCurrentSession = () =>
       this.handsFreeEnabled && this.handsFreeActive && session === this.handsFreeSession;
@@ -1790,7 +1790,7 @@ await this.waitForNativeAudioLoaded(sound);
     this.isListeningActive = true;
 
     const MIN_VOICED_MS    = 350;
-    const SILENCE_END_MS   = 950;
+    const SILENCE_END_MS   = 750;
     const IDLE_RESTART_MS  = 12000;
     const POLL_MS          = 60;
     const WARMUP_MS        = 400;

@@ -307,10 +307,12 @@ def lolo_chat_stream():
             memories = get_relevant_memories(
                 user_id,
                 message,
-                limit=Config.LOLO_MAX_MEMORY_INJECT,
+                # Keep the synchronous context lookup small so a cold memory
+                # cache does not hold up the first streamed model token.
+                limit=min(Config.LOLO_MAX_MEMORY_INJECT, 3),
                 # Memory is best-effort context; cap a cold lookup so it cannot
                 # consume the first-audio latency budget.
-                timeout=(0.25, 0.45),
+                timeout=(0.12, 0.2),
                 max_attempts=1,
             )
         except Exception as mem_exc:

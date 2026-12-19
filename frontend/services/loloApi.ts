@@ -39,10 +39,20 @@ function resolveBaseUrl(): string {
   const hasLanHost = /^\d{1,3}(\.\d{1,3}){3}$/.test(lanHost);
 
   const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+  const browserHost = Platform.OS === 'web' && typeof window !== 'undefined'
+    ? window.location.hostname
+    : '';
+  const hasBrowserHost = !!browserHost && browserHost !== 'localhost' && browserHost !== '127.0.0.1';
 
   if (envUrl) {
-    // Replace localhost / 127.0.0.1 with the real LAN IP for Android devices
+    // A browser on another device cannot reach the development machine through its own localhost.
     if (envUrl.includes('localhost') || envUrl.includes('127.0.0.1')) {
+      if (!__DEV__) return 'https://aurea-advanced-unified-records-and.onrender.com';
+      if (hasBrowserHost) {
+        return envUrl
+          .replace('localhost', browserHost)
+          .replace('127.0.0.1', browserHost);
+      }
       if (hasLanHost) {
         return envUrl
           .replace('localhost', lanHost)
@@ -58,6 +68,7 @@ function resolveBaseUrl(): string {
   }
 
   if (!__DEV__) return 'https://aurea-advanced-unified-records-and.onrender.com';
+  if (hasBrowserHost) return `http://${browserHost}:5000`;
   if (hasLanHost) return `http://${lanHost}:5000`;
   if (Platform.OS === 'android') return 'http://10.0.2.2:5000';
   return 'http://localhost:5000';

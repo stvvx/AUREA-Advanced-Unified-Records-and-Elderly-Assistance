@@ -39,7 +39,6 @@ const serviceMeta: Record<string, { icon: IconName; bg: string; fg: string }> = 
   'Purchase Booklet': { icon: 'book-outline', bg: C.goldSoft, fg: C.gold },
   'OSCA Transfer': { icon: 'swap-horizontal-outline', bg: C.soft, fg: C.primary },
   'Financial Assistance': { icon: 'cash-outline', bg: C.goldSoft, fg: C.gold },
-  'Check-up': { icon: 'medkit-outline', bg: C.blueSoft, fg: C.blue },
   'Emergency Reports': { icon: 'warning-outline', bg: C.dangerSoft, fg: C.danger },
 };
 const defaultServiceMeta = { icon: 'document-text-outline' as IconName, bg: C.soft, fg: C.primary };
@@ -347,7 +346,6 @@ export default function AdminRecords() {
       'Purchase Booklet',
       'OSCA Transfer',
       'Financial Assistance',
-      'Check-up',
       'Emergency Reports',
       'Movie Center',
     ];
@@ -368,7 +366,6 @@ export default function AdminRecords() {
     { label: 'Purchase Booklet', service: 'Purchase Booklet' },
     { label: 'OSCA Transfer', service: 'OSCA Transfer' },
     { label: 'Financial assistance', service: 'Financial Assistance' },
-    { label: 'Check-up', service: 'Check-up' },
     { label: 'Emergency reports', service: 'Emergency Reports' },
     { label: 'Movie reservations', service: 'Movie Center' },
   ];

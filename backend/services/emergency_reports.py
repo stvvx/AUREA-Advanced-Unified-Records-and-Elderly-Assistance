@@ -1,10 +1,12 @@
 import base64
 import binascii
 import logging
+import re
 
 import requests
 
 from config import Config
+from services.checkup_appointments import LEGACY_CENTERS
 
 
 TABLE = "emergency_reports"
@@ -55,6 +57,73 @@ def staff_can_access_report(role, report):
         (normalized_role in {"med admin", "health center"} and medical)
         or (normalized_role == "osca admin" and not medical)
     )
+
+
+def address_is_near_center(address, center_name):
+    """Match a Pateros address to the barangay/zone coverage for a center."""
+    name = str(center_name or "").strip().casefold()
+    name_aliases = {
+        "aguho health center": "quintin de borja health center",
+        "san pedro health center": "mayor moises r. flores health center",
+        "santa ana health center": "mayor juan r. sanchez health center",
+    }
+    name = name_aliases.get(name, name)
+    center = next((
+        (key, value) for key, value in LEGACY_CENTERS.items()
+        if value[0].strip().casefold() == name
+    ), None)
+    if not center:
+        return False
+    area = center[1]
+
+    def normalize(value):
+        value = re.sub(r"\bsta\.?\s+", "santa ", str(value or "").casefold())
+        value = re.sub(r"\bsto\.?\s+", "santo ", value)
+        return re.sub(r"[^a-z0-9]+", " ", value).strip()
+
+    normalized_address = normalize(address)
+    padded_address = f" {normalized_address} "
+    if not normalized_address:
+        return False
+    area_parts = [part.strip() for part in area.split(",") if part.strip()]
+    for part in area_parts:
+        normalized_part = normalize(part)
+        zone_range = re.search(r"zones?\s*(\d+)\D+(\d+)", part, re.IGNORECASE)
+        if zone_range:
+            barangay = normalize(re.split(r"\bzones?\b", part, flags=re.IGNORECASE)[0])
+            if f" {barangay} " not in padded_address:
+                continue
+            requested_zone = re.search(r"\bzones?\s*(\d+)\b", normalized_address)
+            if not requested_zone:
+                return True
+            low, high = sorted((int(zone_range.group(1)), int(zone_range.group(2))))
+            if low <= int(requested_zone.group(1)) <= high:
+                return True
+            continue
+        if normalized_part and f" {normalized_part} " in padded_address:
+            return True
+        if center[0] == "salonga" and normalized_part.startswith("santo rosario"):
+            if " santo rosario " in padded_address:
+                return True
+    return False
+
+
+def report_is_for_assigned_center(report, center_id, center_name):
+    details = report.get("details") if isinstance(report, dict) else None
+    if not isinstance(details, dict):
+        return False
+    if str(details.get("healthCenterId") or "") == str(center_id or ""):
+        return True
+    address = details.get("registered_address")
+    resident = report.get("resident") or report.get("users")
+    if isinstance(resident, list):
+        resident = resident[0] if resident else {}
+    if not address and isinstance(resident, dict):
+        address = " ".join(filter(None, (
+            str(resident.get("address") or "").strip(),
+            str(resident.get("address_specification") or "").strip(),
+        )))
+    return address_is_near_center(address, center_name)
 
 
 def report_details(data):

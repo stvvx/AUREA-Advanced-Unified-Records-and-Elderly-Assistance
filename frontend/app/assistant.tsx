@@ -857,7 +857,7 @@ export default function AssistantScreen() {
     fillerTimer = setTimeout(() => {
       fillerTimer = null;
       maybeStartProcessingFiller();
-    }, 700);
+    }, 200);
 
     try {
       console.log(`[LATENCY] frontend_backend_request_start=${Date.now() - requestStartedAt}ms`);

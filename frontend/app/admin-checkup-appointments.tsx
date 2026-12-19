@@ -82,7 +82,7 @@ const initials = (name?: string) =>
 export default function AdminCheckupAppointments() {
   const { user } = useAuth();
   const role = user?.role?.trim().toLowerCase();
-  return <CheckupQueue key={user?.id} token={role === 'med admin' || role === 'health center' || role === 'super admin' ? user?.token : undefined} />;
+  return <CheckupQueue key={user?.id} token={role === 'med admin' || role === 'health center' || role === 'super admin' ? user?.token : undefined} readOnly={role === 'super admin'} />;
 }
 
 function StatusBadge({ status }: { status: Appointment['status'] }) {
@@ -112,7 +112,7 @@ function Field({ label, hint, ...props }: { label: string; hint?: string } & Rea
   );
 }
 
-function CheckupQueue({ token }: { token?: string }) {
+function CheckupQueue({ token, readOnly = false }: { token?: string; readOnly?: boolean }) {
   const s = usePhysicalIdStyles();
   const [queue, setQueue] = useState<Queue | null>(null);
   const [paging, setPaging] = useState({ offset: 0 });
@@ -181,7 +181,7 @@ function CheckupQueue({ token }: { token?: string }) {
 
   const centerName = (centerId: string) => queue?.centers.find((center) => center.id === centerId)?.name;
   const refresh = () => setPaging({ offset: 0 });
-  const canUpdate = selected && (selected.status === 'Pending' || selected.status === 'Confirmed');
+  const canUpdate = !readOnly && selected && (selected.status === 'Pending' || selected.status === 'Confirmed');
 
   return (
     <SafeAreaView style={s.screen}>
@@ -259,7 +259,7 @@ function CheckupQueue({ token }: { token?: string }) {
                     <Text style={ui.rowName} numberOfLines={1}>{item.name}</Text>
                     <View style={ui.metaLine}>
                       <Ionicons name="business-outline" size={14} color="#5F7266" />
-                      <Text style={ui.metaText} numberOfLines={1}>{centerName(item.center_id) ?? 'Health center'}</Text>
+                    <Text style={ui.metaText} numberOfLines={1}>{centerName(item.center_id) ?? item.center_name ?? 'Health center'}</Text>
                     </View>
                     {!!item.scheduled_at && (
                       <View style={ui.metaLine}>
@@ -310,7 +310,7 @@ function CheckupQueue({ token }: { token?: string }) {
                 <View style={ui.avatarLg}><Text style={ui.avatarLgText}>{initials(selected.name)}</Text></View>
                 <View style={ui.rowBody}>
                   <Text style={ui.summaryName}>{selected.name}</Text>
-                  <Text style={ui.summaryCenter}>{centerName(selected.center_id)}</Text>
+                  <Text style={ui.summaryCenter}>{centerName(selected.center_id) ?? selected.center_name ?? 'Health center'}</Text>
                 </View>
               </View>
               <View style={ui.summaryBottom}>
