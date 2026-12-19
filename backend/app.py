@@ -2205,14 +2205,6 @@ def resident_emergency_reports():
             raise ValueError("I-refresh ang Emergency screen at subukan ulit.")
         details = reports.report_details(data)
         health_center_id = None
-        if reports.is_medical_report(details):
-            center = _active_health_center_by_id(data.get("healthCenterId"))
-            if not center:
-                raise ValueError("Piliin ang aktibong health center na dapat tumanggap ng report.")
-            health_center_id = str(center["id"])
-            details["healthCenterId"] = health_center_id
-        attachments = reports.upload_attachments(profile["id"], key, data.get("attachments", []))
-        details["attachments"] = attachments
         details["reporter"] = " ".join(filter(None, (profile.get("firstName"), profile.get("lastName"))))
         details["registered_contact"] = str(profile.get("contact") or "")[:60]
         details["registered_address"] = " ".join(filter(None, (
@@ -2220,6 +2212,17 @@ def resident_emergency_reports():
             str(profile.get("addressSpecification") or "").strip(),
         )))[:400]
         details["contact"] = details["contact"] or details["registered_contact"]
+        if reports.is_medical_report(details):
+            center = reports.nearest_health_center(
+                details["registered_address"], _active_health_centers(),
+            )
+            if not center:
+                raise ValueError("Hindi matukoy ang pinakamalapit na health center mula sa address ng account. I-update muna ang address sa profile.")
+            health_center_id = str(center["id"])
+            details["healthCenterId"] = health_center_id
+            details["healthCenterName"] = str(center.get("name") or "")
+        attachments = reports.upload_attachments(profile["id"], key, data.get("attachments", []))
+        details["attachments"] = attachments
         try:
             rows = supabase_rest("POST", reports.TABLE, params={"select": reports.SUMMARY}, payload={
                 "user_id": profile["id"],
@@ -2238,22 +2241,10 @@ def resident_emergency_reports():
                 "role": "in.(osca admin,med admin,health center)",
             }) or []
             if health_center_id:
-                center_addresses = {
-                    str(center.get("id")): center.get("address")
-                    for center in _health_center_records(active_only=False)
-                    if center.get("id")
-                }
                 staff = [
                     member for member in staff
                     if str(member.get("role") or "").strip().lower() in HEALTH_CENTER_STAFF_ROLES
-                    and (
-                        str(member.get("health_center_id") or "") == health_center_id
-                        or reports.address_is_near_center(
-                            details.get("registered_address"),
-                            member.get("health_center"),
-                            center_addresses.get(str(member.get("health_center_id") or "")),
-                        )
-                    )
+                    and str(member.get("health_center_id") or "") == health_center_id
                 ]
             notify_emergency_push(
                 [member.get("id") for member in staff],

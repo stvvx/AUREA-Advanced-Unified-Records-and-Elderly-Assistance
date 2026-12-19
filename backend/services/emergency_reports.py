@@ -137,12 +137,77 @@ def address_is_near_center(address, center_name, center_address=None):
     return False
 
 
+def nearest_health_center(address, centers):
+    """Route by Pateros' published health-center catchment areas.
+
+    Zone-specific Sta. Ana addresses resolve to the published center for that
+    zone. If the address only says Sta. Ana, use the first published Sta. Ana
+    catchment (Sanchez) as the deterministic tie-breaker.
+    """
+    candidates = [center for center in centers or [] if isinstance(center, dict) and center.get("id")]
+    if not str(address or "").strip():
+        return None
+
+    # Prefer the exact facility street if the resident's address includes it.
+    def normalize(value):
+        value = re.sub(r"\bsta\.?\s+", "santa ", str(value or "").casefold())
+        value = re.sub(r"\bsto\.?\s+", "santo ", value)
+        return re.sub(r"[^a-z0-9]+", " ", value).strip()
+
+    normalized_address = f" {normalize(address)} "
+    exact_street = []
+    for center in candidates:
+        street = normalize(str(center.get("address") or "").split(",", 1)[0])
+        tokens = [token for token in street.split() if token not in {"st", "street", "ave", "avenue", "road", "rd", "p", "g"} and not token.isdigit()]
+        if tokens and f" {' '.join(tokens)} " in normalized_address:
+            exact_street.append(center)
+    if len(exact_street) == 1:
+        return exact_street[0]
+
+    # This order mirrors the Municipality's published catchment table; it also
+    # makes a Sta. Ana address without a zone route consistently to Sanchez.
+    aliases = {
+        "aguho health center": "quintin de borja health center",
+        "san pedro health center": "mayor moises r. flores health center",
+        "santa ana health center": "mayor juan r. sanchez health center",
+    }
+    by_name = {
+        str(center.get("name") or "").strip().casefold(): center
+        for center in candidates
+    }
+    ordered_keys = ("sanchez", "masikap", "de-borja", "flores", "salonga")
+    for key in ordered_keys:
+        center_name = LEGACY_CENTERS[key][0].casefold()
+        center = by_name.get(center_name)
+        if not center:
+            continue
+        if address_is_near_center(address, center.get("name"), center.get("address")):
+            # If Sta. Ana has an explicit zone, do not accept the other
+            # facility's broad barangay match.
+            zone = re.search(r"\bzone\s*(\d+)\b", normalize(address))
+            if zone and key in {"sanchez", "masikap"}:
+                zone_number = int(zone.group(1))
+                if (key == "sanchez") != (zone_number <= 4):
+                    continue
+            if key == "masikap" and " san roque " in normalized_address:
+                return center
+            return center
+
+    # Legacy short labels may still be present in health_centers.
+    for alias, canonical in aliases.items():
+        center = by_name.get(canonical)
+        if center and address_is_near_center(address, alias, center.get("address")):
+            return center
+    return None
+
+
 def report_is_for_assigned_center(report, center_id, center_name, center_address=None):
     details = report.get("details") if isinstance(report, dict) else None
     if not isinstance(details, dict):
         return False
-    if str(details.get("healthCenterId") or "") == str(center_id or ""):
-        return True
+    report_center_id = str(details.get("healthCenterId") or "")
+    if report_center_id:
+        return report_center_id == str(center_id or "")
     address = details.get("registered_address")
     resident = report.get("resident") or report.get("users")
     if isinstance(resident, list):

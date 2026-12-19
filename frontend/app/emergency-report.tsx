@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -20,7 +20,6 @@ import { Text, TextInput } from '../components/AppText';
 import { usePhysicalIdStyles } from '../components/PhysicalIdControls';
 import { useAuth } from '../context/AuthContext';
 import { emergencyRequest } from '../services/emergencyApi';
-import { getHealthCenters, type HealthCenter } from '../services/healthCenterApi';
 
 type Attachment = {
   id: string;
@@ -46,10 +45,6 @@ export default function EmergencyReportScreen() {
   const router = useRouter();
   const recorder = useAudioRecorder(RecordingPresets.LOW_QUALITY);
   const [category, setCategory] = useState<string>('');
-  const [healthCenters, setHealthCenters] = useState<HealthCenter[]>([]);
-  const [healthCenterId, setHealthCenterId] = useState('');
-  const [healthCentersLoading, setHealthCentersLoading] = useState(false);
-  const [healthCentersError, setHealthCentersError] = useState('');
   const [location, setLocation] = useState(user?.address ?? '');
   const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(null);
   const [description, setDescription] = useState('');
@@ -62,32 +57,6 @@ export default function EmergencyReportScreen() {
   const [success, setSuccess] = useState(false);
   const inFlight = useRef(false);
   const nextAttachmentId = useRef(0);
-  const needsHealthCenter = ['medical', 'medical_aid', 'accident'].includes(category);
-
-  useEffect(() => {
-    const token = user?.token;
-    if (!needsHealthCenter || !token) return;
-    let active = true;
-    Promise.resolve()
-      .then(() => {
-        if (!active) return null;
-        setHealthCentersLoading(true);
-        setHealthCentersError('');
-        return getHealthCenters(token);
-      })
-      .then((centers) => {
-        if (active && centers) setHealthCenters(centers);
-      })
-      .catch((cause) => {
-        if (active) setHealthCentersError(cause instanceof Error ? cause.message : 'Could not load active health centers.');
-      })
-      .finally(() => {
-        if (active) setHealthCentersLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [needsHealthCenter, user?.token]);
 
   function updateAttachments(next: Attachment[]) {
     attachmentsRef.current = next;
@@ -224,10 +193,6 @@ export default function EmergencyReportScreen() {
 
   async function submit() {
     if (!user?.token || !category || !location.trim() || inFlight.current || recording) return;
-    if (needsHealthCenter && !healthCenters.some((center) => center.id === healthCenterId)) {
-      setError('Piliin ang aktibong health center na dapat tumanggap ng report.');
-      return;
-    }
     inFlight.current = true;
     setSubmitting(true);
     setError('');
@@ -236,7 +201,6 @@ export default function EmergencyReportScreen() {
       await emergencyRequest(user.token, '', 'POST', {
         requestKey,
         category,
-        healthCenterId: needsHealthCenter ? healthCenterId : undefined,
         location: location.trim(),
         contact: user.contact ?? '',
         description: description.trim(),
@@ -253,8 +217,7 @@ export default function EmergencyReportScreen() {
     }
   }
 
-  const canContinue = !!category && !!location.trim() && !submitting && !recording
-    && (!needsHealthCenter || (!!healthCenterId && !healthCentersLoading && !healthCentersError));
+  const canContinue = !!category && !!location.trim() && !submitting && !recording;
 
   return (
     <SafeAreaView style={s.screen}>
@@ -334,37 +297,6 @@ export default function EmergencyReportScreen() {
               );
             })}
           </View>
-          {needsHealthCenter && (
-            <View style={styles.detailsBox}>
-              <Text style={styles.sectionLabel}>Health Center</Text>
-              {healthCentersLoading && <ActivityIndicator color="#A94436" />}
-              {!!healthCentersError && (
-                <Text style={{ color: '#A94436' }}>{healthCentersError}</Text>
-              )}
-              {!healthCentersLoading && !healthCentersError && healthCenters.length === 0 && (
-                <Text style={styles.optional}>No active health centers are available.</Text>
-              )}
-              <View style={styles.categoryList}>
-                {healthCenters.map((center) => {
-                  const selected = center.id === healthCenterId;
-                  return (
-                    <TouchableOpacity
-                      key={center.id}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected }}
-                      disabled={submitting}
-                      onPress={() => setHealthCenterId(center.id)}
-                      style={[styles.categoryChip, selected && styles.categoryChipSelected]}
-                    >
-                      <Text style={[styles.categoryText, selected && styles.categoryTextSelected]}>
-                        {center.name}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
-          )}
           <View style={styles.detailsBox}>
             <TextInput
               style={styles.detailsInput}
