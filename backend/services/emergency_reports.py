@@ -59,8 +59,8 @@ def staff_can_access_report(role, report):
     )
 
 
-def address_is_near_center(address, center_name):
-    """Match a Pateros address to the barangay/zone coverage for a center."""
+def address_is_near_center(address, center_name, center_address=None):
+    """Match a resident address against a center's physical address and catchment."""
     name = str(center_name or "").strip().casefold()
     name_aliases = {
         "aguho health center": "quintin de borja health center",
@@ -74,7 +74,7 @@ def address_is_near_center(address, center_name):
     ), None)
     if not center:
         return False
-    area = center[1]
+    center_key, (_, area) = center
 
     def normalize(value):
         value = re.sub(r"\bsta\.?\s+", "santa ", str(value or "").casefold())
@@ -85,6 +85,35 @@ def address_is_near_center(address, center_name):
     padded_address = f" {normalized_address} "
     if not normalized_address:
         return False
+
+    # Require the stored facility address to agree with the center's Pateros
+    # locality before using either its street or its known catchment.
+    expected_locality = {
+        "sanchez": "santa ana",
+        "masikap": "santa ana",
+        "de-borja": "aguho",
+        "flores": "san pedro",
+        "salonga": "santo rosario",
+    }.get(center_key)
+    normalized_center_address = normalize(center_address)
+    if expected_locality and expected_locality not in normalized_center_address:
+        return False
+
+    # Prefer a direct match to the facility's street, using health_centers.address
+    # as the reference. This also covers nearby residents whose address includes
+    # the street but not a barangay zone.
+    street = str(center_address or "").split(",", 1)[0]
+    normalized_street = normalize(street)
+    street_tokens = [
+        token for token in normalized_street.split()
+        if token not in {"st", "street", "ave", "avenue", "road", "rd", "p", "g"}
+        and not token.isdigit()
+    ]
+    if street_tokens and f" {' '.join(street_tokens)} " in padded_address:
+        return True
+
+    # Use the established barangay/zone catchment when the resident address
+    # does not include the facility street itself.
     area_parts = [part.strip() for part in area.split(",") if part.strip()]
     for part in area_parts:
         normalized_part = normalize(part)
@@ -102,13 +131,13 @@ def address_is_near_center(address, center_name):
             continue
         if normalized_part and f" {normalized_part} " in padded_address:
             return True
-        if center[0] == "salonga" and normalized_part.startswith("santo rosario"):
+        if center_key == "salonga" and normalized_part.startswith("santo rosario"):
             if " santo rosario " in padded_address:
                 return True
     return False
 
 
-def report_is_for_assigned_center(report, center_id, center_name):
+def report_is_for_assigned_center(report, center_id, center_name, center_address=None):
     details = report.get("details") if isinstance(report, dict) else None
     if not isinstance(details, dict):
         return False
@@ -123,7 +152,7 @@ def report_is_for_assigned_center(report, center_id, center_name):
             str(resident.get("address") or "").strip(),
             str(resident.get("address_specification") or "").strip(),
         )))
-    return address_is_near_center(address, center_name)
+    return address_is_near_center(address, center_name, center_address)
 
 
 def report_details(data):

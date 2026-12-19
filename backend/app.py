@@ -2238,12 +2238,21 @@ def resident_emergency_reports():
                 "role": "in.(osca admin,med admin,health center)",
             }) or []
             if health_center_id:
+                center_addresses = {
+                    str(center.get("id")): center.get("address")
+                    for center in _health_center_records(active_only=False)
+                    if center.get("id")
+                }
                 staff = [
                     member for member in staff
                     if str(member.get("role") or "").strip().lower() in HEALTH_CENTER_STAFF_ROLES
                     and (
                         str(member.get("health_center_id") or "") == health_center_id
-                        or reports.address_is_near_center(details.get("registered_address"), member.get("health_center"))
+                        or reports.address_is_near_center(
+                            details.get("registered_address"),
+                            member.get("health_center"),
+                            center_addresses.get(str(member.get("health_center_id") or "")),
+                        )
                     )
                 ]
             notify_emergency_push(
@@ -2281,6 +2290,7 @@ def staff_emergency_reports(report_id):
         role = str(admin.get("role") or "").strip().lower()
         assigned_center_id = None
         assigned_center_name = str(admin.get("healthCenter") or "").strip()
+        assigned_center_address = None
         if role in HEALTH_CENTER_STAFF_ROLES:
             admin, assigned_center_id, assignment_error = require_assigned_health_center_staff()
             if assignment_error:
@@ -2289,6 +2299,12 @@ def staff_emergency_reports(report_id):
             if not assigned_center_name:
                 center = _active_health_center_by_id(assigned_center_id)
                 assigned_center_name = str((center or {}).get("name") or "")
+            else:
+                center = next((
+                    item for item in _health_center_records(active_only=False)
+                    if str(item.get("id") or "") == assigned_center_id
+                ), None)
+            assigned_center_address = str((center or {}).get("address") or "")
         if report_id is None:
             offset = max(0, request.args.get("offset", default=0, type=int))
             query = {
@@ -2321,7 +2337,7 @@ def staff_emergency_reports(report_id):
                             },
                         }
                         if reports.staff_can_access_report(role, authorization_view) and reports.report_is_for_assigned_center(
-                            authorization_view, assigned_center_id, assigned_center_name,
+                            authorization_view, assigned_center_id, assigned_center_name, assigned_center_address,
                         ):
                             row.pop("report_health_center_id", None)
                             row.pop("registered_address", None)
@@ -2349,7 +2365,7 @@ def staff_emergency_reports(report_id):
         if not reports.staff_can_access_report(admin.get("role"), report):
             return jsonify({"message": "Hindi makita ang report."}), 404
         if role in HEALTH_CENTER_STAFF_ROLES and not reports.report_is_for_assigned_center(
-            report, assigned_center_id, assigned_center_name,
+            report, assigned_center_id, assigned_center_name, assigned_center_address,
         ):
             return jsonify({"message": "Hindi makita ang report."}), 404
         report.pop("resident", None)

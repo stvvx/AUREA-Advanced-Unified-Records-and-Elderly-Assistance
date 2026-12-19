@@ -50,7 +50,18 @@ class EmergencyReportTests(unittest.TestCase):
             ],
             [],
         ]
-        with patch.object(backend, "notify_emergency_push") as notify:
+        with (
+            patch.object(
+                backend,
+                "_health_center_records",
+                return_value=[{
+                    "id": self.CENTER_ID,
+                    "name": "Quintin de Borja Health Center",
+                    "address": "G. de Borja St., Aguho, Pateros",
+                }],
+            ),
+            patch.object(backend, "notify_emergency_push") as notify,
+        ):
             response = self.client.post("/api/emergency-reports", json={**self.payload, "user_id": 999})
             notify.assert_called_once_with(
                 [9],
@@ -108,15 +119,16 @@ class EmergencyReportTests(unittest.TestCase):
             [{"id": "gps-reference", "status": "Submitted"}],
             [],
         ]
-        response = self.client.post(
-            "/api/emergency-reports",
-            json={
-                **self.payload,
-                "description": "",
-                "latitude": 14.5451,
-                "longitude": 121.0687,
-            },
-        )
+        with patch.object(backend, "_health_center_records", return_value=[]):
+            response = self.client.post(
+                "/api/emergency-reports",
+                json={
+                    **self.payload,
+                    "description": "",
+                    "latitude": 14.5451,
+                    "longitude": 121.0687,
+                },
+            )
         self.assertEqual(response.status_code, 201)
         details = rest.call_args_list[0].kwargs["payload"]["details"]
         self.assertEqual(details["description"], "")
@@ -140,10 +152,11 @@ class EmergencyReportTests(unittest.TestCase):
         stored = [{"path": "user_7/emergency/report-abc-123/1.jpg", "name": "Photo 1", "mimeType": "image/jpeg"}]
         upload.return_value = stored
         rest.side_effect = [[{"id": "photo-reference", "status": "Submitted"}], []]
-        response = self.client.post(
-            "/api/emergency-reports",
-            json={**self.payload, "attachments": [{"mimeType": "image/jpeg", "base64": "AA=="}]},
-        )
+        with patch.object(backend, "_health_center_records", return_value=[]):
+            response = self.client.post(
+                "/api/emergency-reports",
+                json={**self.payload, "attachments": [{"mimeType": "image/jpeg", "base64": "AA=="}]},
+            )
         self.assertEqual(response.status_code, 201)
         upload.assert_called_once_with(7, "report-abc-123", [{"mimeType": "image/jpeg", "base64": "AA=="}])
         self.assertEqual(rest.call_args_list[0].kwargs["payload"]["details"]["attachments"], stored)
@@ -194,17 +207,66 @@ class EmergencyReportTests(unittest.TestCase):
     @patch.object(backend, "supabase_rest")
     def test_health_center_can_read_queue_and_referred_status_requires_destination(self, rest):
         self.profile["role"] = "health center"
+        self.profile["healthCenter"] = "Quintin de Borja Health Center"
         self.profile["healthCenterId"] = self.CENTER_ID
         rest.return_value = [{
             "id": "987aa56d-9f4d-4dca-9984-90adcf96620c",
             "health_center_id": self.CENTER_ID,
             "category": "medical_aid",
+            "details": {"category": "medical_aid", "healthCenterId": self.CENTER_ID},
             "status": "Submitted",
             "referred_to": None,
         }]
         path = "/api/emergency-reports/staff/987aa56d-fa9d-4dca-9984-90adcf96620c"
-        response = self.client.patch(path, json={"status": "Referred", "referred_to": ""})
+        with patch.object(
+            backend,
+            "_health_center_records",
+            return_value=[{
+                "id": self.CENTER_ID,
+                "name": "Quintin de Borja Health Center",
+                "address": "G. de Borja St., Aguho, Pateros",
+            }],
+        ):
+            response = self.client.patch(path, json={"status": "Referred", "referred_to": ""})
         self.assertEqual(response.status_code, 400)
         self.assertIn("department", response.json["message"])
         self.assertEqual(rest.call_count, 1)
-        self.assertEqual(rest.call_args.kwargs["params"]["details->>healthCenterId"], f"eq.{self.CENTER_ID}")
+        self.assertEqual(rest.call_args.kwargs["params"]["id"], "eq.987aa56d-fa9d-4dca-9984-90adcf96620c")
+
+    def test_med_admin_queue_matches_report_by_assigned_center_address(self):
+        self.profile.update({
+            "role": "med admin",
+            "healthCenter": "Quintin de Borja Health Center",
+            "healthCenterId": self.CENTER_ID,
+        })
+        report = {
+            "id": "987aa56d-9f4d-4dca-9984-90adcf96620c",
+            "status": "Submitted",
+            "category": "medical_aid",
+            "report_health_center_id": None,
+            "registered_address": "Aguho, Pateros",
+            "resident": None,
+            "created_at": "2026-04-15T00:00:00+00:00",
+        }
+        with (
+            patch.object(
+                backend,
+                "require_assigned_health_center_staff",
+                return_value=(self.profile, self.CENTER_ID, None),
+            ),
+            patch.object(
+                backend,
+                "_health_center_records",
+                return_value=[{
+                    "id": self.CENTER_ID,
+                    "name": "Quintin de Borja Health Center",
+                    "address": "G. de Borja St., Aguho, Pateros",
+                }],
+            ),
+            patch.object(backend, "supabase_rest", return_value=[report]),
+        ):
+            response = self.client.get("/api/emergency-reports/staff?offset=0")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["reports"][0]["id"], report["id"])
+        self.assertTrue(response.headers["Access-Control-Allow-Origin"])
