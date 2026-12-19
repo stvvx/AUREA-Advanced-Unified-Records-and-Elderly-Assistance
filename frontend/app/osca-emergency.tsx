@@ -40,7 +40,7 @@ type DetailSection = { title: string; rows: Row[] };
 
 /* ---------- Constants ---------- */
 const PAGE_SIZE = 25;
-const STAFF_ROLES: ReadonlySet<string> = new Set(['osca admin', 'med admin']);
+const STAFF_ROLES: ReadonlySet<string> = new Set(['osca admin', 'med admin', 'health center', 'super admin']);
 const EMERGENCY_STATUSES = ['Acknowledged', 'In Progress', 'Referred', 'Resolved', 'Closed'] as const satisfies readonly Status[];
 const EMPTY_DRAFT: Draft = { status: 'Acknowledged', referredTo: '', note: '' };
 const FALLBACK_CATEGORY = 'Emergency report';

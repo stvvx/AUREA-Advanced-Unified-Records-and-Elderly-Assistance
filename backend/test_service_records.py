@@ -90,6 +90,42 @@ class ServiceRecordsTests(unittest.TestCase):
         self.assertEqual(by_service["Emergency Reports"]["status"], "Acknowledged")
         self.assertNotIn("attachments", by_service["Physical ID"])
 
+    def test_health_center_filter_scopes_records_through_the_existing_user_relation(self):
+        assigned_center = "22222222-2222-4222-8222-222222222222"
+        other_center = "33333333-3333-4333-8333-333333333333"
+        tables = {
+            "users": [
+                {"id": 1, "first_name": "A", "role": "user", "health_center_id": assigned_center},
+                {"id": 2, "first_name": "B", "role": "user", "health_center_id": other_center},
+            ],
+            "octogenarian_benefit_applications": [
+                {"id": "assigned", "user_id": 1, "benefit_type": "Benefit"},
+                {"id": "other", "user_id": 2, "benefit_type": "Benefit"},
+            ],
+            "movie_reservations": [],
+            "movie_screenings": [],
+            "movies": [],
+            "emergency_reports": [],
+        }
+        tables.update({table: [] for _, table in OSCA_APPLICATION_TABLES})
+        calls = []
+
+        def rest(method, table, **kwargs):
+            calls.append((table, kwargs.get("params", {})))
+            return tables[table]
+
+        records = service_records(rest, health_center_id=assigned_center)
+
+        self.assertEqual([record["reference"] for record in records], ["assigned"])
+        self.assertEqual(
+            next(params for table, params in calls if table == "users")["health_center_id"],
+            f"eq.{assigned_center}",
+        )
+        self.assertEqual(
+            next(params for table, params in calls if table == "octogenarian_benefit_applications")["user_id"],
+            "in.(1)",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

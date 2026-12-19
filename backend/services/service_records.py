@@ -13,15 +13,17 @@ OSCA_APPLICATION_TABLES = (
 )
 
 
-def fetch_all(rest, table, select="*"):
+def fetch_all(rest, table, select="*", filters=None):
     rows = []
     while True:
-        page = rest("GET", table, params={
+        params = {
             "select": select,
             "order": "id.asc",
             "limit": "100",
             "offset": str(len(rows)),
-        }) or []
+        }
+        params.update(filters or {})
+        page = rest("GET", table, params=params) or []
         rows.extend(page)
         if len(page) < 100:
             return rows
@@ -56,27 +58,42 @@ def request_details(service, row):
     return service
 
 
-def service_records(rest, users_table="users"):
+def service_records(rest, users_table="users", *, health_center_id=None):
+    user_fields = "id,first_name,middle_name,last_name,contact,address,address_specification,role,category"
+    user_filters = None
+    if health_center_id is not None:
+        user_fields += ",health_center_id"
+        user_filters = {"health_center_id": f"eq.{health_center_id}"}
     users = {
         str(row["id"]): row
         for row in fetch_all(
             rest,
             users_table,
-            "id,first_name,middle_name,last_name,contact,address,address_specification,role,category",
+            user_fields,
+            user_filters,
         )
+        if health_center_id is None
+        or str(row.get("health_center_id") or "") == str(health_center_id)
     }
-    benefits = fetch_all(rest, "octogenarian_benefit_applications")
-    reservations = fetch_all(rest, "movie_reservations")
+    owner_filters = None
+    if health_center_id is not None:
+        if not users:
+            return []
+        owner_filters = {"user_id": f"in.({','.join(users)})"}
+    benefits = fetch_all(rest, "octogenarian_benefit_applications", filters=owner_filters)
+    reservations = fetch_all(rest, "movie_reservations", filters=owner_filters)
     screenings = {str(row["id"]): row for row in fetch_all(rest, "movie_screenings")}
     movies = {str(row["id"]): row for row in fetch_all(rest, "movies")}
     osca_applications = {
-        service: fetch_all(rest, table)
+        service: fetch_all(rest, table, filters=owner_filters)
         for service, table in OSCA_APPLICATION_TABLES
     }
-    emergency_reports = fetch_all(rest, "emergency_reports")
+    emergency_reports = fetch_all(rest, "emergency_reports", filters=owner_filters)
     result = []
 
     def add_record(service, row, detail, user):
+        if health_center_id is not None and str(user.get("health_center_id") or "") != health_center_id:
+            return
         if str(user.get("role", "user")).strip().lower() in {
             "admin", "osca admin", "super admin", "med admin", "health center"
         }:

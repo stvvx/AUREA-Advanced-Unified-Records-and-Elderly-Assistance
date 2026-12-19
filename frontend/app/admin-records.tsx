@@ -259,7 +259,8 @@ export default function AdminRecords() {
   const { user, loading: authLoading } = useAuth();
   const currentRole = String(user?.role ?? '').trim().toLowerCase();
   const isSuperAdmin = currentRole === 'super admin';
-  const allowed = ['osca admin', 'super admin'].includes(currentRole);
+  const isMedAdmin = currentRole === 'med admin';
+  const allowed = ['osca admin', 'super admin', 'med admin'].includes(currentRole);
   const [records, setRecords] = useState<ServiceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -385,16 +386,16 @@ export default function AdminRecords() {
       <View style={[s.hero, compact && s.heroCompact]}>
         {!compact && <View style={s.heroBadge}><Ionicons name="documents" size={22} color={C.goldBright} /></View>}
         <View style={s.headerCopy}>
-          {!compact && <Text style={s.eyebrow}>{isSuperAdmin ? 'SUPER ADMIN' : 'OSCA ADMIN'}</Text>}
+          {!compact && <Text style={s.eyebrow}>{isSuperAdmin ? 'SUPER ADMIN' : isMedAdmin ? 'MED ADMIN' : 'OSCA ADMIN'}</Text>}
           <Text style={[s.title, compact && { fontSize: 20 }]}>Service records</Text>
-          <Text style={s.subtitle} numberOfLines={compact ? 2 : 1}>{isSuperAdmin ? 'All AUREA service applications, reports, benefits and movie reservations' : 'All OSCA applications, reports, benefits and movie reservations'}</Text>
+          <Text style={s.subtitle} numberOfLines={compact ? 2 : 1}>{isSuperAdmin ? 'All AUREA service applications, reports, benefits and movie reservations' : isMedAdmin ? 'Senior records from your assigned health center' : 'All OSCA applications, reports, benefits and movie reservations'}</Text>
         </View>
         {allowed && <Pressable style={({ pressed }) => [s.heroButton, (pressed || loading) && s.pressed]} onPress={() => void load()} disabled={loading} accessibilityRole="button" accessibilityLabel="Refresh service records">
           {loading ? <ActivityIndicator size="small" color="#FFF" /> : <Ionicons name="refresh" size={19} color="#FFF" />}
         </Pressable>}
       </View>
       {authLoading ? <StateCard loading /> : !allowed ? (
-        <StateCard icon="lock-closed-outline" tone="danger" title="Administrator access required" text="Sign in as an OSCA or super administrator to view service records." />
+        <StateCard icon="lock-closed-outline" tone="danger" title="Administrator access required" text="Sign in with an administrator account to view service records." />
       ) : <>
         <ScrollView horizontal={compact} showsHorizontalScrollIndicator={false} style={s.summaryScroll} contentContainerStyle={[s.summary, compact && { flexWrap: 'nowrap' }]} nestedScrollEnabled>
           {summaryCards.map(card => <View key={card.label} style={[s.summaryItem, compact && { flexBasis: 170, flexGrow: 0, width: 170 }]}>
@@ -459,12 +460,12 @@ export default function AdminRecords() {
             <Ionicons name={ascending ? 'arrow-up' : 'arrow-down'} size={16} color={C.primary} />
             <Text style={s.sortText}>{ascending ? 'Ascending' : 'Descending'}</Text>
           </Pressable>
-          <View style={s.exportRow}>
+          {!isMedAdmin && <View style={s.exportRow}>
             {(['pdf', 'xlsx'] as const).map(format => <Pressable key={format} onPress={() => { setSortMenuOpen(false); setExportChoice(format); }} disabled={exportBusy} accessibilityRole="button" accessibilityLabel={format === 'pdf' ? 'Download A4 PDF table' : 'Download Excel table'} style={({ pressed }) => [s.exportButton, format === 'xlsx' && s.exportSecondary, (pressed || exportBusy) && s.pressed]}>
               {exporting === format ? <ActivityIndicator size="small" color={format === 'pdf' ? '#FFF' : C.primary} /> : <Ionicons name={format === 'pdf' ? 'document-text-outline' : 'grid-outline'} size={17} color={format === 'pdf' ? '#FFF' : C.primary} />}
               <Text style={[s.exportText, format === 'xlsx' && { color: C.primary }]}>{exporting === format ? 'Preparing...' : format === 'pdf' ? 'Download PDF' : 'Download Excel'}</Text>
             </Pressable>)}
-          </View>
+          </View>}
         </View>
 
         {!!exportError && <View style={s.errorCard} accessibilityRole="alert"><Ionicons name="alert-circle" size={20} color={C.danger} /><Text style={s.errorText}>{exportError}</Text></View>}

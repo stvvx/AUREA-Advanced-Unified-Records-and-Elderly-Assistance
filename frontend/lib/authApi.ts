@@ -106,7 +106,7 @@ export async function registerUser(payload: RegisterPayload): Promise<{ message:
   return request('/api/auth/register', payload);
 }
 
-export async function loginUser(payload: LoginPayload): Promise<{ message: string; user: { id: number; firstName: string; middleName?: string; lastName: string; dob?: string; placeOfBirth?: string; gender?: string; civilStatus?: string; contact?: string; address?: string; email: string; avatarUrl?: string | null; profilePhoto?: string | null; hasBirthCertificate?: boolean; oscaIdNumber?: string; role?: string; requiresFaceVerification?: boolean; faceEnrollmentToken?: string; children?: ChildProfile[]; token?: string; tokenExpiresAt?: string } }> {
+export async function loginUser(payload: LoginPayload): Promise<{ message: string; user: { id: number; firstName: string; middleName?: string; lastName: string; dob?: string; placeOfBirth?: string; gender?: string; civilStatus?: string; contact?: string; address?: string; email: string; avatarUrl?: string | null; profilePhoto?: string | null; hasBirthCertificate?: boolean; oscaIdNumber?: string; role?: string; medicalDesignation?: string | null; healthCenter?: string | null; healthCenterId?: string | null; requiresFaceVerification?: boolean; faceEnrollmentToken?: string; children?: ChildProfile[]; token?: string; tokenExpiresAt?: string } }> {
   return request('/api/auth/login', payload);
 }
 
@@ -143,6 +143,9 @@ export type UserProfile = {
   monthlyIncome?: number | string | null;
   category?: string;
   illness?: string | null;
+  medicalDesignation?: string | null;
+  healthCenter?: string | null;
+  healthCenterId?: string | null;
 };
 
 export async function getUser(userId: number, token: string): Promise<{ user: UserProfile }> {

@@ -116,7 +116,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
   useEffect(() => {
     if (superAdmin || !user?.token) return;
     const controller = new AbortController();
-    if (medicalAdmin) {
+    if (medicalRole) {
       const request = async (path: string) => {
         const response = await fetch(`${API_BASE_URL}${path}`, {
           headers: { Authorization: `Bearer ${user.token}` },
@@ -209,6 +209,9 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
         { key: 'users', label: 'Users', icon: 'people', route: '/admin-management', params: { section: 'users' } },
         { key: 'transactions', label: 'Transactions', icon: 'swap-horizontal', route: '/admin-management', params: { section: 'transactions' } },
+        { key: 'checkups', label: 'Check-up appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
+        { key: 'checkup-records', label: 'Check-up records', icon: 'documents', route: '/admin-checkup-records' },
+        { key: 'checkup-feedback', label: 'Check-up feedback', icon: 'chatbox-ellipses', route: '/admin-checkup-feedback' },
         { key: 'seniors', label: 'Seniors', icon: 'person', route: '/admin-senior-citizens' },
         { key: 'issues', label: 'Reports & feedback', icon: 'flag', route: '/admin-management', params: { section: 'issues' } },
         { key: 'services', label: 'Service records', icon: 'documents', route: '/admin-records' },
@@ -220,6 +223,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
       ? [
           { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
           ...(medicalAdmin ? [
+              { key: 'services', label: 'Records', icon: 'documents', route: '/admin-records' },
             { key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
             { key: 'checkup-records', label: 'Check-up records', icon: 'documents', route: '/admin-checkup-records' },
             { key: 'checkup-feedback', label: 'Check-up feedback', icon: 'chatbox-ellipses', route: '/admin-checkup-feedback' },

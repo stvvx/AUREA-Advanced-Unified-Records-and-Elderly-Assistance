@@ -20,6 +20,14 @@ type Feedback = {
   sentiment_confidence?: number | null;
   sentiment_method?: 'nlp' | 'fallback';
   status?: string;
+  appointment?: {
+    id: string;
+    name: string;
+    center: string;
+    status: string;
+    scheduled_at: string | null;
+    created_at: string | null;
+  };
   users?: { first_name?: string; last_name?: string; email?: string } | { first_name?: string; last_name?: string; email?: string }[] | null;
 };
 
@@ -250,8 +258,14 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
                 <Text style={s.detailRating}>{'★'.repeat(rating)}{'☆'.repeat(5 - rating)} · {Number(selectedFeedback.rating) || 0}/5</Text>
                 <Text style={s.detailComment}>{selectedFeedback.comments || 'No comment provided.'}</Text>
                 <View style={s.detailRows}>
+                <View style={s.detailRow}><Ionicons name="person-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Senior: {seniorName(selectedFeedback)}</Text></View>
                   <View style={s.detailRow}><Ionicons name="apps-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Service: {selectedFeedback.service_key}</Text></View>
                   {!!selectedFeedback.service_record_id && <View style={s.detailRow}><Ionicons name="document-text-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Record: {selectedFeedback.service_record_id}</Text></View>}
+                {!!selectedFeedback.appointment && <>
+                  <View style={s.detailRow}><Ionicons name="medkit-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Appointment: {selectedFeedback.appointment.name || seniorName(selectedFeedback)} · {selectedFeedback.appointment.status}</Text></View>
+                  <View style={s.detailRow}><Ionicons name="business-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Health center: {selectedFeedback.appointment.center}</Text></View>
+                  {!!selectedFeedback.appointment.scheduled_at && <View style={s.detailRow}><Ionicons name="calendar-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Scheduled {formatDate(selectedFeedback.appointment.scheduled_at)}</Text></View>}
+                </>}
                   <View style={s.detailRow}><Ionicons name="time-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Submitted {formatDate(selectedFeedback.created_at)}</Text></View>
                 </View>
               </ScrollView>

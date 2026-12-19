@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 TABLE = "checkup_appointments"
 SUMMARY = "id,center_id,status,scheduled_at,review_note,created_at"
-CENTERS = {
+LEGACY_CENTERS = {
     "sanchez": ("Mayor Juan R. Sanchez Health Center", "Sta. Ana Zones 1–4"),
     "masikap": ("Masikap Health Center", "Sta. Ana Zones 5–6, San Roque"),
     "de-borja": ("Quintin de Borja Health Center", "Poblacion, Aguho, Martirez del 96"),
@@ -13,8 +13,9 @@ OPEN = {"Pending", "Confirmed"}
 MANILA = timezone(timedelta(hours=8))
 
 
-def centers():
-    return [{"id": key, "name": name, "area": area} for key, (name, area) in CENTERS.items()]
+def legacy_center_name(center_id):
+    legacy = LEGACY_CENTERS.get(center_id)
+    return legacy[0] if legacy else None
 
 
 def patient_details(data):

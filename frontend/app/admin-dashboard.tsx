@@ -148,7 +148,9 @@ const PENDING_SERVICE_ROUTES: Record<string, string> = {
 };
 
 const MED_ACTIONS: Action[] = [
+  { icon: 'document-text', label: 'Records', desc: 'View records for your assigned health center', route: '/admin-records' },
   { icon: 'calendar', label: 'Appointments',    desc: 'Manage health appointments', route: '/admin-checkup-appointments' },
+  { icon: 'chatbox-ellipses', label: 'Checkup Feedback', desc: 'Review feedback for your appointments', route: '/admin-checkup-feedback' },
   { icon: 'warning', label: 'Emergency reports', desc: 'Review alerts and update case referrals', route: '/osca-emergency' },
 ];
 

@@ -5,6 +5,8 @@ import app as backend
 
 
 class EmergencyReportTests(unittest.TestCase):
+    CENTER_ID = "22222222-2222-4222-8222-222222222222"
+
     def setUp(self):
         self.client = backend.app.test_client()
         self.profile = {
@@ -18,6 +20,7 @@ class EmergencyReportTests(unittest.TestCase):
         self.payload = {
             "requestKey": "report-abc-123",
             "category": "accident",
+            "healthCenterId": self.CENTER_ID,
             "location": "Aguho, Pateros",
             "contact": "09123456789",
             "description": "One person affected.",
@@ -25,6 +28,13 @@ class EmergencyReportTests(unittest.TestCase):
         session = patch.object(backend, "current_session", side_effect=self.session)
         self.addCleanup(session.stop)
         session.start()
+        center = patch.object(
+            backend,
+            "_active_health_center_by_id",
+            return_value={"id": self.CENTER_ID, "name": "Aguho Health Center"},
+        )
+        self.addCleanup(center.stop)
+        center.start()
 
     def session(self):
         return backend.jsonify({"user": self.profile}), 200
@@ -33,13 +43,17 @@ class EmergencyReportTests(unittest.TestCase):
     def test_report_uses_signed_in_owner_and_returns_tracking(self, rest):
         rest.side_effect = [
             [{"id": "reference", "status": "Submitted"}],
-            [{"id": 8, "role": "osca admin"}, {"id": 9, "role": "health center"}],
+            [
+                {"id": 8, "role": "osca admin"},
+                {"id": 9, "role": "health center", "health_center_id": self.CENTER_ID},
+                {"id": 10, "role": "med admin", "health_center_id": "33333333-3333-4333-8333-333333333333"},
+            ],
             [],
         ]
         with patch.object(backend, "notify_emergency_push") as notify:
             response = self.client.post("/api/emergency-reports", json={**self.payload, "user_id": 999})
             notify.assert_called_once_with(
-                [8, 9],
+                [9],
                 "🚨 BAGONG EMERGENCY ALERT",
                 "May bagong Aksidente report. Buksan ang pila ng emergency sa AUREA.",
             )
@@ -50,6 +64,8 @@ class EmergencyReportTests(unittest.TestCase):
         self.assertEqual(details["reporter"], "Ana Reyes")
         self.assertEqual(details["registered_contact"], "09123456789")
         self.assertEqual(details["registered_address"], "Aguho, Pateros")
+        self.assertEqual(details["healthCenterId"], self.CENTER_ID)
+        self.assertNotIn("health_center_id", rest.call_args_list[0].kwargs["payload"])
         self.assertEqual(rest.call_args_list[1].kwargs["params"]["role"], "in.(osca admin,med admin,health center)")
         response = self.client.get("/api/emergency-reports?user_id=999")
         self.assertEqual(response.status_code, 200)
@@ -178,9 +194,17 @@ class EmergencyReportTests(unittest.TestCase):
     @patch.object(backend, "supabase_rest")
     def test_health_center_can_read_queue_and_referred_status_requires_destination(self, rest):
         self.profile["role"] = "health center"
-        rest.return_value = [{"status": "Submitted", "referred_to": None}]
+        self.profile["healthCenterId"] = self.CENTER_ID
+        rest.return_value = [{
+            "id": "987aa56d-9f4d-4dca-9984-90adcf96620c",
+            "health_center_id": self.CENTER_ID,
+            "category": "medical_aid",
+            "status": "Submitted",
+            "referred_to": None,
+        }]
         path = "/api/emergency-reports/staff/987aa56d-fa9d-4dca-9984-90adcf96620c"
         response = self.client.patch(path, json={"status": "Referred", "referred_to": ""})
         self.assertEqual(response.status_code, 400)
         self.assertIn("department", response.json["message"])
         self.assertEqual(rest.call_count, 1)
+        self.assertEqual(rest.call_args.kwargs["params"]["details->>healthCenterId"], f"eq.{self.CENTER_ID}")

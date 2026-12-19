@@ -1,9 +1,11 @@
 import { API_BASE_URL } from './loloApi';
 
-export type HealthCenter = { id: string; name: string; area: string };
+export type HealthCenter = { id: string; name: string; address?: string; area?: string };
 export type Appointment = {
   id: string;
   center_id: string;
+  health_center_id?: string;
+  center_name?: string | null;
   status: 'Pending' | 'Confirmed' | 'Completed' | 'Cancelled';
   scheduled_at: string | null;
   review_note: string | null;

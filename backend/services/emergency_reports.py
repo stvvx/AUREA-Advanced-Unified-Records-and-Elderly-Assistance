@@ -51,7 +51,10 @@ def is_medical_report(report):
 def staff_can_access_report(role, report):
     normalized_role = str(role or "").strip().lower()
     medical = is_medical_report(report)
-    return (normalized_role == "med admin" and medical) or (normalized_role == "osca admin" and not medical)
+    return normalized_role == "super admin" or (
+        (normalized_role in {"med admin", "health center"} and medical)
+        or (normalized_role == "osca admin" and not medical)
+    )
 
 
 def report_details(data):

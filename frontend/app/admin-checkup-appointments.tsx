@@ -81,7 +81,8 @@ const initials = (name?: string) =>
 
 export default function AdminCheckupAppointments() {
   const { user } = useAuth();
-  return <CheckupQueue key={user?.id} token={user?.role?.toLowerCase() === 'med admin' ? user.token : undefined} />;
+  const role = user?.role?.trim().toLowerCase();
+  return <CheckupQueue key={user?.id} token={role === 'med admin' || role === 'health center' || role === 'super admin' ? user?.token : undefined} />;
 }
 
 function StatusBadge({ status }: { status: Appointment['status'] }) {

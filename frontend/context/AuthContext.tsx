@@ -39,6 +39,9 @@ type User = {
   verifiedBy?: number | null;
   oscaIdNumber?: string;
   role?: string;
+  medicalDesignation?: string | null;
+  healthCenter?: string | null;
+  healthCenterId?: string | null;
   children?: ChildProfile[];
 };
 
@@ -284,6 +287,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       avatarUrl: userData.avatarUrl ?? userData.profilePhoto ?? null,
       profilePhoto: userData.profilePhoto ?? userData.avatarUrl ?? null,
       role: userData.role ?? 'user',
+      medicalDesignation: userData.medicalDesignation ?? null,
+      healthCenter: userData.healthCenter ?? null,
+      healthCenterId: userData.healthCenterId ?? null,
       children: userData.children ?? [],
       oscaIdNumber: userData.oscaIdNumber ?? '',
       birthcert: userData.birthcert ?? null,

@@ -3,9 +3,10 @@ import { ActivityIndicator, Alert, Image, Modal, Pressable, ScrollView, StyleShe
 import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { useAuth } from '../context/AuthContext';
+import { getHealthCenters, type HealthCenter } from '../services/healthCenterApi';
 
 /* ======================================================================
    Types
@@ -19,6 +20,9 @@ type AdminUser = {
   avatarUrl?: string | null; profilePhoto?: string | null;
   email?: string; address?: string; contact?: string;
   role?: string; status?: string;
+  medicalDesignation?: string | null;
+  healthCenter?: string | null;
+  healthCenterId?: string | null;
 };
 type Transaction = {
   id?: string | number;
@@ -79,9 +83,20 @@ const TONES: Record<Tone, { fg: string; bg: string }> = {
   neutral: { fg: C.soft, bg: C.line },
 };
 
-const ROLES = ['user', 'senior citizen', 'osca admin', 'med admin', 'super admin'] as const;
+const ROLES = ['user', 'senior citizen', 'osca admin', 'med admin', 'health center', 'super admin'] as const;
+const MANAGEMENT_ROLES = ['super admin', 'osca admin', 'user', 'med admin', 'health center'] as const;
+const MEDICAL_DESIGNATIONS = ['Doctor', 'Nurse', 'Encoder'] as const;
+const isHealthCenterRole = (role: string) => role === 'med admin' || role === 'health center';
+const EMAIL_RE = /^[^\s@,;()]+@[^\s@,;()]+\.[^\s@,;()]+$/;
 const ROLE_FILTERS = ROLES.filter((role) => role !== 'senior citizen');
-const roleLabel = (role: string) => role === 'osca admin' ? 'OSCA admin' : role.charAt(0).toUpperCase() + role.slice(1);
+const roleLabel = (role: string) => {
+  const normalized = role.toLowerCase();
+  if (normalized === 'osca admin' || normalized === 'admin') return 'Admin';
+  if (normalized === 'med admin') return 'Med Admin';
+  if (normalized === 'super admin') return 'Super Admin';
+  if (normalized === 'senior citizen') return 'Senior Citizen';
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+};
 const USER_STATUSES = ['Active', 'Inactive', 'Suspended'] as const;
 const STATUS_ICONS: Record<string, IconName> = {
   All: 'apps-outline', Active: 'checkmark-circle-outline', Inactive: 'pause-circle-outline', Suspended: 'ban-outline',
@@ -220,37 +235,73 @@ function summarize(details: unknown): string[] {
    Screen
    ====================================================================== */
 export default function AdminManagement() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
   const params = useLocalSearchParams<{ section?: string }>();
   const token = user?.token;
+  const isSuperAdmin = String(user?.role || '').trim().toLowerCase() === 'super admin';
 
   const [section, setSection] = useState<Section>(toSection(params.section));
   const [data, setData] = useState<Data>(EMPTY_DATA);
+  const [healthCenters, setHealthCenters] = useState<HealthCenter[]>([]);
+  const [healthCentersLoading, setHealthCentersLoading] = useState(false);
+  const [healthCentersError, setHealthCentersError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [category, setCategory] = useState('all');
   const [modal, setModal] = useState<ModalState>(null);
   const [statusConfirmation, setStatusConfirmation] = useState<{ target: AdminUser; nextStatus: 'Active' | 'Inactive' } | null>(null);
-  const [roleConfirmation, setRoleConfirmation] = useState<{ target: AdminUser; nextRole: string } | null>(null);
+  const [roleConfirmation, setRoleConfirmation] = useState<{
+    target: AdminUser;
+    nextRole: string;
+    medicalDesignation: string | null;
+    healthCenterId: string | null;
+    healthCenterName: string | null;
+  } | null>(null);
+
+  // Add New User modal state (Super Admin only)
+  const [addUserOpen, setAddUserOpen] = useState(false);
+  const [newFullName, setNewFullName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [newRole, setNewRole] = useState<(typeof MANAGEMENT_ROLES)[number]>('user');
+  const [newDesignation, setNewDesignation] = useState('');
+  const [newHealthCenter, setNewHealthCenter] = useState('');
+  const [addUserError, setAddUserError] = useState('');
+  const [creatingUser, setCreatingUser] = useState(false);
+
+  // Role modal draft state (keeps medical fields separate until confirmed)
+  const [draftRole, setDraftRole] = useState('');
+  const [draftDesignation, setDraftDesignation] = useState('');
+  const [draftHealthCenter, setDraftHealthCenter] = useState('');
+  const [roleModalError, setRoleModalError] = useState('');
 
   const patchFilters = (patch: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...patch }));
+  const centerName = (centerId: string) => healthCenters.find((center) => center.id === centerId)?.name || '';
+  const centerIdForName = (name?: string | null) =>
+    healthCenters.find((center) => center.name === name)?.id || '';
 
   useEffect(() => { setSection(toSection(params.section)); }, [params.section]);
 
   const load = useCallback(async () => {
-    if (!token) return;
+    if (!token || !isSuperAdmin) return;
     setRefreshing(true);
+    setHealthCentersLoading(true);
     setError('');
+    setHealthCentersError('');
     const results = await Promise.allSettled([
       request<{ users?: AdminUser[] }>('/api/admin/users', token),
       request<{ transactions?: Transaction[]; stats?: Stats }>('/api/admin/transactions?category=all', token),
       request<{ issues?: Issue[] }>('/api/issues', token),
       request<{ feedback?: Feedback[] }>('/api/admin/feedback', token),
       request<{ logs?: AuditLog[] }>('/api/admin/audit-logs', token),
+      getHealthCenters(token),
     ]);
-    const [u, t, i, f, a] = results;
+    const [u, t, i, f, a, h] = results;
     // A failed endpoint keeps its previous data instead of blanking the screen.
     setData((prev) => ({
       users: u.status === 'fulfilled' ? u.value.users ?? [] : prev.users,
@@ -260,13 +311,71 @@ export default function AdminManagement() {
       feedback: f.status === 'fulfilled' ? f.value.feedback ?? [] : prev.feedback,
       logs: a.status === 'fulfilled' ? a.value.logs ?? [] : prev.logs,
     }));
+    if (h.status === 'fulfilled') {
+      setHealthCenters(h.value);
+    } else {
+      setHealthCentersError(errorText(h.reason, 'Active health centers could not be loaded.'));
+    }
     const failure = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failure) setError(errorText(failure.reason, 'Some management data could not be loaded.'));
     setLoaded(true);
     setRefreshing(false);
-  }, [token]);
+    setHealthCentersLoading(false);
+  }, [token, isSuperAdmin]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (authLoading || !isSuperAdmin) return;
+    void load();
+  }, [authLoading, isSuperAdmin, load]);
+
+  const openAddUserModal = () => {
+    setNewFullName('');
+    setNewEmail('');
+    setNewPassword('');
+    setShowNewPassword(false);
+    setNewRole('user');
+    setNewDesignation('');
+    setNewHealthCenter('');
+    setAddUserError('');
+    setAddUserOpen(true);
+  };
+
+  const handleSelectNewRole = (role: (typeof MANAGEMENT_ROLES)[number]) => {
+    setNewRole(role);
+    setAddUserError('');
+    if (!isHealthCenterRole(role)) {
+      setNewDesignation('');
+      setNewHealthCenter('');
+    } else if (role !== 'med admin') {
+      setNewDesignation('');
+    }
+  };
+
+  const openRoleModal = (target: AdminUser) => {
+    const currentRole = roleOf(target);
+    setDraftRole(currentRole === 'senior citizen' ? 'user' : currentRole);
+    setDraftDesignation(currentRole === 'med admin' ? (target.medicalDesignation || '') : '');
+    setDraftHealthCenter(isHealthCenterRole(currentRole)
+      ? (target.healthCenterId || centerIdForName(target.healthCenter))
+      : '');
+    setRoleModalError('');
+    setModal({ kind: 'role', id: target.id });
+  };
+
+  const handleSelectDraftRole = (role: string) => {
+    setDraftRole(role);
+    setRoleModalError('');
+    if (!isHealthCenterRole(role)) {
+      setDraftDesignation('');
+      setDraftHealthCenter('');
+    } else if (role !== 'med admin') {
+      setDraftDesignation('');
+      setDraftHealthCenter((prev) => prev || modalUser?.healthCenterId || centerIdForName(modalUser?.healthCenter));
+    } else if (modalUser && isHealthCenterRole(roleOf(modalUser))) {
+      setDraftDesignation((prev) => prev || modalUser.medicalDesignation || '');
+      setDraftHealthCenter((prev) => prev || modalUser.healthCenterId || centerIdForName(modalUser.healthCenter));
+    }
+  };
 
   /* ---------- Derived data ---------- */
   const reports = useMemo(() => toReports(data.issues, data.feedback), [data.issues, data.feedback]);
@@ -303,17 +412,112 @@ export default function AdminManagement() {
   const isSelf = (u: AdminUser) => String(u.id) === String(user?.id);
 
   /* ---------- Actions ---------- */
-  const updateUser = async (target: AdminUser, changes: { status?: string; role?: string }) => {
-    if (!token) return false;
+  const createUser = async () => {
+    if (!token || !isSuperAdmin) return;
+    const trimmedName = newFullName.trim();
+    const normalizedEmail = newEmail.trim().toLowerCase();
+
+    if (!trimmedName) {
+      setAddUserError('Full name is required.');
+      return;
+    }
+    if (!normalizedEmail || !EMAIL_RE.test(normalizedEmail)) {
+      setAddUserError('Please enter a valid email address.');
+      return;
+    }
+    if (!newPassword || newPassword.length < 8) {
+      setAddUserError('Password must be at least 8 characters.');
+      return;
+    }
+    if (isHealthCenterRole(newRole)) {
+      if (newRole === 'med admin' && !newDesignation) {
+        setAddUserError('Please select a medical staff designation.');
+        return;
+      }
+      if (!newHealthCenter || !healthCenters.some((center) => center.id === newHealthCenter)) {
+        setAddUserError('Please select an assigned health center.');
+        return;
+      }
+    }
+
+    setAddUserError('');
+    setCreatingUser(true);
+    try {
+      const payload: Record<string, string | null> = {
+        fullName: trimmedName,
+        email: normalizedEmail,
+        password: newPassword,
+        role: newRole,
+      };
+      if (isHealthCenterRole(newRole)) {
+        payload.medicalDesignation = newRole === 'med admin' ? newDesignation : null;
+        payload.healthCenterId = newHealthCenter;
+      }
+      const result = await request<{ message?: string; user: AdminUser }>('/api/admin/users', token, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setData((d) => ({ ...d, users: [result.user, ...d.users] }));
+      setAddUserOpen(false);
+      setSuccessMessage(`Account created for ${nameOf(result.user)} (${roleLabel(roleOf(result.user))}).`);
+      setError('');
+    } catch (e) {
+      setAddUserError(errorText(e, 'Could not create user account.'));
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const updateUser = async (
+    target: AdminUser,
+    changes: { status?: string; role?: string; medicalDesignation?: string | null; healthCenterId?: string | null },
+  ) => {
+    if (!token || !isSuperAdmin) return false;
     try {
       const result = await request<{ user: Partial<AdminUser> }>(`/api/admin/users/${target.id}`, token, { method: 'PATCH', body: JSON.stringify(changes) });
       setData((d) => ({ ...d, users: d.users.map((u) => (u.id === target.id ? { ...u, ...result.user } : u)) }));
       if (modal?.kind === 'role') setModal(null);
+      setSuccessMessage(`Updated ${nameOf(target)}.`);
+      setError('');
       return true;
     } catch (e) {
       Alert.alert('Could not update user', errorText(e, 'Try again.'));
       return false;
     }
+  };
+
+  const prepareRoleConfirmation = (target: AdminUser) => {
+    if (!draftRole) {
+      setRoleModalError('Please select a role.');
+      return;
+    }
+    if (isHealthCenterRole(draftRole)) {
+      if (draftRole === 'med admin' && !draftDesignation) {
+        setRoleModalError('Please select a medical staff designation.');
+        return;
+      }
+      if (!draftHealthCenter || !healthCenters.some((center) => center.id === draftHealthCenter)) {
+        setRoleModalError('Please select an assigned health center.');
+        return;
+      }
+    }
+    const unchanged =
+      roleOf(target) === draftRole
+      && (!isHealthCenterRole(draftRole)
+        || ((draftRole !== 'med admin' || (target.medicalDesignation || '') === draftDesignation)
+          && (target.healthCenterId || centerIdForName(target.healthCenter)) === draftHealthCenter));
+    if (unchanged) {
+      setModal(null);
+      return;
+    }
+    setRoleModalError('');
+    setRoleConfirmation({
+      target,
+      nextRole: draftRole,
+      medicalDesignation: draftRole === 'med admin' ? draftDesignation : null,
+      healthCenterId: isHealthCenterRole(draftRole) ? draftHealthCenter : null,
+      healthCenterName: isHealthCenterRole(draftRole) ? centerName(draftHealthCenter) : null,
+    });
   };
 
   const deleteUser = (target: AdminUser) => {
@@ -346,6 +550,33 @@ export default function AdminManagement() {
   };
 
   /* ---------- Render ---------- */
+  if (authLoading) {
+    return <CenteredLoading fullScreen message="Checking permissions…" color={C.primary} />;
+  }
+
+  if (!isSuperAdmin) {
+    return (
+      <View style={s.center}>
+        <View style={s.restrictedCard}>
+          <View style={s.restrictedIcon}>
+            <Ionicons name="lock-closed-outline" size={32} color={C.danger} />
+          </View>
+          <Text style={s.modalTitle}>Super Admin Access Required</Text>
+          <Text style={[s.cardText, { textAlign: 'center' }]}>
+            Users Management controls are restricted to Super Admin accounts only.
+          </Text>
+          <Pressable
+            onPress={() => router.replace(user ? '/admin-dashboard' : '/login')}
+            style={s.button}
+            accessibilityRole="button"
+          >
+            <Text style={s.buttonText}>Go back</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
   if (!loaded) {
     return <CenteredLoading fullScreen message="Loading administration data…" color={C.primary} />;
   }
@@ -361,12 +592,32 @@ export default function AdminManagement() {
           <Text style={s.title}>{meta.title}</Text>
           <Text style={s.subtitle}>{meta.subtitle}</Text>
         </View>
+        {section === 'users' && isSuperAdmin && (
+          <Pressable
+            onPress={openAddUserModal}
+            style={s.addUserBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Add New User"
+          >
+            <Ionicons name="person-add-outline" size={18} color={C.deeper} />
+            <Text style={s.addUserBtnText}>Add New User</Text>
+          </Pressable>
+        )}
         <Pressable onPress={() => void load()} disabled={refreshing} style={s.iconBtn} accessibilityRole="button" accessibilityLabel="Refresh">
           {refreshing ? <ActivityIndicator size="small" color="#FFF" /> : <Ionicons name="refresh" size={20} color="#FFF" />}
         </Pressable>
       </View>
 
       {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color={C.danger} /><Text style={s.errorText}>{error}</Text></View>}
+      {!!successMessage && (
+        <View style={s.successBanner}>
+          <Ionicons name="checkmark-circle-outline" size={18} color={C.primary} />
+          <Text style={s.successBannerText}>{successMessage}</Text>
+          <Pressable onPress={() => setSuccessMessage('')} accessibilityRole="button" accessibilityLabel="Dismiss message">
+            <Ionicons name="close" size={16} color={C.primary} />
+          </Pressable>
+        </View>
+      )}
 
       {section === 'users' && (
         <ScrollView contentContainerStyle={s.content}>
@@ -395,7 +646,7 @@ export default function AdminManagement() {
 
           <Text style={s.count}>Showing {filteredUsers.length} of {data.users.length} users</Text>
           {filteredUsers.length === 0 && <Empty icon="people-outline" text="No users match your filters." />}
-          {filteredUsers.map((item) => <UserRow key={item.id} item={item} self={isSelf(item)} onView={() => setModal({ kind: 'user', id: item.id })} onRole={() => setModal({ kind: 'role', id: item.id })} />)}
+          {filteredUsers.map((item) => <UserRow key={item.id} item={item} self={isSelf(item)} onView={() => setModal({ kind: 'user', id: item.id })} onRole={() => openRoleModal(item)} />)}
         </ScrollView>
       )}
 
@@ -478,7 +729,9 @@ export default function AdminManagement() {
       )}
 
       <Modal visible={!!modal} transparent animationType="fade" onRequestClose={() => setModal(null)}>
-        <View style={s.backdrop}><View style={s.modal}>
+        <View style={s.backdrop}>
+          <ScrollView contentContainerStyle={s.modalScroll} keyboardShouldPersistTaps="handled">
+            <View style={s.modal}>
           {modalUser && modal?.kind === 'user' && <>
             <ModalHeader title="User details" onClose={() => setModal(null)} />
             <View style={s.profileRow}>
@@ -491,6 +744,12 @@ export default function AdminManagement() {
             <DetailRow icon="mail-outline" value={modalUser.email || 'No email'} />
             <DetailRow icon="call-outline" value={modalUser.contact || 'No contact'} />
             <DetailRow icon="location-outline" value={modalUser.address || 'No address'} />
+            {roleOf(modalUser) === 'med admin' && (
+              <>
+                <DetailRow icon="medkit-outline" value={`Designation: ${modalUser.medicalDesignation || 'Not assigned'}`} />
+                <DetailRow icon="business-outline" value={`Health center: ${modalUser.healthCenter || 'Not assigned'}`} />
+              </>
+            )}
             <View style={s.modalActions}>
               <Pressable onPress={() => setStatusConfirmation({ target: modalUser, nextStatus: statusOf(modalUser) === 'Active' ? 'Inactive' : 'Active' })} disabled={isSelf(modalUser)} style={[s.button, isSelf(modalUser) && s.buttonDisabled]} accessibilityRole="button">
                 <Text style={s.buttonText}>{statusOf(modalUser) === 'Active' ? 'Disable account' : 'Enable account'}</Text>
@@ -505,14 +764,49 @@ export default function AdminManagement() {
           {modalUser && modal?.kind === 'role' && <>
             <ModalHeader title="Change role" onClose={() => setModal(null)} />
             <View style={s.profileRow}><Avatar name={nameOf(modalUser)} photo={photoOf(modalUser)} /><Text style={s.cardTitle}>{nameOf(modalUser)}</Text></View>
+            <Text style={s.fieldLabel}>Role</Text>
             <View style={s.roleOptions}>
-              {ROLES.map((role) => {
-                const current = roleOf(modalUser) === role;
-                return <Pressable key={role} onPress={() => { if (!current) setRoleConfirmation({ target: modalUser, nextRole: role }); }} style={[s.roleOption, current && s.roleOptionActive]} accessibilityRole="radio" accessibilityState={{ checked: current }}>
-                  {current && <Ionicons name="checkmark" size={14} color="#FFF" />}
-                  <Text style={[s.roleOptionText, current && s.roleOptionTextActive]}>{roleLabel(role)}</Text>
+              {MANAGEMENT_ROLES.map((role) => {
+                const active = draftRole === role;
+                return <Pressable key={role} onPress={() => handleSelectDraftRole(role)} style={[s.roleOption, active && s.roleOptionActive]} accessibilityRole="radio" accessibilityState={{ checked: active }}>
+                  {active && <Ionicons name="checkmark" size={14} color="#FFF" />}
+                  <Text style={[s.roleOptionText, active && s.roleOptionTextActive]}>{roleLabel(role)}</Text>
                 </Pressable>;
               })}
+            </View>
+            {isHealthCenterRole(draftRole) && (
+              <View style={s.medicalFieldsWrap}>
+                {healthCentersLoading && <ActivityIndicator size="small" color={C.primary} />}
+                {draftRole === 'med admin' && <SelectDropdown
+                  label="Medical Staff Designation"
+                  placeholder="Select designation"
+                  value={draftDesignation}
+                  options={MEDICAL_DESIGNATIONS}
+                  onSelect={(val) => { setDraftDesignation(val); setRoleModalError(''); }}
+                />}
+                <SelectDropdown
+                  label="Assigned Health Center"
+                  placeholder={healthCentersLoading ? 'Loading health centers…' : 'Select health center'}
+                  value={centerName(draftHealthCenter)}
+                  options={healthCenters.map((center) => center.name)}
+                  onSelect={(name) => {
+                    setDraftHealthCenter(centerIdForName(name));
+                    setRoleModalError('');
+                  }}
+                />
+              </View>
+            )}
+            {isHealthCenterRole(draftRole) && healthCentersError && <Text style={s.formError}>{healthCentersError}</Text>}
+            {isHealthCenterRole(draftRole) && !healthCentersLoading && !healthCentersError && healthCenters.length === 0
+              && <Text style={s.formError}>No active health centers are available for assignment.</Text>}
+            {!!roleModalError && <Text style={s.formError}>{roleModalError}</Text>}
+            <View style={s.modalActions}>
+              <Pressable onPress={() => setModal(null)} style={s.cancelButton} accessibilityRole="button">
+                <Text style={s.cancelButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable onPress={() => prepareRoleConfirmation(modalUser)} style={s.button} accessibilityRole="button">
+                <Text style={s.buttonText}>Save role</Text>
+              </Pressable>
             </View>
           </>}
 
@@ -533,7 +827,9 @@ export default function AdminManagement() {
             {!!modalReport.serviceRecordId && <DetailRow icon="document-text-outline" value={`Record: ${modalReport.serviceRecordId}`} />}
             <DetailRow icon="time-outline" value={`Submitted ${formatDate(modalReport.createdAt)}`} />
           </>}
-        </View></View>
+            </View>
+          </ScrollView>
+        </View>
       </Modal>
       <Modal visible={!!statusConfirmation} transparent animationType="fade" onRequestClose={() => setStatusConfirmation(null)}>
         {statusConfirmation && <View style={s.backdrop}>
@@ -565,9 +861,12 @@ export default function AdminManagement() {
       <Modal visible={!!roleConfirmation} transparent animationType="fade" onRequestClose={() => setRoleConfirmation(null)}>
         {roleConfirmation && <View style={s.backdrop}>
           <View style={s.confirmDialog}>
-            <Text style={s.modalTitle}>Change user role?</Text>
+            <Text style={s.modalTitle}>Confirm role update</Text>
             <Text style={s.cardText}>
-              Change {nameOf(roleConfirmation.target)} from {roleLabel(roleOf(roleConfirmation.target))} to {roleLabel(roleConfirmation.nextRole)}?
+              Update {nameOf(roleConfirmation.target)} to {roleLabel(roleConfirmation.nextRole)}
+              {isHealthCenterRole(roleConfirmation.nextRole) && roleConfirmation.healthCenterName
+                ? ` (${roleConfirmation.medicalDesignation ? `${roleConfirmation.medicalDesignation} · ` : ''}${roleConfirmation.healthCenterName})`
+                : ''}?
             </Text>
             <View style={s.modalActions}>
               <Pressable onPress={() => setRoleConfirmation(null)} style={s.cancelButton} accessibilityRole="button">
@@ -577,7 +876,11 @@ export default function AdminManagement() {
                 onPress={async () => {
                   const confirmation = roleConfirmation;
                   if (!confirmation) return;
-                  const updated = await updateUser(confirmation.target, { role: confirmation.nextRole });
+                  const updated = await updateUser(confirmation.target, {
+                    role: confirmation.nextRole,
+                    medicalDesignation: confirmation.nextRole === 'med admin' ? confirmation.medicalDesignation : null,
+                    healthCenterId: isHealthCenterRole(confirmation.nextRole) ? confirmation.healthCenterId : null,
+                  });
                   if (updated) setRoleConfirmation(null);
                 }}
                 style={s.button}
@@ -588,6 +891,131 @@ export default function AdminManagement() {
             </View>
           </View>
         </View>}
+      </Modal>
+
+      {/* Add New User modal (Super Admin only) */}
+      <Modal visible={addUserOpen && isSuperAdmin} transparent animationType="fade" onRequestClose={() => { if (!creatingUser) setAddUserOpen(false); }}>
+        <View style={s.backdrop}>
+          <ScrollView contentContainerStyle={s.modalScroll} keyboardShouldPersistTaps="handled">
+            <View style={s.modal}>
+              <ModalHeader title="Add New User" onClose={() => { if (!creatingUser) setAddUserOpen(false); }} />
+              <Text style={s.cardMuted}>Creates an AUREA account using the existing sign-in system.</Text>
+
+              <View style={s.formGroup}>
+                <Text style={s.fieldLabel}>Full Name *</Text>
+                <TextInput
+                  value={newFullName}
+                  onChangeText={(v) => { setNewFullName(v); setAddUserError(''); }}
+                  placeholder="e.g. Elena Santos Cruz"
+                  placeholderTextColor={C.faint}
+                  style={s.input}
+                  autoCapitalize="words"
+                />
+              </View>
+
+              <View style={s.formGroup}>
+                <Text style={s.fieldLabel}>Email / Username *</Text>
+                <TextInput
+                  value={newEmail}
+                  onChangeText={(v) => { setNewEmail(v); setAddUserError(''); }}
+                  placeholder="name@pateros.gov.ph"
+                  placeholderTextColor={C.faint}
+                  style={s.input}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+              </View>
+
+              <View style={s.formGroup}>
+                <Text style={s.fieldLabel}>Password *</Text>
+                <View style={s.passwordWrap}>
+                  <TextInput
+                    value={newPassword}
+                    onChangeText={(v) => { setNewPassword(v); setAddUserError(''); }}
+                    placeholder="Minimum 8 characters"
+                    placeholderTextColor={C.faint}
+                    style={s.passwordInput}
+                    secureTextEntry={!showNewPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                  <Pressable onPress={() => setShowNewPassword((prev) => !prev)} accessibilityRole="button" accessibilityLabel={showNewPassword ? 'Hide password' : 'Show password'}>
+                    <Ionicons name={showNewPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={C.soft} />
+                  </Pressable>
+                </View>
+              </View>
+
+              <View style={s.formGroup}>
+                <Text style={s.fieldLabel}>Role *</Text>
+                <View style={s.roleOptions}>
+                  {MANAGEMENT_ROLES.map((role) => {
+                    const active = newRole === role;
+                    return (
+                      <Pressable
+                        key={role}
+                        onPress={() => handleSelectNewRole(role)}
+                        style={[s.roleOption, active && s.roleOptionActive]}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: active }}
+                      >
+                        {active && <Ionicons name="checkmark" size={14} color="#FFF" />}
+                        <Text style={[s.roleOptionText, active && s.roleOptionTextActive]}>{roleLabel(role)}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {isHealthCenterRole(newRole) && (
+                <View style={s.medicalFieldsWrap}>
+                  {healthCentersLoading && <ActivityIndicator size="small" color={C.primary} />}
+                  {newRole === 'med admin' && <SelectDropdown
+                    label="Medical Staff Designation *"
+                    placeholder="Select designation"
+                    value={newDesignation}
+                    options={MEDICAL_DESIGNATIONS}
+                    onSelect={(val) => { setNewDesignation(val); setAddUserError(''); }}
+                  />}
+                  <SelectDropdown
+                    label="Assigned Health Center *"
+                    placeholder={healthCentersLoading ? 'Loading health centers…' : 'Select health center'}
+                    value={centerName(newHealthCenter)}
+                    options={healthCenters.map((center) => center.name)}
+                    onSelect={(name) => {
+                      setNewHealthCenter(centerIdForName(name));
+                      setAddUserError('');
+                    }}
+                  />
+                </View>
+              )}
+              {isHealthCenterRole(newRole) && healthCentersError && <Text style={s.formError}>{healthCentersError}</Text>}
+              {isHealthCenterRole(newRole) && !healthCentersLoading && !healthCentersError && healthCenters.length === 0
+                && <Text style={s.formError}>No active health centers are available for assignment.</Text>}
+
+              {!!addUserError && <Text style={s.formError}>{addUserError}</Text>}
+
+              <View style={s.modalActions}>
+                <Pressable
+                  onPress={() => setAddUserOpen(false)}
+                  disabled={creatingUser}
+                  style={[s.cancelButton, creatingUser && s.buttonDisabled]}
+                  accessibilityRole="button"
+                >
+                  <Text style={s.cancelButtonText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => void createUser()}
+                  disabled={creatingUser}
+                  style={[s.button, creatingUser && s.buttonDisabled]}
+                  accessibilityRole="button"
+                >
+                  {creatingUser ? <ActivityIndicator size="small" color="#FFF" /> : <Text style={s.buttonText}>Create account</Text>}
+                </Pressable>
+              </View>
+            </View>
+          </ScrollView>
+        </View>
       </Modal>
     </View>
   );
@@ -640,15 +1068,77 @@ function ModalHeader({ title, onClose }: { title: string; onClose: () => void })
   </View>;
 }
 
+function SelectDropdown({
+  label,
+  placeholder,
+  value,
+  options,
+  onSelect,
+}: {
+  label: string;
+  placeholder: string;
+  value: string;
+  options: readonly string[];
+  onSelect: (value: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={s.formGroup}>
+      <Text style={s.fieldLabel}>{label}</Text>
+      <Pressable
+        onPress={() => setOpen((prev) => !prev)}
+        style={s.dropdownTrigger}
+        accessibilityRole="button"
+        accessibilityLabel={`${label}: ${value || placeholder}`}
+      >
+        <Text style={[s.dropdownTriggerText, !value && { color: C.faint }]} numberOfLines={1}>
+          {value || placeholder}
+        </Text>
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={C.soft} />
+      </Pressable>
+      {open && (
+        <View style={s.dropdownList}>
+          {options.map((option) => {
+            const active = value === option;
+            return (
+              <Pressable
+                key={option}
+                onPress={() => {
+                  onSelect(option);
+                  setOpen(false);
+                }}
+                style={[s.dropdownOption, active && s.dropdownOptionActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+              >
+                <Text style={[s.dropdownOptionText, active && s.dropdownOptionTextActive]}>{option}</Text>
+                {active && <Ionicons name="checkmark" size={16} color={C.primary} />}
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+    </View>
+  );
+}
+
 function UserRow({ item, self, onView, onRole }: { item: AdminUser; self: boolean; onView: () => void; onRole: () => void }) {
   const name = nameOf(item);
   const status = statusOf(item);
+  const isMedAdmin = isHealthCenterRole(roleOf(item));
   return <View style={s.userRow}>
     <Avatar name={name} photo={photoOf(item)} />
     <View style={s.userInfo}>
       <Text style={s.cardTitle} numberOfLines={1}>{name}{self ? '  (you)' : ''}</Text>
       <Text style={s.cardText} numberOfLines={1}>{item.email || '-'}</Text>
-      <View style={s.pillRow}><Pill label={roleLabel(roleOf(item))} tone="neutral" /><Pill label={status} tone={userTone(status)} /></View>
+      <View style={s.pillRow}>
+        <Pill label={roleLabel(roleOf(item))} tone="neutral" />
+        <Pill label={status} tone={userTone(status)} />
+        {isMedAdmin && !!item.medicalDesignation && <Pill label={item.medicalDesignation} tone="positive" />}
+      </View>
+      {isMedAdmin && !!item.healthCenter && (
+        <Text style={s.cardMuted} numberOfLines={1}>{item.healthCenter}</Text>
+      )}
     </View>
     <View style={s.userActions}>
       <Pressable onPress={onView} style={s.userAction} accessibilityRole="button"><Text style={s.actionText}>View</Text></Pressable>
@@ -798,4 +1288,25 @@ const s = StyleSheet.create({
   roleOptionActive: { backgroundColor: C.dark },
   roleOptionText: { fontSize: 12, fontWeight: '600', color: C.soft },
   roleOptionTextActive: { color: '#FFF' },
+  addUserBtn: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 14, backgroundColor: C.accent },
+  addUserBtnText: { fontSize: 13, fontWeight: '800', color: C.deeper },
+  successBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 18, marginTop: 10, marginBottom: 4, padding: 12, borderRadius: 12, backgroundColor: C.softBg, borderWidth: 1, borderColor: C.line },
+  successBannerText: { color: C.primary, fontSize: 13, fontWeight: '600', flex: 1 },
+  restrictedCard: { width: '100%', maxWidth: 420, padding: 26, borderRadius: 22, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, alignItems: 'center', gap: 12, margin: 20 },
+  restrictedIcon: { width: 60, height: 60, borderRadius: 20, backgroundColor: C.dangerBg, alignItems: 'center', justifyContent: 'center' },
+  modalScroll: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', width: '100%', paddingVertical: 20 },
+  formGroup: { gap: 6 },
+  fieldLabel: { fontSize: 12, fontWeight: '700', color: C.ink },
+  input: { minHeight: 44, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.tint, color: C.ink, fontSize: 13 },
+  passwordWrap: { minHeight: 44, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.tint, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  passwordInput: { flex: 1, color: C.ink, fontSize: 13, minWidth: 0 },
+  medicalFieldsWrap: { gap: 12, padding: 12, borderRadius: 14, backgroundColor: C.tint, borderWidth: 1, borderColor: C.line },
+  dropdownTrigger: { minHeight: 44, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  dropdownTriggerText: { flex: 1, fontSize: 13, color: C.ink },
+  dropdownList: { borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, overflow: 'hidden' },
+  dropdownOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: C.line },
+  dropdownOptionActive: { backgroundColor: C.softBg },
+  dropdownOptionText: { fontSize: 13, color: C.soft },
+  dropdownOptionTextActive: { color: C.primary, fontWeight: '700' },
+  formError: { fontSize: 12, fontWeight: '600', color: C.danger, backgroundColor: C.dangerBg, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10 },
 });

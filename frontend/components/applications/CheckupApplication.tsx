@@ -128,7 +128,7 @@ export default function CheckupApplication() {
     }
     if (!token || !checkup || activeAppointment || submitting) return;
     if (!centerId) {
-      setToast({ visible: true, message: 'Piliin ang health center para sa barangay mo.', type: 'error' });
+      setToast({ visible: true, message: 'Piliin ang health center.', type: 'error' });
       return;
     }
     setSubmitting(true);
@@ -187,7 +187,7 @@ export default function CheckupApplication() {
           date={appointment.scheduled_at}
           dateLabel="Appointment schedule"
           showTime
-          details={[{ label: 'Health center', value: checkup?.centers.find(center => center.id === appointment.center_id)?.name }]}
+          details={[{ label: 'Health center', value: checkup?.centers.find(center => center.id === appointment.center_id)?.name || appointment.center_name }]}
           note={appointment.review_note}
         >
           <Text style={styles.centerAddress}>Hintayin ang confirmed na petsa at oras bago pumunta. Kung first visit mo, magdala ng long brown envelope.</Text>
@@ -197,7 +197,7 @@ export default function CheckupApplication() {
       ) : (
         <View style={styles.centerCard}>
           <Text style={styles.centerTitle} accessibilityLiveRegion="polite">Request para sa check-up</Text>
-          <Text style={styles.centerAddress}>Pumili ng health center para sa barangay mo. Kung first visit mo, magdala ng long brown envelope sa confirmed na schedule.</Text>
+          <Text style={styles.centerAddress}>Pumili ng health center. Kung first visit mo, magdala ng long brown envelope sa confirmed na schedule.</Text>
           {!token && <Text style={styles.centerAddress}>Mag-log in ulit para makapag-request.</Text>}
           {!!checkupError && <Text accessibilityRole="alert" style={styles.centerAddress}>{checkupError}</Text>}
           {token && <TouchableOpacity accessibilityRole="button" style={styles.recheckButton} onPress={() => setRefreshCheckup(value => value + 1)}><Text style={styles.recheckText}>I-refresh ang status</Text></TouchableOpacity>}
@@ -358,7 +358,7 @@ export default function CheckupApplication() {
           </View>
 
           <View style={styles.centerCard}>
-            <Text style={styles.centerTitle}>Piliin ang health center para sa barangay mo</Text>
+            <Text style={styles.centerTitle}>Piliin ang health center</Text>
             {checkup?.centers.map((center) => (
               <TouchableOpacity
                 key={center.id}
@@ -371,7 +371,7 @@ export default function CheckupApplication() {
                   {centerId === center.id ? 'Napili: ' : ''}
                   {center.name}
                 </Text>
-                <Text style={styles.centerAddress}>{center.area}</Text>
+                {!!(center.address || center.area) && <Text style={styles.centerAddress}>{center.address || center.area}</Text>}
               </TouchableOpacity>
             ))}
           </View>

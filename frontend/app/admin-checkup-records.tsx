@@ -51,7 +51,7 @@ export default function AdminCheckupRecords() {
   const { width } = useWindowDimensions();
   const compact = width < 720;
   const { user, loading: authLoading } = useAuth();
-  const allowed = String(user?.role || '').trim().toLowerCase() === 'med admin';
+  const allowed = ['med admin', 'health center', 'super admin'].includes(String(user?.role || '').trim().toLowerCase());
   const [records, setRecords] = useState<CheckupRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
