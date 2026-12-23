@@ -28,6 +28,16 @@ class CheckupAppointmentTests(unittest.TestCase):
     def session(self):
         return backend.jsonify({"user": self.profile}), 200
 
+    @patch.object(
+        backend,
+        "_active_health_centers",
+        return_value=[{"id": "22222222-2222-4222-8222-222222222222", "name": "Aguho Health Center"}],
+    )
+    def test_offline_submission_can_resolve_an_active_center_by_name(self, centers):
+        resolved = backend._active_health_center_by_id("  aguho   health center ")
+        self.assertEqual(resolved["id"], "22222222-2222-4222-8222-222222222222")
+        centers.assert_called_once_with()
+
     @patch.object(backend, "supabase_rest")
     def test_submission_uses_signed_in_account_and_excludes_medical_details_from_receipt(self, rest):
         rest.side_effect = [

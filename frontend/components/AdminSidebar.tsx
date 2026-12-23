@@ -262,6 +262,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         { key: 'reports', label: 'Reports', icon: 'flag', route: '/admin-issues' },
         { key: 'feedback', label: 'Feedback', icon: 'chatbox-ellipses', route: '/osca-feedback' },
         { key: 'service-delivery', label: 'Service Delivery', icon: 'briefcase', route: '/admin-service-delivery' },
+        { key: 'medicine-requests', label: 'Medicine requests', icon: 'medical', route: '/admin-medicine-requests' },
         { key: 'services', label: 'Service records', icon: 'documents', route: '/admin-records' },
         { key: 'chat', label: 'Senior chat', icon: 'chatbubbles', route: '/chat' },
         { key: 'settings', label: 'Settings', icon: 'settings-outline', route: '/settings' },

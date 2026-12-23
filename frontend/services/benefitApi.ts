@@ -1,4 +1,5 @@
 import { API_BASE_URL } from './loloApi';
+import { submitWithOfflineQueue } from './offlineSubmissions';
 
 export type OctogenarianBenefitApplication = {
   user_id: number;
@@ -27,25 +28,32 @@ export type OctogenarianBenefitApplication = {
 export async function submitOctogenarianBenefitApplication(
   application: OctogenarianBenefitApplication,
   token: string,
-): Promise<{ success: boolean; application: Record<string, unknown> }> {
-  let response: Response;
-
-  try {
-    response = await fetch(`${API_BASE_URL}/api/benefit-applications`, {
+): Promise<{ success: boolean; application: Record<string, unknown>; offlineQueued?: boolean }> {
+  const result = await submitWithOfflineQueue<{
+    success: boolean;
+    application: Record<string, unknown>;
+    offlineQueued?: boolean;
+  }>(
+    `${API_BASE_URL}/api/benefit-applications`,
+    {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(application),
-    });
-  } catch {
-    throw new Error(
-      `Hindi makakonekta sa application server. I-check ang internet connection mo at subukan ulit.`,
-    );
-  }
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error((response.status < 500 && data?.error) || 'Hindi ma-submit ang application para sa benefit. Subukan ulit.');
-  }
-
-  return data as { success: boolean; application: Record<string, unknown> };
+    },
+    application.user_id,
+    (id) => ({
+      success: true,
+      offlineQueued: true,
+      application: {
+        id: `offline-${id}`,
+        benefit_type: application.benefit_type,
+        date_of_birth: application.date_of_birth,
+        validation_status: 'Pending',
+        benefit_status: 'Pending',
+        offline_queued: true,
+        created_at: new Date().toISOString(),
+      },
+    }),
+  );
+  return result.data;
 }

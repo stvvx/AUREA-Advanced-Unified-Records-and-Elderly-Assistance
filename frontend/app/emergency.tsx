@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,8 +17,11 @@ import { usePhysicalIdStyles } from '../components/PhysicalIdControls';
 import { ServiceHero, ServiceReceiptCard } from '../components/ServiceApplicationUI';
 import { useAuth } from '../context/AuthContext';
 import { emergencyCategories, emergencyRequest, emergencyStatus, type EmergencyReport } from '../services/emergencyApi';
+import { getQueuedSubmissions, subscribeToOfflineSubmissionSync } from '../services/offlineSubmissions';
+import { API_BASE_URL } from '../services/loloApi';
 
 type Reports = { reports: EmergencyReport[]; categories: Record<string, string> };
+const EMERGENCY_REPORTS_URL = `${API_BASE_URL}/api/emergency-reports`;
 
 export default function EmergencyScreen() {
   const { user } = useAuth();
@@ -38,13 +41,78 @@ export default function EmergencyScreen() {
     setError('');
     try {
       const result = await emergencyRequest<Reports>(user.token, '', 'GET', undefined, controller.signal);
-      if (!controller.signal.aborted) setData(result);
+      const queued = await getQueuedSubmissions<{
+        category: string;
+        latitude?: number;
+        longitude?: number;
+      }>(EMERGENCY_REPORTS_URL, user.id);
+      if (!controller.signal.aborted) {
+        setData({
+          ...result,
+          reports: [
+            ...queued.map((item): EmergencyReport => ({
+              id: `offline-${item.id}`,
+              category: item.body.category,
+              status: 'Submitted',
+              created_at: item.createdAt,
+              offline_queued: true,
+              sync_needs_attention: item.needsAttention,
+              last_sync_error: item.lastSyncError,
+              review_note: item.lastSyncError,
+              details: {
+                latitude: item.body.latitude,
+                longitude: item.body.longitude,
+              },
+            })),
+            ...result.reports,
+          ],
+        });
+      }
     } catch (err) {
-      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Hindi ma-load ang mga report.');
+      if (!controller.signal.aborted) {
+        try {
+          const queued = await getQueuedSubmissions<{
+            category: string;
+            latitude?: number;
+            longitude?: number;
+          }>(EMERGENCY_REPORTS_URL, user.id);
+          if (queued.length) {
+            setData({
+              reports: queued.map((item): EmergencyReport => ({
+                id: `offline-${item.id}`,
+                category: item.body.category,
+                status: 'Submitted',
+                created_at: item.createdAt,
+                offline_queued: true,
+                sync_needs_attention: item.needsAttention,
+                last_sync_error: item.lastSyncError,
+                review_note: item.lastSyncError,
+                details: {
+                  latitude: item.body.latitude,
+                  longitude: item.body.longitude,
+                },
+              })),
+              categories: emergencyCategories,
+            });
+            setError('Walang internet. Naka-save sa device ang mga pending emergency report.');
+          } else {
+            setError(err instanceof Error ? err.message : 'Hindi ma-load ang mga report.');
+          }
+        } catch (queueError) {
+          console.warn('[OFFLINE SYNC] Could not load saved emergency reports:', queueError);
+          setError(err instanceof Error ? err.message : 'Hindi ma-load ang mga report.');
+        }
+      }
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
   }, [user]);
+
+  useEffect(() => subscribeToOfflineSubmissionSync((result) => {
+    if (result.url === EMERGENCY_REPORTS_URL && result.userId === user?.id) {
+      void loadReports();
+    }
+  }), [loadReports, user?.id]);
 
   useFocusEffect(useCallback(() => {
     void loadReports();
@@ -134,11 +202,17 @@ export default function EmergencyScreen() {
                     key={report.id}
                     title={data.categories[report.category] ?? emergencyCategories[report.category] ?? 'Emergency report'}
                     status={report.status}
-                    statusLabel={emergencyStatus[report.status]}
+                    statusLabel={report.sync_needs_attention
+                      ? 'Hindi na-sync · Kailangan ng tulong'
+                      : report.offline_queued
+                        ? 'Naka-save sa device · Isi-sync kapag online'
+                        : emergencyStatus[report.status]}
                     date={report.created_at}
                     dateLabel="Reported"
                     reference={report.id}
-                    note={report.review_note}
+                    note={report.offline_queued
+                      ? report.last_sync_error || 'Naka-save sa device. Hindi pa naipadala sa OSCA o Health Center.'
+                      : report.review_note}
                     details={[{ label: 'Referral', value: report.referred_to }]}
                   />
                 ))}

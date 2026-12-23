@@ -1531,6 +1531,14 @@ def user_service_history():
                 "details": f"{row.get('attendee_count') or 1} attendee(s)",
             })
 
+        for row in fetch("medicine_assistance_requests", "id,benefit,status,review_note,notes,created_at"):
+            history.append({
+                "id": f"medicine:{row['id']}", "service": "Medicine Assistance",
+                "title": row.get("benefit") or "Medicine Assistance", "reference": str(row["id"]),
+                "status": row.get("status") or "Pending", "submitted_at": row.get("created_at"),
+                "details": row.get("review_note") or row.get("notes"),
+            })
+
         history.sort(key=lambda item: item.get("submitted_at") or "", reverse=True)
         response = jsonify({"history": history})
         response.headers["Cache-Control"] = "no-store"
@@ -1986,12 +1994,20 @@ def _active_health_centers():
 
 
 def _active_health_center_by_id(identifier):
+    normalized_name = " ".join(str(identifier or "").split()).casefold()
     try:
         normalized_id = str(UUID(str(identifier)))
     except (AttributeError, TypeError, ValueError):
-        return None
+        normalized_id = None
     return next(
-        (center for center in _active_health_centers() if center.get("id") == normalized_id),
+        (
+            center for center in _active_health_centers()
+            if (normalized_id and center.get("id") == normalized_id)
+            or (
+                normalized_name
+                and " ".join(str(center.get("name") or "").split()).casefold() == normalized_name
+            )
+        ),
         None,
     )
 

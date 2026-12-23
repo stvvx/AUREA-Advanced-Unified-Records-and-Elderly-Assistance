@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text as AppText, TextInput } from '../AppText';
 import { useAuth } from '../../context/AuthContext';
 import { getUser } from '../../lib/authApi';
@@ -319,9 +319,17 @@ export default function BirthdayBenefitApplication({
         applicant_signature: financialAidForm.applicantSignature.trim(),
         applicant_signature_date: new Date().toISOString().slice(0, 10),
       }, user.token);
+      if (result.offlineQueued) {
+        Alert.alert(
+          'Naka-save sa device',
+          'Naka-save ang Birthday Benefits application mo. Awtomatiko itong isi-sync kapag may internet connection na ulit.',
+        );
+      }
       setToast({
-        visible: true,
-        message: 'Na-submit na ang application mo para sa Birthday Benefits.',
+        visible: !result.offlineQueued,
+        message: result.offlineQueued
+          ? 'Naka-save ang application. Isi-sync ito kapag online ka na.'
+          : 'Na-submit na ang application mo para sa Birthday Benefits.',
         type: 'success',
       });
       onBirthdaySubmitted?.(result.application);

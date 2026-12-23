@@ -40,6 +40,7 @@ const serviceMeta: Record<string, { icon: IconName; bg: string; fg: string }> = 
   'OSCA Transfer': { icon: 'swap-horizontal-outline', bg: C.soft, fg: C.primary },
   'Financial Assistance': { icon: 'cash-outline', bg: C.goldSoft, fg: C.gold },
   'Emergency Reports': { icon: 'warning-outline', bg: C.dangerSoft, fg: C.danger },
+  'Medicine Assistance': { icon: 'medical-outline', bg: C.soft, fg: C.primary },
 };
 const defaultServiceMeta = { icon: 'document-text-outline' as IconName, bg: C.soft, fg: C.primary };
 
@@ -80,7 +81,7 @@ function textValue(record: ServiceRecord, key: Column): string {
 
 function statusColors(value: string) {
   const status = value.toLowerCase();
-  if (['released', 'approved', 'eligible', 'confirmed', 'completed', 'endorsed', 'ready for pickup', 'acknowledged'].includes(status)) return { backgroundColor: C.soft, color: C.primary };
+  if (['released', 'approved', 'eligible', 'confirmed', 'completed', 'fulfilled', 'endorsed', 'ready for pickup', 'acknowledged'].includes(status)) return { backgroundColor: C.soft, color: C.primary };
   if (['cancelled', 'rejected', 'ineligible', 'closed', 'dismissed'].includes(status)) return { backgroundColor: C.dangerSoft, color: C.danger };
   return { backgroundColor: C.goldSoft, color: C.gold };
 }

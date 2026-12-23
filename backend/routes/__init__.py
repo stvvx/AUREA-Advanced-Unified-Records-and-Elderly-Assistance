@@ -49,3 +49,7 @@ def register_lolo_routes(app: Flask) -> None:
     from routes.movie_center import movie_center_bp
     app.register_blueprint(movie_center_bp)
     print("[AUREA] Registered blueprint: /api/movie-center")
+
+    from routes.medicine_requests import medicine_requests_bp
+    app.register_blueprint(medicine_requests_bp)
+    print("[AUREA] Registered blueprint: /api/medicine-requests")

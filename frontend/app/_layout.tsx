@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { AppState, Appearance, LogBox, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AppState, Appearance, Keyboard, LogBox, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Stack, useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
@@ -24,6 +24,8 @@ import AdminSidebar from '../components/AdminSidebar';
 import { preloadBlenderElder3D } from '../components/assistant/BlenderElder3D';
 import { API_BASE_URL } from '../services/loloApi';
 import { OfflineStatusProvider } from '../context/OfflineStatusContext';
+import { fetchUnreadCount } from '../services/chatApi';
+import { setOfflineSubmissionNetworkState, syncOfflineSubmissions } from '../services/offlineSubmissions';
 
 void SplashScreen.preventAutoHideAsync().catch((error: unknown) => {
   console.error('[APP] Could not keep the splash screen visible:', error);
@@ -124,10 +126,49 @@ function AppNavigator() {
   const pathname = usePathname();
   const { section: managementSection } = useGlobalSearchParams<{ section?: string }>();
   const role = user?.role?.trim().toLowerCase();
+  const residentRole = role === 'user' || role === 'senior' || role === 'senior citizen';
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [unreadChats, setUnreadChats] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [offline, setOffline] = useState(false);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const showSubscription = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
+    const hideSubscription = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, []);
+  useEffect(() => {
+    const token = user?.token;
+    if (!token || !residentRole) {
+      setUnreadChats(0);
+      setUnreadNotifications(0);
+      return;
+    }
+    let active = true;
+    const refreshCounts = async () => {
+      const [chatCount, notificationResponse] = await Promise.all([
+        fetchUnreadCount(token),
+        fetch(`${API_BASE_URL}/api/notifications?limit=100&offset=0`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }).then(async response => response.ok ? response.json() : null).catch(() => null),
+      ]);
+      if (!active) return;
+      setUnreadChats(chatCount);
+      setUnreadNotifications(Number(notificationResponse?.unread) || 0);
+    };
+    void refreshCounts();
+    const interval = setInterval(() => { void refreshCounts(); }, 15000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [user?.token, residentRole, pathname]);
   useEffect(() => {
     let active = true;
     let checking = false;
@@ -139,15 +180,35 @@ function AppNavigator() {
         const timeout = setTimeout(() => controller.abort(), 5000);
         try {
           await fetch(API_BASE_URL, { method: 'HEAD', signal: controller.signal, cache: 'no-store' });
-          if (active) setOffline(false);
+          if (active) {
+            setOffline(false);
+            setOfflineSubmissionNetworkState(false);
+            if (user?.id && user.token) {
+              void syncOfflineSubmissions(user.id, user.token).catch((error: unknown) => {
+                console.error('[OFFLINE SYNC] Could not process saved applications:', error);
+              });
+            }
+          }
         } finally { clearTimeout(timeout); }
-      } catch { if (active) setOffline(true); }
+      } catch {
+        if (active) {
+          setOffline(true);
+          setOfflineSubmissionNetworkState(true);
+        }
+      }
       finally { checking = false; }
     };
     const onlineListener = () => { void check(); };
-    const offlineListener = () => { if (active) setOffline(true); };
+    const offlineListener = () => {
+      if (active) {
+        setOffline(true);
+        setOfflineSubmissionNetworkState(true);
+      }
+    };
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      setOffline(!window.navigator.onLine);
+      const browserOffline = !window.navigator.onLine;
+      setOffline(browserOffline);
+      setOfflineSubmissionNetworkState(browserOffline);
       window.addEventListener('online', onlineListener);
       window.addEventListener('offline', offlineListener);
     }
@@ -163,7 +224,7 @@ function AppNavigator() {
         window.removeEventListener('offline', offlineListener);
       }
     };
-  }, []);
+  }, [user?.id, user?.token]);
   useEffect(() => {
     if (Platform.OS === 'web') return;
 
@@ -238,6 +299,7 @@ function AppNavigator() {
     '/admin-checkup-feedback': 'feedback',
     '/admin-records': 'services',
     '/admin-service-delivery': 'service-delivery',
+    '/admin-medicine-requests': 'medicine-requests',
     '/admin-blockchain': 'blockchain',
     '/admin-community-reports': 'community-reports',
     '/admin-issues': 'reports',
@@ -256,14 +318,13 @@ function AppNavigator() {
     : adminRoutes[pathname];
   const hasAdminNavigation = Boolean(sidebarRole && Object.prototype.hasOwnProperty.call(adminRoutes, pathname));
   const showMobileAdminNavigation = hasAdminNavigation && width < 900;
-  const residentRole = role === 'user' || role === 'senior' || role === 'senior citizen';
   const showResidentNavigation = residentRole && (Platform.OS !== 'web' || width < 768);
   const residentItems = [
-    { label: 'Home', route: '/(tabs)', icon: 'home' as const, active: pathname === '/' || pathname === '/(tabs)' },
-    { label: 'Chat', route: '/chat', icon: 'chatbubble-ellipses' as const, active: pathname === '/chat' },
-    { label: 'Digital ID', route: '/digital-id', icon: 'card' as const, active: pathname === '/digital-id' },
-    { label: 'Profile', route: '/profile', icon: 'person' as const, active: pathname === '/profile' },
-    { label: 'Notifications', route: '/notifications', icon: 'notifications' as const, active: pathname === '/notifications' },
+    { label: 'Home', route: '/(tabs)', icon: 'home' as const, active: pathname === '/' || pathname === '/(tabs)', badge: 0 },
+    { label: 'Chat', route: '/chat', icon: 'chatbubble-ellipses' as const, active: pathname === '/chat', badge: unreadChats },
+    { label: 'Digital ID', route: '/digital-id', icon: 'card' as const, active: pathname === '/digital-id', badge: 0 },
+    { label: 'Profile', route: '/profile', icon: 'person' as const, active: pathname === '/profile', badge: 0 },
+    { label: 'Notifications', route: '/notifications', icon: 'notifications' as const, active: pathname === '/notifications', badge: unreadNotifications },
   ];
   const activeLabel = activeRoute === 'Home' ? 'Dashboard'
     : activeRoute === 'checkups' ? 'Appointments'
@@ -341,6 +402,7 @@ function AppNavigator() {
             <Stack.Screen name="osca-feedback" options={{ headerShown: false }} />
             <Stack.Screen name="admin-records" options={{ headerShown: false }} />
             <Stack.Screen name="admin-service-delivery" options={{ headerShown: false }} />
+            <Stack.Screen name="admin-medicine-requests" options={{ headerShown: false }} />
             <Stack.Screen name="admin-blockchain" options={{ headerShown: false }} />
             <Stack.Screen name="admin-community-reports" options={{ headerShown: false }} />
             <Stack.Screen name="admin-issues" options={{ headerShown: false }} />
@@ -353,7 +415,7 @@ function AppNavigator() {
             <Stack.Screen name="settings" options={{ headerShown: false }} />
             <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
           </Stack>
-          {showResidentNavigation && (
+        {showResidentNavigation && !keyboardVisible && (
             <View style={[styles.residentNav, { paddingBottom: Math.max(insets.bottom, 8) }]}>
               {residentItems.map((item) => (
                 <Pressable
@@ -364,7 +426,14 @@ function AppNavigator() {
                   accessibilityLabel={item.label}
                   accessibilityState={{ selected: item.active }}
                 >
-                <Ionicons name={item.active ? item.icon : `${item.icon}-outline` as any} size={23} color={item.active ? '#FFFFFF' : '#D8E8DC'} />
+                <View style={styles.residentNavIconWrap}>
+                  <Ionicons name={item.active ? item.icon : `${item.icon}-outline` as any} size={23} color={item.active ? '#FFFFFF' : '#D8E8DC'} />
+                  {!!item.badge && item.badge > 0 && (
+                    <View style={styles.residentNavBadge}>
+                      <Text style={styles.residentNavBadgeText}>{item.badge > 99 ? '99+' : item.badge}</Text>
+                    </View>
+                  )}
+                </View>
                 <Text numberOfLines={1} style={[styles.residentNavLabel, item.active && styles.residentNavLabelActive]}>{item.label}</Text>
                 </Pressable>
               ))}
@@ -436,6 +505,9 @@ const styles = StyleSheet.create({
     borderTopColor: '#174A31',
   },
   residentNavItem: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 2 },
+  residentNavIconWrap: { position: 'relative' },
+  residentNavBadge: { position: 'absolute', top: -7, right: -12, minWidth: 17, height: 17, paddingHorizontal: 4, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#D93025', borderWidth: 1, borderColor: '#1F5C3E' },
+  residentNavBadgeText: { color: '#FFFFFF', fontSize: 9, lineHeight: 12, fontWeight: '700' },
   residentNavLabel: { color: '#D8E8DC', fontSize: 10, fontWeight: '500' },
   residentNavLabelActive: { color: '#FFFFFF', fontWeight: '700' },
 });

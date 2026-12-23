@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text, TextInput } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,6 +10,7 @@ import { useSettings } from '../context/SettingsContext';
 import {
   oscaDocumentRequest,
   requestTypeLabel,
+  createOfflineRequirements,
   type OscaDocumentApplication as Application,
   type OscaDocumentRequirements,
   type PhysicalIdType,
@@ -19,6 +20,8 @@ import { s as applicationStyles } from './applications/ApplicationLayout';
 import { PhysicalIdButton } from './PhysicalIdControls';
 import { ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
 import { API_BASE_URL } from '../services/loloApi';
+import { isNetworkUnavailable, subscribeToOfflineSubmissionSync } from '../services/offlineSubmissions';
+import { useOfflineStatus } from '../context/OfflineStatusContext';
 
 type Feedback = { rating: number; comments: string; created_at?: string };
 type Checklist = { requirements: OscaDocumentRequirements; application: Application | null; feedback?: Feedback | null };
@@ -69,6 +72,7 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
   const { service, destinationDocument, form } = options;
   const router = useRouter();
   const { user } = useAuth();
+  const offline = useOfflineStatus();
   const token = user?.token;
   const [requestType, setRequestType] = useState<Application['request_type']>(options.requestTypes?.[0] ?? 'new');
   const [beneficiaryDraft, setBeneficiaryDraft] = useState<string | null>(null);
@@ -87,10 +91,25 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
   const [feedbackComments, setFeedbackComments] = useState('');
   const [feedbackSaving, setFeedbackSaving] = useState(false);
 
+  useEffect(() => subscribeToOfflineSubmissionSync((result) => {
+    if (result.url === `${API_BASE_URL}/api/${service}` && result.userId === user?.id) {
+      setRefresh(value => value + 1);
+    }
+  }), [service, user?.id]);
+
   useFocusEffect(
     useCallback(() => {
       if (!token) return;
       let active = true;
+      if (offline) {
+        setChecklist({
+          requirements: createOfflineRequirements(service, user ?? {}, requestType, represented),
+          application: null,
+        });
+        setError('Walang internet. Maaari mong kumpletuhin at isumite ang form; isi-sync ito kapag nakakonekta ka na.');
+        setLoading(false);
+        return () => { active = false; };
+      }
       setLoading(true);
       setError('');
       oscaDocumentRequest<Checklist>(token, service, `?requestType=${requestType}&represented=${represented}`)
@@ -104,8 +123,16 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
         })
         .catch((err) => {
           if (active) {
-            setChecklist(null);
-            setError(err.message);
+            if (offline || isNetworkUnavailable(err)) {
+              setChecklist({
+                requirements: createOfflineRequirements(service, user ?? {}, requestType, represented),
+                application: null,
+              });
+              setError('Walang internet. Maaari mong kumpletuhin at isumite ang form; isi-sync ito kapag nakakonekta ka na.');
+            } else {
+              setChecklist(null);
+              setError(err.message);
+            }
           }
         })
         .finally(() => {
@@ -116,7 +143,7 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
       };
       // Use a new callback to reload while this screen stays focused.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [token, service, requestType, represented, refresh]),
+    }, [token, service, requestType, represented, refresh, offline, user?.id]),
   );
 
   const requirements = checklist?.requirements;
@@ -208,7 +235,10 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
     setSubmitting(true);
     setError('');
     try {
-      const { application: saved } = await oscaDocumentRequest<{ application: Application }>(
+      const { application: saved, offlineQueued } = await oscaDocumentRequest<{
+        application: Application;
+        offlineQueued?: boolean;
+      }>(
         token,
         service,
         '',
@@ -222,11 +252,29 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
             documents.filter(({ onFile }) => !onFile).map(({ key }) => [key, attachments[key]]),
           ),
         },
+        user?.id,
+        (id) => ({
+          offlineQueued: true,
+          application: {
+            id: `offline-${id}`,
+            request_type: requestType,
+            status: 'Pending',
+            offline_queued: true,
+            created_at: new Date().toISOString(),
+          },
+        }),
       );
       setChecklist({ requirements, application: saved });
       setAttachments({});
       setBeneficiaryDraft(null);
       setStartNew(false);
+      if (offlineQueued) {
+        Alert.alert(
+          'Naka-save sa device',
+          'Naka-save ang application mo. Awtomatiko itong isi-sync kapag may internet connection na ulit.',
+        );
+      }
+      setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Hindi na-submit ang application mo.');
     } finally {
@@ -266,10 +314,16 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
           <ServiceReceiptCard
             title={requestTypeLabel(service, application.request_type)}
             status={application.status}
-            statusLabel={application.status === 'Endorsed' && options.endorser ? `Na-endorse sa ${options.endorser}` : statusLabels[application.status]}
+            statusLabel={application.offline_queued
+              ? 'Naka-save sa device · Isi-sync kapag online'
+              : application.status === 'Endorsed' && options.endorser
+                ? `Na-endorse sa ${options.endorser}`
+                : statusLabels[application.status]}
             reference={application.id}
             date={application.created_at}
-            note={application.review_note}
+            note={application.offline_queued
+              ? 'Naka-save ang application sa device. Hindi pa ito nakikita ng OSCA.'
+              : application.review_note}
           >
             {checklist?.feedback ? (
               <View style={a.feedbackCard}>

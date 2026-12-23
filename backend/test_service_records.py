@@ -22,6 +22,7 @@ class ServiceRecordsTests(unittest.TestCase):
         }
         tables.update({table: [] for _, table in OSCA_APPLICATION_TABLES})
         tables["emergency_reports"] = []
+        tables["medicine_assistance_requests"] = []
         records = service_records(lambda method, table, **kwargs: tables[table])
         self.assertEqual(len(records), 2)
         self.assertEqual(records[0]["service"], "Movie Center")
@@ -72,14 +73,19 @@ class ServiceRecordsTests(unittest.TestCase):
             "emergency_reports": [{
                 "id": "er-1", "user_id": 1, "status": "Acknowledged",
                 "created_at": "2026-07-01",
-                "details": {"category": "medical", "location": "Aguho"},
+                "details": {"category": "other", "location": "Aguho"},
+            }],
+            "medicine_assistance_requests": [{
+                "id": "med-1", "user_id": 1, "benefit": "Medicine Assistance",
+                "status": "Pending", "amount": 500, "notes": "Maintenance medicine",
+                "created_at": "2026-08-01",
             }],
         }
 
         records = service_records(lambda method, table, **kwargs: tables[table])
         by_service = {record["service"]: record for record in records}
 
-        self.assertEqual(len(records), 7)
+        self.assertEqual(len(records), 8)
         self.assertEqual(by_service["Physical ID"]["status"], "Ready for pickup")
         self.assertEqual(by_service["Physical ID"]["details"], "Lost ID replacement")
         self.assertEqual(by_service["PhilHealth"]["status"], "Endorsed")
@@ -88,6 +94,8 @@ class ServiceRecordsTests(unittest.TestCase):
         self.assertEqual(by_service["OSCA Transfer"]["details"], "Membership transfer to Bagong Ilog")
         self.assertEqual(by_service["Financial Assistance"]["details"], "Burial assistance for Pedro Cruz")
         self.assertEqual(by_service["Emergency Reports"]["status"], "Acknowledged")
+        self.assertEqual(by_service["Medicine Assistance"]["details"], "Medicine Assistance - Maintenance medicine")
+        self.assertEqual(by_service["Medicine Assistance"]["amount"], 500)
         self.assertNotIn("attachments", by_service["Physical ID"])
 
     def test_health_center_filter_scopes_records_through_the_existing_user_relation(self):
@@ -106,6 +114,7 @@ class ServiceRecordsTests(unittest.TestCase):
             "movie_screenings": [],
             "movies": [],
             "emergency_reports": [],
+            "medicine_assistance_requests": [],
         }
         tables.update({table: [] for _, table in OSCA_APPLICATION_TABLES})
         calls = []

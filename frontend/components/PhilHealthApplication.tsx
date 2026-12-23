@@ -1,17 +1,19 @@
-import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TouchableOpacity, View, type TextInputProps } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, TouchableOpacity, View, type TextInputProps } from 'react-native';
 import { Text, TextInput } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../context/AuthContext';
-import { oscaDocumentRequest, type OscaDocumentApplication, type OscaDocumentRequirements } from '../services/oscaDocumentApi';
+import { createOfflineRequirements, oscaDocumentRequest, type OscaDocumentApplication, type OscaDocumentRequirements } from '../services/oscaDocumentApi';
 import { API_BASE_URL } from '../services/loloApi';
 import { s as applicationStyles } from './applications/ApplicationLayout';
 import { PhysicalIdButton, usePhysicalIdStyles } from './PhysicalIdControls';
 import { ServiceFeedbackSheet, ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
 import { useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
+import { useOfflineStatus } from '../context/OfflineStatusContext';
+import { isNetworkUnavailable, subscribeToOfflineSubmissionSync } from '../services/offlineSubmissions';
 
 /* ───────────────────────── Types & data ───────────────────────── */
 
@@ -155,7 +157,29 @@ export default function PhilHealthApplication() {
   const dark = useSettings().colorScheme === 'dark';
   const router = useRouter();
   const { user } = useAuth();
+  const offline = useOfflineStatus();
   const token = user?.token;
+  const offlineProfile = useMemo(() => ({
+    firstName: user?.firstName,
+    middleName: user?.middleName,
+    lastName: user?.lastName,
+    dob: user?.dob,
+    address: user?.address,
+    contact: user?.contact,
+    email: user?.email,
+    gender: user?.gender,
+    civilStatus: user?.civilStatus,
+    oscaIdNumber: user?.oscaIdNumber,
+    birthcert: user?.birthcert,
+    avatarUrl: user?.avatarUrl,
+    signature: user?.signature,
+    digitalSignature: user?.digitalSignature,
+  }), [
+    user?.firstName, user?.middleName, user?.lastName, user?.dob,
+    user?.address, user?.contact, user?.email, user?.gender,
+    user?.civilStatus, user?.oscaIdNumber, user?.birthcert,
+    user?.avatarUrl, user?.signature, user?.digitalSignature,
+  ]);
   const [form, setForm] = useState<Form>(initial);
   const [attachments, setAttachments] = useState<Record<string, string>>({});
   const [dependentCount, setDependentCount] = useState(0);
@@ -170,9 +194,27 @@ export default function PhilHealthApplication() {
   const [feedbackSaving, setFeedbackSaving] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
 
+  useEffect(() => subscribeToOfflineSubmissionSync((result) => {
+    if (result.url === `${API_BASE_URL}/api/philhealth` && result.userId === user?.id) {
+      setRefresh(value => value + 1);
+    }
+  }), [user?.id]);
+
   useFocusEffect(useCallback(() => {
     if (!token) return;
     let active = true;
+    if (offline) {
+      const requirements = createOfflineRequirements('philhealth', offlineProfile, 'coverage');
+      setChecklist({ requirements, application: null });
+      setForm(cur => ({
+        ...cur,
+        ...(requirements.formDefaults ?? {}),
+        email: offlineProfile.email ?? cur.email ?? '',
+      }));
+      setError('Walang internet. Maaari mong kumpletuhin at isumite ang form; isi-sync ito kapag nakakonekta ka na.');
+      setLoading(false);
+      return () => { active = false; };
+    }
     setLoading(true);
     setError('');
     oscaDocumentRequest<Checklist>(token, 'philhealth')
@@ -184,7 +226,7 @@ export default function PhilHealthApplication() {
         setForm(cur => ({
           ...v.requirements.formDefaults,
           ...cur,
-          email: user?.email ?? cur.email ?? '',
+          email: offlineProfile.email ?? cur.email ?? '',
           ...Object.fromEntries(Object.entries(v.requirements.formDefaults ?? {}).filter(([k]) => !cur[k])),
         }));
         const defaults = v.requirements.formDefaults ?? {};
@@ -195,10 +237,25 @@ export default function PhilHealthApplication() {
         setDependentCount(dependentIndexes.length ? Math.max(...dependentIndexes) + 1 : 0);
         if (defaults.purpose === 'Updating / Amendment' && /^\d{12}$/.test(defaults.philHealthNumber ?? '')) setAmendmentPinConfirmed(true);
       })
-      .catch(e => { if (active) { setChecklist(null); setError(e.message); } })
+      .catch(e => {
+        if (!active) return;
+        if (offline || isNetworkUnavailable(e)) {
+          const requirements = createOfflineRequirements('philhealth', offlineProfile, 'coverage');
+          setChecklist({ requirements, application: null });
+          setForm(cur => ({
+            ...cur,
+            ...(requirements.formDefaults ?? {}),
+            email: offlineProfile.email ?? cur.email ?? '',
+          }));
+          setError('Walang internet. Maaari mong kumpletuhin at isumite ang form; isi-sync ito kapag nakakonekta ka na.');
+        } else {
+          setChecklist(null);
+          setError(e.message);
+        }
+      })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [token, refresh, user?.email]));
+  }, [token, refresh, offline, offlineProfile]));
 
   const requirements = checklist?.requirements;
   const docs = (requirements?.documents ?? []).map(d => ({ ...d, previouslyAttached: d.previouslyAttached }));
@@ -268,9 +325,36 @@ export default function PhilHealthApplication() {
     setSaving(true);
     setError('');
     try {
-      const { application } = await oscaDocumentRequest<{ application: Checklist['application'] }>(token, 'philhealth', '', 'POST', { philhealthForm: form, attachments });
+      const { application, offlineQueued } = await oscaDocumentRequest<{
+        application: Checklist['application'];
+        offlineQueued?: boolean;
+      }>(
+        token,
+        'philhealth',
+        '',
+        'POST',
+        { philhealthForm: form, attachments },
+        user?.id,
+        (id) => ({
+          offlineQueued: true,
+          application: {
+            id: `offline-${id}`,
+            request_type: 'coverage',
+            status: 'Pending',
+            offline_queued: true,
+            created_at: new Date().toISOString(),
+          },
+        }),
+      );
       setChecklist(cur => (cur ? { ...cur, application } : cur));
       setAttachments({});
+      setError('');
+      if (offlineQueued) {
+        Alert.alert(
+          'Naka-save sa device',
+          'Naka-save ang PhilHealth application mo. Awtomatiko itong isi-sync kapag may internet connection na ulit.',
+        );
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Hindi na-submit ang form.');
     } finally {
@@ -381,7 +465,14 @@ export default function PhilHealthApplication() {
         )}
 
         {/* Application receipt */}
-        {app && !hasSubmittedFeedback && <ServiceReceiptCard title="PhilHealth application" status={app.status} statusLabel={app.status === 'Endorsed' ? 'Na-endorse na sa PhilHealth' : undefined} reference={app.id} date={app.created_at} note={app.review_note} />}
+        {app && !hasSubmittedFeedback && <ServiceReceiptCard
+          title="PhilHealth application"
+          status={app.status}
+          statusLabel={app.offline_queued ? 'Naka-save sa device · Isi-sync kapag online' : app.status === 'Endorsed' ? 'Na-endorse na sa PhilHealth' : undefined}
+          reference={app.id}
+          date={app.created_at}
+          note={app.offline_queued ? 'Naka-save ang application sa device. Hindi pa ito natatanggap ng OSCA.' : app.review_note}
+        />}
 
         {/* Feedback */}
         {app?.status === 'Endorsed' && !hasSubmittedFeedback && (

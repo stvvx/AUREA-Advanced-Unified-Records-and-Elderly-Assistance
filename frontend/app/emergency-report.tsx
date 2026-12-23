@@ -55,6 +55,7 @@ export default function EmergencyReportScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [offlineQueued, setOfflineQueued] = useState(false);
   const inFlight = useRef(false);
   const nextAttachmentId = useRef(0);
 
@@ -198,7 +199,7 @@ export default function EmergencyReportScreen() {
     setError('');
     const requestKey = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2).padEnd(12, '0')}`;
     try {
-      await emergencyRequest(user.token, '', 'POST', {
+      const request = {
         requestKey,
         category,
         location: location.trim(),
@@ -207,7 +208,35 @@ export default function EmergencyReportScreen() {
         latitude: coordinates?.latitude,
         longitude: coordinates?.longitude,
         attachments: attachments.map(({ base64, mimeType }) => ({ base64, mimeType })),
-      });
+      };
+      const result = await emergencyRequest<{
+        report: {
+          id: string;
+          category: string;
+          status: 'Submitted';
+          created_at: string;
+          offline_queued?: boolean;
+        };
+        offlineQueued?: boolean;
+      }>(
+        user.token,
+        '',
+        'POST',
+        request,
+        undefined,
+        user.id,
+        (id) => ({
+          offlineQueued: true,
+          report: {
+            id: `offline-${id}`,
+            category,
+            status: 'Submitted',
+            created_at: new Date().toISOString(),
+            offline_queued: true,
+          },
+        }),
+      );
+      setOfflineQueued(Boolean(result.offlineQueued));
       setSuccess(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Hindi maipadala ang emergency report.');
@@ -377,7 +406,11 @@ export default function EmergencyReportScreen() {
             <View style={styles.successCircle}>
               <Ionicons name="checkmark" size={48} color="#58B957" />
             </View>
-            <Text style={styles.successMessage}>Your report has been successfully submitted</Text>
+            <Text style={styles.successMessage}>
+              {offlineQueued
+                ? 'Your report is saved on this device and will send when you reconnect. For immediate help, call 911.'
+                : 'Your report has been successfully submitted'}
+            </Text>
             <TouchableOpacity
               accessibilityRole="button"
               onPress={() => router.back()}

@@ -22,6 +22,11 @@ import { getUser } from '../lib/authApi';
 import { calculateAgeFromDob } from '../components/applications/ApplicationLayout';
 import { PhysicalIdButton } from '../components/PhysicalIdControls';
 import { ServiceFeedbackSheet, ServiceHero, ServiceReceiptCard } from '../components/ServiceApplicationUI';
+import {
+  getQueuedSubmission,
+  submitWithOfflineQueue,
+  subscribeToOfflineSubmissionSync,
+} from '../services/offlineSubmissions';
 
 type Movie = {
   id: string | number;
@@ -50,6 +55,9 @@ type Reservation = {
   screening_date?: string;
   screening_time?: string;
   attendee_count?: number;
+  screening_id?: string | number;
+  offline_queued?: boolean;
+  sync_needs_attention?: boolean;
 };
 
 type DateOption = {
@@ -65,6 +73,7 @@ const AISLE_AFTER = 5;
 const MAX_SEATS = 2;
 
 const API_BASE = API_BASE_URL.replace(/\/$/, '');
+const RESERVATIONS_URL = `${API_BASE}/api/movie-center/reservations`;
 
 function formatDate(dateString: string): DateOption {
   const [year, month, day] = dateString.split('-').map(Number);
@@ -144,6 +153,7 @@ export default function MovieBookScreen() {
   const { width } = useWindowDimensions();
 
   const userId = user?.id;
+  const userToken = user?.token;
   const [serviceEligibility, setServiceEligibility] = useState<{ eligible: boolean; message: string } | null>(null);
 
   const [movies, setMovies] = useState<Movie[]>([]);
@@ -190,8 +200,6 @@ export default function MovieBookScreen() {
   }, [selectedShowtimeId, userId, seatRefresh]);
 
 
-  const [submittedReservationCode, setSubmittedReservationCode] = useState('');
-
   const [loadingMovies, setLoadingMovies] = useState(true);
   const [loadingScreenings, setLoadingScreenings] = useState(false);
   const [reserving, setReserving] = useState(false);
@@ -208,13 +216,13 @@ export default function MovieBookScreen() {
   const reservationBusy = useRef(false);
 
   useFocusEffect(useCallback(() => {
-    if (!userId || !user?.token) {
+    if (!userId || !userToken) {
       setServiceEligibility({ eligible: false, message: 'Mag-log in muna para makapag-reserve.' });
       return;
     }
     let active = true;
     setServiceEligibility(null);
-    getUser(userId, user.token)
+    getUser(userId, userToken)
       .then(({ user: profile }) => {
         if (!active) return;
         if (Number(calculateAgeFromDob(profile.dob)) < 60) {
@@ -229,18 +237,62 @@ export default function MovieBookScreen() {
         if (active) setServiceEligibility({ eligible: false, message: 'Hindi ma-check ang eligibility mo ngayon. Subukan ulit.' });
       });
     return () => { active = false; };
-  }, [userId, user?.token]));
+  }, [userId, userToken]));
 
   const loadExistingReservation = useCallback(async (signal?: AbortSignal) => {
-    if (!userId) return;
-    const response = await fetch(`${API_BASE}/api/movie-center/reservations?user_id=${userId}`, { signal });
-    const data = await parseResponse(response);
-    if (signal?.aborted) return;
-    const reservations = (data.reservations || []) as Reservation[];
-    const active = reservations.find((item: Reservation) => isCurrentReservation(item));
-    setExistingReservation(active || null);
-    setReservationError('');
+    if (!userId) return null;
+    const showQueuedReservation = async () => {
+      const queued = await getQueuedSubmission<{
+        screening_id: string | number;
+        seat_labels: string[];
+      }>(RESERVATIONS_URL, userId);
+      if (!queued || signal?.aborted) return false;
+      const localReservation: Reservation = {
+        id: `offline-${queued.id}`,
+        status: 'Pending',
+        confirmation_code: queued.needsAttention
+          ? `NEEDS-ATTENTION-${queued.id.slice(-6).toUpperCase()}`
+          : `OFFLINE-${queued.id.slice(-6).toUpperCase()}`,
+        screening_id: queued.body.screening_id,
+        attendee_count: queued.body.seat_labels.length,
+        offline_queued: true,
+        sync_needs_attention: queued.needsAttention,
+      };
+      setExistingReservation(localReservation);
+      setReservationError('');
+      return localReservation;
+    };
+
+    try {
+      const response = await fetch(`${RESERVATIONS_URL}?user_id=${userId}`, { signal });
+      const data = await parseResponse(response);
+      if (signal?.aborted) return null;
+      const reservations = (data.reservations || []) as Reservation[];
+      const active = reservations.find((item: Reservation) => isCurrentReservation(item));
+      if (active) {
+        setExistingReservation(active);
+        setReservationError('');
+        return active;
+      }
+      const queuedReservation = await showQueuedReservation();
+      if (queuedReservation) return queuedReservation;
+      setExistingReservation(null);
+      setReservationError('');
+      return null;
+    } catch (error) {
+      const queuedReservation = await showQueuedReservation();
+      if (queuedReservation) return queuedReservation;
+      throw error;
+    }
   }, [userId]);
+
+  useEffect(() => subscribeToOfflineSubmissionSync((result) => {
+    if (result.url === RESERVATIONS_URL && result.userId === userId) {
+      void loadExistingReservation().catch(() => {
+        setReservationError('Hindi ma-refresh ang reservation status. Pindutin ang “I-refresh ang status.”');
+      });
+    }
+  }), [loadExistingReservation, userId]);
 
   useFocusEffect(useCallback(() => {
     const controller = new AbortController();
@@ -590,8 +642,12 @@ export default function MovieBookScreen() {
     try {
       setReserving(true);
 
-      const response = await fetch(
-        `${API_BASE}/api/movie-center/reservations`,
+      const result = await submitWithOfflineQueue<{
+        success: boolean;
+        reservation?: Reservation | Reservation[];
+        offlineQueued?: boolean;
+      }>(
+        RESERVATIONS_URL,
         {
           method: 'POST',
           headers: {
@@ -604,37 +660,61 @@ export default function MovieBookScreen() {
             attendee_count: selectedSeats.length,
             seat_labels: selectedSeats,
           }),
-        }
+        },
+        userId,
+        (id) => ({
+          success: true,
+          offlineQueued: true,
+          reservation: {
+            id: `offline-${id}`,
+            status: 'Pending',
+            confirmation_code: `OFFLINE-${id.slice(-6).toUpperCase()}`,
+            screening_id: selectedShowtime.id,
+            movie_title: selectedMovie.title,
+            screening_date: selectedShowtime.screening_date,
+            screening_time: selectedShowtime.screening_time,
+            attendee_count: selectedSeats.length,
+            offline_queued: true,
+          },
+        }),
       );
-
-      const data = await parseResponse(response);
+      const { queued, data } = result;
+      if (!queued && !data.success) {
+        throw new Error('Hindi natuloy ang request. Subukan ulit.');
+      }
       const reservation = Array.isArray(data.reservation) ? data.reservation[0] : data.reservation;
 
       const code =
         reservation?.confirmation_code ||
-        reservation?.reservation?.confirmation_code ||
         reservation?.id ||
-        reservation?.reservation_id ||
         'Na-submit na';
 
-      setSubmittedReservationCode(String(code));
-      const saved = reservation?.reservation || (Array.isArray(reservation) ? reservation[0] : reservation);
+      const saved = reservation;
       setExistingReservation({
         ...saved,
-        id: saved?.id || saved?.reservation_id || code,
+        id: saved?.id || code,
         status: saved?.status || 'Pending',
         confirmation_code: String(code),
         movie_title: selectedMovie.title,
         screening_date: selectedShowtime.screening_date,
         screening_time: selectedShowtime.screening_time,
         attendee_count: selectedSeats.length,
+        offline_queued: queued,
       });
-      // The successful booking stays visible even if this follow-up fails.
-      await loadExistingReservation().catch(() => undefined);
+      setReservationError('');
+      if (queued) {
+        Alert.alert(
+          'Naka-save sa device',
+          'Naka-save ang movie reservation mo. Isi-sync ito kapag may internet connection na ulit. Magiging confirmed lang ito pagkatapos ma-verify ang available na seats.',
+        );
+      } else {
+        // The successful booking stays visible even if this follow-up fails.
+        await loadExistingReservation().catch(() => undefined);
+      }
     } catch (err: any) {
       setSeatRefresh(value => value + 1);
-      setReservationError('I-check muna ang reservation mo bago sumubok ulit.');
-      await loadExistingReservation().catch(() => undefined);
+      const foundReservation = await loadExistingReservation().catch(() => null);
+      if (!foundReservation) setReservationError('I-check muna ang reservation mo bago sumubok ulit.');
       Alert.alert(
         'Hindi na-submit ang reservation',
         requestErrorMessage(err, 'Hindi makakonekta. Subukan ulit.')
@@ -702,7 +782,11 @@ export default function MovieBookScreen() {
             <ServiceReceiptCard
               title={existingReservation.movie_title || 'Movie Center reservation'}
               status={existingReservation.status}
-              statusLabel={reservationStatusLabels[existingReservation.status] ?? existingReservation.status}
+              statusLabel={existingReservation.sync_needs_attention
+                ? 'Hindi na-sync · Kailangan ng tulong'
+                : existingReservation.offline_queued
+                  ? 'Naka-save sa device · Isi-sync kapag online'
+                  : reservationStatusLabels[existingReservation.status] ?? existingReservation.status}
               reference={existingReservation.confirmation_code || existingReservation.id}
               date={existingReservation.screening_date}
               dateLabel="Screening date"
@@ -710,16 +794,24 @@ export default function MovieBookScreen() {
                 { label: 'Screening time', value: formatTime(existingReservation.screening_time || '') },
                 { label: 'Number of attendees', value: existingReservation.attendee_count },
               ]}
-              note={reservationError}
+              note={existingReservation.offline_queued
+                ? existingReservation.sync_needs_attention
+                  ? 'Naka-save pa rin sa device pero hindi matanggap ng server. Tingnan ang alert o humingi ng tulong sa OSCA.'
+                  : 'Naka-save sa device. Hindi pa kumpirmado ang reservation; iche-check ang availability kapag nag-sync.'
+                : reservationError}
             >
               {existingReservation.screening_date && existingReservation.screening_date.slice(0, 10) < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }) && (
                 <PhysicalIdButton label="Give feedback" onPress={() => setMovieFeedbackOpen(true)} secondary />
               )}
               <PhysicalIdButton label="I-refresh ang status" disabled={cancelling} onPress={() => void refreshReservation()} secondary />
-              <PhysicalIdButton label="I-edit ang reservation" disabled={cancelling} onPress={() => void handleEditReservation()} />
-              <TouchableOpacity style={[styles.doneButton, { backgroundColor: '#B3432E' }]} disabled={cancelling} onPress={handleCancelReservation} accessibilityRole="button">
-                {cancelling ? <ActivityIndicator color="#fff" /> : <Text style={styles.doneButtonText}>I-cancel ang reservation</Text>}
-              </TouchableOpacity>
+              {!existingReservation.offline_queued && (
+                <>
+                  <PhysicalIdButton label="I-edit ang reservation" disabled={cancelling} onPress={() => void handleEditReservation()} />
+                  <TouchableOpacity style={[styles.doneButton, { backgroundColor: '#B3432E' }]} disabled={cancelling} onPress={handleCancelReservation} accessibilityRole="button">
+                    {cancelling ? <ActivityIndicator color="#fff" /> : <Text style={styles.doneButtonText}>I-cancel ang reservation</Text>}
+                  </TouchableOpacity>
+                </>
+              )}
             </ServiceReceiptCard>
           )}
         </ScrollView>

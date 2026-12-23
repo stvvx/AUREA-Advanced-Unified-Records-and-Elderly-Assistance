@@ -89,6 +89,10 @@ def service_records(rest, users_table="users", *, health_center_id=None):
         for service, table in OSCA_APPLICATION_TABLES
     }
     emergency_reports = fetch_all(rest, "emergency_reports", filters=owner_filters)
+    medicine_requests = (
+        fetch_all(rest, "medicine_assistance_requests", filters=owner_filters)
+        if health_center_id is None else []
+    )
     result = []
 
     def add_record(service, row, detail, user):
@@ -148,5 +152,12 @@ def service_records(rest, users_table="users", *, health_center_id=None):
             f"{category} - {location}" if location else category,
             user,
         )
+
+    for row in medicine_requests:
+        user = users.get(str(row.get("user_id")), {})
+        detail = row.get("benefit") or "Medicine assistance"
+        if row.get("notes"):
+            detail = f"{detail} - {row['notes']}"
+        add_record("Medicine Assistance", row, detail, user)
 
     return sorted(result, key=lambda row: str(row.get("date") or ""), reverse=True)

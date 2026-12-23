@@ -1,5 +1,6 @@
 import { useSettings } from '../../context/SettingsContext';
 import { useOfflineStatus } from '../../context/OfflineStatusContext';
+import { isNetworkUnavailable } from '../../services/offlineSubmissions';
 import { DARK_SURFACES } from '../../lib/appTheme';
 import React from 'react';
 import {
@@ -367,8 +368,13 @@ export default function DashboardScreen() {
           return unchanged ? current : nextAnnouncements;
         });
       }
-    } catch {
-      if (!controller.signal.aborted && announcementsScreenFocused.current) {
+    } catch (error) {
+      if (
+        !offline &&
+        !isNetworkUnavailable(error) &&
+        !controller.signal.aborted &&
+        announcementsScreenFocused.current
+      ) {
         setToast({ visible: true, message: 'Announcements are temporarily unavailable.', type: 'error' });
       }
     } finally {
@@ -377,7 +383,7 @@ export default function DashboardScreen() {
         if (manual) setRefreshingAnnouncements(false);
       }
     }
-  }, []);
+  }, [offline]);
 
   useFocusEffect(React.useCallback(() => {
     announcementsScreenFocused.current = true;

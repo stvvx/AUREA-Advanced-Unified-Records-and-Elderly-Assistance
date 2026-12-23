@@ -1,4 +1,5 @@
 import { API_BASE_URL } from './loloApi';
+import { submitWithOfflineQueue } from './offlineSubmissions';
 
 export type EmergencyReport = {
   id: string;
@@ -7,6 +8,9 @@ export type EmergencyReport = {
   review_note?: string | null;
   referred_to?: string | null;
   reporter?: string;
+  offline_queued?: boolean;
+  sync_needs_attention?: boolean;
+  last_sync_error?: string;
   details?: {
     latitude?: number;
     longitude?: number;
@@ -46,15 +50,24 @@ export async function emergencyRequest<T>(
   method = 'GET',
   body?: object,
   signal?: AbortSignal,
+  userId?: number,
+  createQueuedResponse?: (id: string) => T,
 ): Promise<T> {
+  const url = `${API_BASE_URL}/api/emergency-reports${path}`;
+  const init: RequestInit = {
+    method,
+    signal,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  };
+  if (method.toUpperCase() === 'POST' && userId !== undefined && createQueuedResponse) {
+    const result = await submitWithOfflineQueue<T>(url, init, userId, createQueuedResponse);
+    return result.data;
+  }
+
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/api/emergency-reports${path}`, {
-      method,
-      signal,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    response = await fetch(url, init);
   } catch {
     throw new Error('Hindi makakonekta. Kung kailangan ng agarang tulong, tumawag sa 911.');
   }

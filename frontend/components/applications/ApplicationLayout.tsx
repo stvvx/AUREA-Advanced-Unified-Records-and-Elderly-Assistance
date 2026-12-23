@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { getUser } from '../../lib/authApi';
+import { useOfflineStatus } from '../../context/OfflineStatusContext';
 import Toast from '../Toast';
 import { ServiceHero } from '../ServiceApplicationUI';
 import { useSettings } from '../../context/SettingsContext';
@@ -70,6 +71,7 @@ export default function ApplicationLayout({
 }) {
   const router = useRouter();
   const { user } = useAuth();
+  const offline = useOfflineStatus();
   const dark = useSettings().colorScheme === 'dark';
   const userId = user?.id;
   const [eligibilityResult, setEligibilityResult] = useState<{
@@ -84,7 +86,7 @@ export default function ApplicationLayout({
       : 'loading';
 
   useEffect(() => {
-    if (!requiresEligibility || userId === undefined || !user?.token) return;
+    if (!requiresEligibility || offline || userId === undefined || !user?.token) return;
     let active = true;
     getUser(userId, user.token)
       .then(({ user: profile }) => {
@@ -105,9 +107,10 @@ export default function ApplicationLayout({
     return () => {
       active = false;
     };
-  }, [requiresEligibility, userId, user?.token, verificationRetry]);
+  }, [requiresEligibility, offline, userId, user?.token, verificationRetry]);
 
-  if ((!user || eligibility !== 'verified') && requiresEligibility) {
+  const offlineEligibilityUnknown = offline && (eligibility === 'loading' || eligibility === 'unavailable');
+  if ((!user || (eligibility !== 'verified' && !offlineEligibilityUnknown)) && requiresEligibility) {
     const heading = !user
       ? 'Kailangan mag-log in'
       : eligibility === 'underage'

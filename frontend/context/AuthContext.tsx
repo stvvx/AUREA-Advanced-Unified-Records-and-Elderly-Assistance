@@ -35,6 +35,8 @@ type User = {
   birthcert?: string | null;
   hasBirthCertificate?: boolean;
   isVerified?: boolean;
+  signature?: string | null;
+  digitalSignature?: string | null;
   verifiedAt?: string | null;
   verifiedBy?: number | null;
   oscaIdNumber?: string;

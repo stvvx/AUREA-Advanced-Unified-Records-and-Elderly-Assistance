@@ -1,13 +1,16 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text, TextInput } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { API_BASE_URL } from '../services/loloApi';
 import { ServiceFeedbackSheet, ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
+import { useOfflineStatus } from '../context/OfflineStatusContext';
+import { isNetworkUnavailable, subscribeToOfflineSubmissionSync } from '../services/offlineSubmissions';
 
 type Application = {
   id: string; benefit_milestone?: number; benefit_type?: string; validation_status?: string; benefit_status?: string;
+  offline_queued?: boolean;
   created_at?: string; date_validated?: string; date_released?: string; benefit_amount?: number;
   findings_concerns_recommendations?: string;
 };
@@ -40,9 +43,11 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
   renderForm: (submitted: (application: Application) => void, canApply: boolean, eligibilityMessage?: string) => React.ReactNode;
 }) {
   const router = useRouter();
+  const offline = useOfflineStatus();
   const [application, setApplication] = useState<Application | null>(null);
   const [checked, setChecked] = useState(false);
   const [error, setError] = useState('');
+  const [networkUnavailable, setNetworkUnavailable] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [feedbackReady, setFeedbackReady] = useState(false);
@@ -53,7 +58,14 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
   const [eligibility, setEligibility] = useState<{ can_apply: boolean; message: string } | null>(null);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
 
+  useEffect(() => subscribeToOfflineSubmissionSync((result) => {
+    if (result.url === `${API_BASE_URL}/api/benefit-applications` && result.userId === userId) {
+      setRefresh(value => value + 1);
+    }
+  }), [userId]);
+
   useFocusEffect(useCallback(() => {
+    if (offline) return;
     let active = true;
     let busy = false;
     let controller: AbortController | null = null;
@@ -85,10 +97,17 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
         setEligibility(data.eligibility || null);
         setChecked(true);
         setError('');
+        setNetworkUnavailable(false);
         setFeedback(latestFeedback);
         setFeedbackReady(true);
       } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : 'Hindi makakonekta. Subukan ulit.');
+        if (active) {
+          const networkFailure = isNetworkUnavailable(err);
+          setNetworkUnavailable(networkFailure);
+          setError(networkFailure
+            ? 'Walang internet. Maaari mong isumite ang form; isi-sync ito kapag nakakonekta ka na.'
+            : err instanceof Error ? err.message : 'Hindi makakonekta. Subukan ulit.');
+        }
       } finally { clearTimeout(timeout); busy = false; }
     };
     void load();
@@ -96,7 +115,7 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
     return () => { active = false; clearInterval(timer); controller?.abort(); };
   // Refresh is an explicit reload trigger for the focused screen.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, token, refresh]));
+  }, [userId, token, refresh, offline]));
 
   const submitFeedback = async () => {
     if (!application || saving || !rating || !comments.trim()) return;
@@ -114,7 +133,7 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
     finally { setSaving(false); }
   };
 
-  if (checked && !error && (!application || feedback)) {
+  if ((checked && !error && (!application || feedback)) || ((offline || networkUnavailable) && !application)) {
     return <>{renderForm((item) => {
       setSubmittedId(item.id);
       setApplication(item);
@@ -122,7 +141,7 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
       setFeedback(null);
       setFeedbackReady(false);
       setRefresh(v => v + 1);
-    }, eligibility?.can_apply === true, eligibility?.message)}</>;
+    }, offline || networkUnavailable || eligibility?.can_apply === true, eligibility?.message)}</>;
   }
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
@@ -135,7 +154,9 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
           <ServiceReceiptCard
             title={`Birthday Benefits${application.benefit_milestone ? ` (age ${application.benefit_milestone})` : ''}`}
             status={application.benefit_status || application.validation_status || 'Pending'}
-            statusLabel={statusLabel(application.benefit_status || application.validation_status || 'Pending')}
+            statusLabel={application.offline_queued
+              ? 'Naka-save sa device · Isi-sync kapag online'
+              : statusLabel(application.benefit_status || application.validation_status || 'Pending')}
             reference={application.id}
             date={application.created_at}
             details={[
@@ -144,7 +165,9 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
               { label: 'Benefit amount', value: application.benefit_amount != null ? `PHP ${Number(application.benefit_amount).toLocaleString('en-PH')}` : '' },
               { label: 'Date released', value: application.date_released },
             ]}
-            note={application.findings_concerns_recommendations}
+            note={application.offline_queued
+              ? 'Naka-save ang application sa device. Hindi pa ito nakikita ng OSCA.'
+              : application.findings_concerns_recommendations}
           >
             <TouchableOpacity onPress={() => setRefresh(v => v + 1)}><Text style={s.link}>I-refresh ang status</Text></TouchableOpacity>
           </ServiceReceiptCard>
