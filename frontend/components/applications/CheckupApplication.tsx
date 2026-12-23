@@ -5,7 +5,8 @@ import { useAuth } from '../../context/AuthContext';
 import { getUser } from '../../lib/authApi';
 import ApplicationLayout, { calculateAgeFromDob, FIELD_STYLE, s, type ApplicationToast } from './ApplicationLayout';
 import { useFocusEffect } from 'expo-router';
-import { ServiceReceiptCard } from '../ServiceApplicationUI';
+import { ServiceFeedbackSheet, ServiceReceiptCard } from '../ServiceApplicationUI';
+import { API_BASE_URL } from '../../services/loloApi';
 import {
   appointmentStatus,
   checkupRequest,
@@ -39,6 +40,12 @@ export default function CheckupApplication() {
   const [centerId, setCenterId] = useState('');
   const [checkupError, setCheckupError] = useState('');
   const [refreshCheckup, setRefreshCheckup] = useState(0);
+  const [checkupFeedback, setCheckupFeedback] = useState<{ rating: number; comments: string } | null>(null);
+  const [feedbackRating, setFeedbackRating] = useState(0);
+  const [feedbackComments, setFeedbackComments] = useState('');
+  const [feedbackSaving, setFeedbackSaving] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const token = user?.token;
 
   useFocusEffect(
@@ -68,6 +75,43 @@ export default function CheckupApplication() {
 
   const appointment = checkup?.appointment;
   const activeAppointment = appointment?.status === 'Pending' || appointment?.status === 'Confirmed';
+
+  useEffect(() => {
+    if (!token || appointment?.status !== 'Completed') {
+      return;
+    }
+    const controller = new AbortController();
+    fetch(`${API_BASE_URL}/api/feedback?service_key=checkup&service_record_id=${encodeURIComponent(appointment.id)}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
+    }).then(async (response) => {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Hindi ma-load ang feedback.');
+      if (!controller.signal.aborted && data.feedback) setCheckupFeedback(data.feedback);
+    }).catch((error) => {
+      if (!controller.signal.aborted) setFeedbackError(error instanceof Error ? error.message : 'Hindi ma-load ang feedback.');
+    });
+    return () => controller.abort();
+  }, [appointment?.id, appointment?.status, token]);
+
+  const submitCheckupFeedback = async () => {
+    if (!token || !appointment || feedbackRating < 1 || !feedbackComments.trim() || feedbackSaving) return;
+    setFeedbackSaving(true);
+    setFeedbackError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/feedback`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ service_key: 'checkup', service_record_id: appointment.id, rating: feedbackRating, comments: feedbackComments.trim() }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Hindi naipadala ang feedback.');
+      setCheckupFeedback(data.feedback);
+      setFeedbackOpen(false);
+    } catch (error) {
+      setFeedbackError(error instanceof Error ? error.message : 'Hindi naipadala ang feedback.');
+    } finally {
+      setFeedbackSaving(false);
+    }
+  };
   const updateCheckUpField = (key: keyof typeof checkUpForm, value: string) => {
     setCheckUpForm((prev) => ({ ...prev, [key]: value }));
   };
@@ -179,6 +223,7 @@ export default function CheckupApplication() {
       requiresEligibility={false}
     >
       {appointment ? (
+        <>
         <ServiceReceiptCard
           title="Check-up appointment"
           status={appointment.status}
@@ -194,6 +239,21 @@ export default function CheckupApplication() {
           {!!checkupError && <Text accessibilityRole="alert" style={styles.centerAddress}>{checkupError}</Text>}
           {token && <TouchableOpacity accessibilityRole="button" style={styles.recheckButton} onPress={() => setRefreshCheckup(value => value + 1)}><Text style={styles.recheckText}>I-refresh ang status</Text></TouchableOpacity>}
         </ServiceReceiptCard>
+        {appointment.status === 'Completed' && token && (
+          <View style={styles.feedbackCard}>
+            {checkupFeedback ? (
+              <>
+                <Text style={styles.centerTitle}>Salamat sa feedback mo</Text>
+                <Text style={styles.centerAddress}>Salamat sa feedback mo. Rating: {checkupFeedback.rating}/5</Text>
+                <Text style={styles.centerAddress}>{checkupFeedback.comments}</Text>
+              </>
+            ) : (
+              <TouchableOpacity accessibilityRole="button" style={styles.feedbackButton} onPress={() => setFeedbackOpen(true)}><Text style={styles.feedbackButtonText}>Give feedback</Text></TouchableOpacity>
+            )}
+          </View>
+        )}
+        <ServiceFeedbackSheet visible={feedbackOpen} title="Check-up appointment" rating={feedbackRating} comments={feedbackComments} saving={feedbackSaving} error={feedbackError} onRating={setFeedbackRating} onComments={setFeedbackComments} onClose={() => setFeedbackOpen(false)} onSubmit={() => void submitCheckupFeedback()} />
+        </>
       ) : (
         <View style={styles.centerCard}>
           <Text style={styles.centerTitle} accessibilityLiveRegion="polite">Request para sa check-up</Text>
@@ -404,6 +464,13 @@ const styles = StyleSheet.create({
     padding: 14,
     backgroundColor: '#F8FCF9',
   },
+  feedbackCard: { marginTop: 14, borderWidth: 1, borderColor: '#DCE7D8', borderRadius: 16, padding: 14, backgroundColor: '#FFFFFF', gap: 9 },
+  ratingRow: { flexDirection: 'row', gap: 8 },
+  ratingStar: { fontSize: 30, color: '#B8C8BD' },
+  ratingStarSelected: { color: '#E0A526' },
+  feedbackInput: { minHeight: 90, borderWidth: 1, borderColor: '#DCE7D8', borderRadius: 12, padding: 12, color: '#132018', textAlignVertical: 'top' },
+  feedbackButton: { minHeight: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1F5C3E', paddingHorizontal: 14 },
+  feedbackButtonText: { color: '#FFFFFF', fontWeight: '700' },
   centerTitle: {
     fontFamily: 'InterBody',
     fontWeight: '700',

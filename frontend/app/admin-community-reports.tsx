@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
+import { useSettings } from '../context/SettingsContext';
 
 type ReportStatus = 'submitted' | 'reviewed' | 'resolved' | 'dismissed';
 type CommunityReport = {
@@ -54,6 +55,7 @@ function statusStyle(status: ReportStatus) {
 
 export default function AdminCommunityReportsScreen() {
   const { user } = useAuth();
+  const dark = useSettings().colorScheme === 'dark';
   const [filter, setFilter] = useState<ReportStatus | 'all'>('all');
   const [reports, setReports] = useState<CommunityReport[]>([]);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
@@ -121,7 +123,7 @@ export default function AdminCommunityReportsScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={[styles.safe, dark && styles.darkPage]}>
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.header}>
           <View style={styles.headerIcon}><Ionicons name="flag" size={23} color="#F2C879" /></View>
@@ -139,7 +141,7 @@ export default function AdminCommunityReportsScreen() {
             <Pressable
               key={item.value}
               onPress={() => setFilter(item.value)}
-              style={[styles.filterButton, filter === item.value && styles.filterButtonActive]}
+              style={[styles.filterButton, dark && styles.darkSurface, filter === item.value && styles.filterButtonActive]}
               accessibilityRole="button"
               accessibilityState={{ selected: filter === item.value }}
             >
@@ -153,7 +155,7 @@ export default function AdminCommunityReportsScreen() {
         {loading ? (
           <CenteredLoading message="Loading reports…" />
         ) : reports.length === 0 ? (
-          <View style={styles.state}>
+          <View style={[styles.state, dark && styles.darkSurface]}>
             <View style={styles.emptyIcon}><Ionicons name="checkmark-done-outline" size={30} color="#1F5C3E" /></View>
             <Text style={styles.emptyTitle}>No reports to show</Text>
             <Text style={styles.stateText}>Reports matching this filter will appear here.</Text>
@@ -162,7 +164,7 @@ export default function AdminCommunityReportsScreen() {
           const tone = statusStyle(report.status);
           const busy = savingId === report.id;
           return (
-            <View key={report.id} style={styles.card}>
+            <View key={report.id} style={[styles.card, dark && styles.darkSurface]}>
               <View style={styles.cardTop}>
                 <View style={styles.reasonPill}><Ionicons name="flag-outline" size={15} color="#A8620B" /><Text style={styles.reasonText}>{reasons[report.reason] || report.reason}</Text></View>
                 <View style={[styles.statusPill, { backgroundColor: tone.bg }]}><Text style={[styles.statusText, { color: tone.fg }]}>{report.status}</Text></View>
@@ -175,7 +177,7 @@ export default function AdminCommunityReportsScreen() {
                 <Info label="Submitted on" value={formattedDate(report.created_at)} />
                 <Info label="Post availability" value={report.post_id ? 'Still available' : 'Post was removed'} />
               </View>
-              {report.description ? <View style={styles.detailBox}><Text style={styles.detailLabel}>Report details</Text><Text selectable style={styles.detailText}>{report.description}</Text></View> : null}
+              {report.description ? <View style={[styles.detailBox, dark && styles.darkInset]}><Text style={styles.detailLabel}>Report details</Text><Text selectable style={styles.detailText}>{report.description}</Text></View> : null}
               <Text style={styles.noteLabel}>Administrator review note</Text>
               <TextInput
                 style={styles.noteInput}
@@ -192,7 +194,7 @@ export default function AdminCommunityReportsScreen() {
                     key={status}
                     onPress={() => void updateStatus(report, status)}
                     disabled={busy}
-                    style={[styles.actionButton, status === 'resolved' && styles.resolveButton, status === 'dismissed' && styles.dismissButton, busy && styles.disabled]}
+                    style={[styles.actionButton, dark && styles.darkSurface, status === 'resolved' && styles.resolveButton, status === 'dismissed' && styles.dismissButton, busy && styles.disabled]}
                     accessibilityRole="button"
                   >
                     {busy ? <ActivityIndicator size="small" color={status === 'resolved' ? '#FFFFFF' : '#1F5C3E'} /> : <Text style={[styles.actionText, status === 'resolved' && styles.resolveText, status === 'dismissed' && styles.dismissText]}>{status === 'reviewed' ? 'Mark reviewed' : status === 'resolved' ? 'Resolve' : 'Dismiss'}</Text>}
@@ -213,6 +215,9 @@ function Info({ label, value }: { label: string; value: string }) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F2F5EF' },
+  darkPage: { backgroundColor: '#101713' },
+  darkSurface: { backgroundColor: '#19231D', borderColor: '#33483A' },
+  darkInset: { backgroundColor: '#243229' },
   container: { width: '100%', maxWidth: 1480, alignSelf: 'center', padding: 22, paddingBottom: 48 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 16, padding: 20, minHeight: 126, borderRadius: 24, backgroundColor: '#0F3323' },
   headerIcon: { width: 50, height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(242,200,121,0.16)' },

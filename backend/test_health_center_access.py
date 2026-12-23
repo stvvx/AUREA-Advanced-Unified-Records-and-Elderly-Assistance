@@ -33,8 +33,8 @@ class HealthCenterAccessTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         params = mock_rest.call_args.kwargs["params"]
         self.assertEqual(params["id"], f"eq.{APPOINTMENT_ID}")
-        self.assertEqual(params["center_id"], f"eq.{ASSIGNED_CENTER_ID}")
-        self.assertNotEqual(params["center_id"], f"eq.{OTHER_CENTER_ID}")
+        self.assertEqual(params["center_id"], f"in.({ASSIGNED_CENTER_ID})")
+        self.assertNotEqual(params["center_id"], f"in.({OTHER_CENTER_ID})")
 
     def test_super_admin_checkup_detail_query_is_not_center_restricted(self):
         with (
@@ -64,6 +64,7 @@ class HealthCenterAccessTests(unittest.TestCase):
                 "supabase_rest",
                 side_effect=[
                     [{"id": ASSIGNED_CENTER_ID, "name": "Aguho Health Center"}],
+                    [{"id": ASSIGNED_CENTER_ID, "name": "Aguho Health Center"}],
                     [],
                 ],
             ) as mock_rest,
@@ -73,8 +74,8 @@ class HealthCenterAccessTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["records"], [])
         self.assertEqual(
-            mock_rest.call_args_list[1].kwargs["params"]["center_id"],
-            f"eq.{ASSIGNED_CENTER_ID}",
+            mock_rest.call_args_list[2].kwargs["params"]["center_id"],
+            f"in.({ASSIGNED_CENTER_ID},de-borja)",
         )
 
     def test_med_admin_service_records_are_filtered_by_database_assignment(self):
@@ -159,6 +160,7 @@ class HealthCenterAccessTests(unittest.TestCase):
                 backend_app,
                 "supabase_rest",
                 side_effect=[
+                    [{"id": ASSIGNED_CENTER_ID, "name": "Aguho Health Center"}],
                     [appointment],
                     feedback,
                     [{"id": ASSIGNED_CENTER_ID, "name": "Aguho Health Center"}],
@@ -172,10 +174,10 @@ class HealthCenterAccessTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]["appointment"]["name"], "Senior Patient")
         self.assertEqual(result[0]["appointment"]["center"], "Aguho Health Center")
-        appointment_params = mock_rest.call_args_list[0].kwargs["params"]
-        self.assertEqual(appointment_params["center_id"], f"eq.{ASSIGNED_CENTER_ID}")
+        appointment_params = mock_rest.call_args_list[1].kwargs["params"]
+        self.assertEqual(appointment_params["center_id"], f"in.({ASSIGNED_CENTER_ID},de-borja)")
         self.assertNotIn("health_center_id", appointment_params)
-        feedback_params = mock_rest.call_args_list[1].kwargs["params"]
+        feedback_params = mock_rest.call_args_list[2].kwargs["params"]
         self.assertEqual(feedback_params["service_record_id"], f"in.({APPOINTMENT_ID})")
 
     def test_super_admin_checkup_feedback_is_not_center_restricted(self):

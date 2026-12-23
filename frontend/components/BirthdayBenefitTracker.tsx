@@ -4,7 +4,7 @@ import { Text, TextInput } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { API_BASE_URL } from '../services/loloApi';
-import { ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
+import { ServiceFeedbackSheet, ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
 
 type Application = {
   id: string; benefit_milestone?: number; benefit_type?: string; validation_status?: string; benefit_status?: string;
@@ -49,6 +49,7 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
   const [rating, setRating] = useState(0);
   const [comments, setComments] = useState('');
   const [saving, setSaving] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [eligibility, setEligibility] = useState<{ can_apply: boolean; message: string } | null>(null);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
 
@@ -158,14 +159,10 @@ export default function BirthdayBenefitTracker({ userId, token, renderForm }: {
             <Text style={s.feedbackSummary}>Birthday Benefits {'\u00B7'} {feedback.rating} / 5</Text>
             <Text style={s.feedbackComment}>{feedback.comments}</Text>
           </View> : application.benefit_status === 'Released' && <View style={s.card}>
-            <Text style={s.heading}>Kailangan ang feedback</Text>
-            {!feedbackReady ? <Text style={s.detail}>Nilo-load ang feedback status...</Text> : <>
-              <Text style={s.detail}>Na-release na ang benefit mo. I-rate ang serbisyo at ikuwento ang experience mo.</Text>
-              <View style={s.ratings}>{[1, 2, 3, 4, 5].map(value => <TouchableOpacity key={value} onPress={() => setRating(value)} accessibilityRole="button" accessibilityLabel={`I-rate ng ${value} sa 5`} accessibilityState={{ selected: rating === value }} style={[s.rating, rating === value && s.selected]}><Text style={rating === value ? s.white : s.status}>{value}</Text></TouchableOpacity>)}</View>
-              <TextInput style={s.input} multiline value={comments} onChangeText={setComments} maxLength={2000} placeholder="Ikuwento ang experience mo" accessibilityLabel="Kailangang feedback tungkol sa serbisyo" />
-              <TouchableOpacity style={[s.button, (!rating || !comments.trim() || saving) && { opacity: 0.5 }]} onPress={submitFeedback} disabled={!rating || !comments.trim() || saving}><Text style={s.white}>{saving ? 'Sine-submit na...' : 'I-submit ang feedback'}</Text></TouchableOpacity>
-            </>}
+            <Text style={s.heading}>Birthday Benefits</Text>
+            {!feedbackReady ? <Text style={s.detail}>Nilo-load ang feedback status...</Text> : <TouchableOpacity style={s.button} onPress={() => setFeedbackOpen(true)}><Text style={s.white}>Give feedback</Text></TouchableOpacity>}
           </View>}
+          <ServiceFeedbackSheet visible={feedbackOpen} title="Birthday Benefits" rating={rating} comments={comments} saving={saving} error={error} onRating={setRating} onComments={setComments} onClose={() => setFeedbackOpen(false)} onSubmit={() => void submitFeedback()} />
         </>}
       </ScrollView>
     </SafeAreaView>

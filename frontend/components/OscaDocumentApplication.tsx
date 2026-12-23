@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
 import {
   oscaDocumentRequest,
   requestTypeLabel,
@@ -38,24 +39,26 @@ function Callout({ icon, tone, children }: { icon: keyof typeof Ionicons.glyphMa
     : tone === 'ok' ? { bg: '#E8F3EC', fg: '#1F5C3E', bar: '#1F5C3E' }
     : { bg: '#E4EEF8', fg: '#1F4E79', bar: '#4A86C5' };
   return (
-    <View style={[a.callout, { backgroundColor: t.bg, borderLeftColor: t.bar }]}>
+    <View style={[aLight.callout, { backgroundColor: t.bg, borderLeftColor: t.bar }]}>
       <Ionicons name={icon} size={21} color={t.fg} />
-      <Text style={[a.calloutText, { color: t.fg }]}>{children}</Text>
+      <Text style={[aLight.calloutText, { color: t.fg }]}>{children}</Text>
     </View>
   );
 }
 
 function SectionHeader({ icon, title, right }: { icon: keyof typeof Ionicons.glyphMap; title: string; right?: React.ReactNode }) {
   return (
-    <View style={a.sectionHeader}>
-      <View style={a.sectionIcon}><Ionicons name={icon} size={18} color="#1F5C3E" /></View>
-      <Text style={a.sectionTitle}>{title}</Text>
+    <View style={aLight.sectionHeader}>
+      <View style={aLight.sectionIcon}><Ionicons name={icon} size={18} color="#1F5C3E" /></View>
+      <Text style={aLight.sectionTitle}>{title}</Text>
       {right}
     </View>
   );
 }
 
 export default function OscaDocumentApplication({ options }: { options: OscaApplicationOptions }) {
+  const dark = useSettings().colorScheme === 'dark';
+  const a = dark ? aDark : aLight;
   const { service, destinationDocument, form } = options;
   const router = useRouter();
   const { user } = useAuth();
@@ -568,7 +571,7 @@ const SHADOW = {
   elevation: 2,
 } as const;
 
-const a = StyleSheet.create({
+const aLight = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#F6F8F2' },
   content: { padding: 16, paddingBottom: 56, gap: 14 },
   pressed: { opacity: 0.85, transform: [{ scale: 0.99 }] },
@@ -638,4 +641,32 @@ const a = StyleSheet.create({
   stars: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 8 },
   starButton: { padding: 4 },
   ratingLabel: { textAlign: 'center', color: '#7E5417', fontWeight: '700', fontSize: 14, marginBottom: 4 },
+});
+
+const aDark = StyleSheet.create({
+  ...aLight,
+  screen: { ...aLight.screen, backgroundColor: '#101713' },
+  card: { ...aLight.card, backgroundColor: '#19251E', borderColor: '#30443A' },
+  feedbackCard: { ...aLight.feedbackCard, backgroundColor: '#19251E', borderColor: '#30443A' },
+  feedbackTitle: { ...aLight.feedbackTitle, color: '#F2F6F2' },
+  feedbackSummary: { ...aLight.feedbackSummary, color: '#B8C8BD' },
+  feedbackComment: { ...aLight.feedbackComment, color: '#E5EEE8' },
+  loadingText: { ...aLight.loadingText, color: '#B8C8BD' },
+  cardTitle: { ...aLight.cardTitle, color: '#F2F6F2' },
+  cardIntro: { ...aLight.cardIntro, color: '#B8C8BD' },
+  sectionTitle: { ...aLight.sectionTitle, color: '#F2F6F2' },
+  fieldLabel: { ...aLight.fieldLabel, color: '#D1DDD5' },
+  input: { ...aLight.input, backgroundColor: '#17231C', borderColor: '#3B5145', color: '#F2F6F2' },
+  choice: { ...aLight.choice, backgroundColor: '#19251E', borderColor: '#30443A' },
+  choiceSelected: { ...aLight.choiceSelected, backgroundColor: '#203D2D', borderColor: '#62A77B' },
+  choiceText: { ...aLight.choiceText, color: '#E5EEE8' },
+  choiceTextSelected: { ...aLight.choiceTextSelected, color: '#A9E0BA' },
+  docRowDone: { ...aLight.docRowDone, backgroundColor: '#1D3024', borderColor: '#3B6548' },
+  docRowPending: { ...aLight.docRowPending, backgroundColor: '#30291B', borderColor: '#745D31' },
+  docLabel: { ...aLight.docLabel, color: '#F2F6F2' },
+  hintText: { ...aLight.hintText, color: '#AABBB0' },
+  sheet: { ...aLight.sheet, backgroundColor: '#17231C' },
+  sheetTitle: { ...aLight.sheetTitle, color: '#F2F6F2' },
+  sheetSub: { ...aLight.sheetSub, color: '#B8C8BD' },
+  ratingLabel: { ...aLight.ratingLabel, color: '#F2C879' },
 });

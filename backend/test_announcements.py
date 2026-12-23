@@ -79,16 +79,16 @@ class AnnouncementTests(unittest.TestCase):
 
     @patch.object(backend, "supabase_rest")
     @patch.object(backend, "require_admin_session", return_value=({"id": 7}, None))
-    def test_publish_creates_an_announcement_without_replacing_existing_ones(self, auth, rest):
+    def test_publish_replaces_the_current_announcement(self, auth, rest):
         rest.return_value = [{"id": "new", "title": "New", "body": "Update"}]
         response = self.client.post("/api/announcements", json={
             "title": " New ", "body": " Update ", "image_url": "data:image/jpeg;base64,abc",
         })
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json["announcement"]["id"], "new")
-        rest.assert_called_once_with("POST", "announcements", payload={
-            "title": "New", "body": "Update", "image_url": "data:image/jpeg;base64,abc",
-            "published": True, "created_by": 7, "active_from": None, "active_until": None,
+        rest.assert_called_once_with("POST", "rpc/replace_announcement", payload={
+            "p_title": "New", "p_body": "Update", "p_image_url": "data:image/jpeg;base64,abc",
+            "p_published": True, "p_created_by": 7,
         }, prefer_return=True)
         self.push_dispatch.assert_called_once_with(rest.return_value[0])
 

@@ -1,10 +1,47 @@
 import React from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Text } from './AppText';
+import { Text, TextInput } from './AppText';
 import { useSettings } from '../context/SettingsContext';
 
 type Detail = { label: string; value?: string | number | null };
+
+export function ServiceFeedbackSheet({ visible, title, rating, comments, saving, error, onRating, onComments, onSubmit, onClose }: {
+  visible: boolean; title: string; rating: number; comments: string; saving: boolean; error?: string;
+  onRating: (value: number) => void; onComments: (value: string) => void; onSubmit: () => void; onClose: () => void;
+}) {
+  const dark = useSettings().colorScheme === 'dark';
+  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Pressable onPress={() => { if (!saving) onClose(); }} style={feedbackStyles.backdrop}>
+        <Pressable onPress={() => {}} style={[feedbackStyles.sheet, dark && feedbackStyles.sheetDark]}>
+          <View style={feedbackStyles.handle} />
+          <View style={feedbackStyles.headingRow}>
+            <View style={feedbackStyles.icon}><Ionicons name="chatbubble-ellipses" size={21} color="#1F5C3E" /></View>
+            <View style={{ flex: 1 }}><Text style={[feedbackStyles.title, dark && feedbackStyles.titleDark]}>Feedback sa {title}</Text><Text style={[feedbackStyles.subtitle, dark && feedbackStyles.subtitleDark]}>Paano ang naging karanasan mo?</Text></View>
+          </View>
+          <View style={feedbackStyles.stars}>{[1, 2, 3, 4, 5].map(value => <Pressable key={value} onPress={() => onRating(value)} accessibilityRole="button" accessibilityState={{ selected: rating === value }} accessibilityLabel={`${value} star rating`} style={feedbackStyles.starButton}><Ionicons name={value <= rating ? 'star' : 'star-outline'} size={34} color={value <= rating ? '#E0A526' : '#B8C8BD'} /></Pressable>)}</View>
+          <Text style={feedbackStyles.ratingLabel}>{['Pumili ng rating', 'Hindi maganda', 'Medyo mahina', 'Okay lang', 'Maganda', 'Napakahusay'][rating]}</Text>
+          <TextInput value={comments} onChangeText={onComments} placeholder="Ikuwento ang iyong experience" placeholderTextColor="#71857A" multiline maxLength={2000} style={[feedbackStyles.input, dark && feedbackStyles.inputDark]} />
+          {!!error && <Text accessibilityRole="alert" style={feedbackStyles.error}>{error}</Text>}
+          <TouchableOpacity disabled={saving || !rating || !comments.trim()} onPress={onSubmit} style={[feedbackStyles.submit, (saving || !rating || !comments.trim()) && { opacity: 0.5 }]}><Text style={feedbackStyles.submitText}>{saving ? 'Sine-submit...' : 'I-submit ang feedback'}</Text></TouchableOpacity>
+          <TouchableOpacity disabled={saving} onPress={onClose} style={[feedbackStyles.close, dark && feedbackStyles.closeDark]}><Text style={feedbackStyles.closeText}>Sarado</Text></TouchableOpacity>
+        </Pressable>
+      </Pressable>
+    </KeyboardAvoidingView>
+  </Modal>;
+}
+
+const feedbackStyles = StyleSheet.create({
+  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(12,24,17,0.56)' },
+  sheet: { width: '100%', maxWidth: 600, alignSelf: 'center', backgroundColor: '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 10, paddingBottom: 26, gap: 10 },
+  sheetDark: { backgroundColor: '#17231C' }, handle: { alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: '#D5DFD8', marginBottom: 5 },
+  headingRow: { flexDirection: 'row', alignItems: 'center', gap: 12 }, icon: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#E8F3EC', alignItems: 'center', justifyContent: 'center' },
+  title: { color: '#132018', fontSize: 19, fontWeight: '800', lineHeight: 25 }, titleDark: { color: '#F2F6F2' }, subtitle: { color: '#4F6558', fontSize: 14, marginTop: 2 }, subtitleDark: { color: '#B8C8BD' },
+  stars: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginTop: 6 }, starButton: { padding: 3 }, ratingLabel: { textAlign: 'center', color: '#D98173', fontWeight: '700', fontSize: 14, marginBottom: 3 },
+  input: { minHeight: 110, borderWidth: 1.5, borderColor: '#1F3B2B', borderRadius: 16, padding: 14, textAlignVertical: 'top', color: '#17261E', backgroundColor: '#17231C' }, inputDark: { color: '#F2F6F2', borderColor: '#3B5145', backgroundColor: '#101713' },
+  error: { color: '#B3432E', fontSize: 13 }, submit: { minHeight: 52, borderRadius: 16, backgroundColor: '#1F5C3E', justifyContent: 'center', paddingHorizontal: 16 }, submitText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' }, close: { minHeight: 50, borderRadius: 16, backgroundColor: '#274534', justifyContent: 'center', paddingHorizontal: 16 }, closeDark: { backgroundColor: '#20382A' }, closeText: { color: '#85D6A6', fontSize: 16, fontWeight: '700' },
+});
 
 export function ServiceHero({
   title, description, onBack,

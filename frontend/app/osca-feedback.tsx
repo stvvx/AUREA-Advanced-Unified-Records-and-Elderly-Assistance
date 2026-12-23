@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,6 +7,7 @@ import { Text } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
+import { useSettings } from '../context/SettingsContext';
 
 type Feedback = {
   id: string | number;
@@ -58,9 +59,9 @@ function seniorName(entry: Feedback) {
   return [relation?.first_name, relation?.last_name].filter(Boolean).join(' ') || relation?.email || `Senior #${entry.user_id}`;
 }
 
-function formatDate(value: string) {
+function formatDate(value: string, language: 'english' | 'filipino' = 'english') {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('en-PH', {
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(language === 'filipino' ? 'fil-PH' : 'en-PH', {
     timeZone: 'Asia/Manila', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit',
   });
 }
@@ -100,6 +101,9 @@ function sentimentStyle(sentiment: Sentiment) {
 
 export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnly?: boolean }) {
   const { user } = useAuth();
+  const { colorScheme, language } = useSettings();
+  const dark = colorScheme === 'dark';
+  const medicalFeedback = medicalOnly || ['med admin', 'health center'].includes(String(user?.role || '').trim().toLowerCase());
   const [feedback, setFeedback] = useState<Feedback[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -116,7 +120,7 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    fetch(`${API_BASE_URL}${medicalOnly ? '/api/med/feedback' : '/api/osca/feedback'}`, {
+    fetch(`${API_BASE_URL}${medicalFeedback ? '/api/med/feedback' : '/api/osca/feedback'}`, {
       headers: { Authorization: `Bearer ${user.token}` }, signal: controller.signal,
     })
       .then(async (response) => {
@@ -130,7 +134,7 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [user?.token, refresh, medicalOnly]));
+  }, [user?.token, refresh, medicalFeedback]));
 
   const serviceFilters = useMemo(() => [...new Set(feedback.map((item) => item.service_key))], [feedback]);
   const visibleFeedback = useMemo(
@@ -142,32 +146,32 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
     : '—';
 
   return (
-    <SafeAreaView style={s.screen}>
+    <SafeAreaView style={[s.screen, dark && { backgroundColor: '#101713' }]}>
       <View style={s.main}>
         <View style={s.topbar}>
-          <View style={s.headingIcon}><Ionicons name={medicalOnly ? 'medkit-outline' : 'chatbox-ellipses-outline'} size={21} color="#F6D17A" /></View>
+          <View style={s.headingIcon}><Ionicons name={medicalFeedback ? 'medkit-outline' : 'chatbox-ellipses-outline'} size={21} color="#F6D17A" /></View>
           <View style={s.headingText}>
-            <Text style={s.eyebrow}>{medicalOnly ? 'MEDICAL SERVICES' : 'OSCA SERVICES'}</Text>
-            <Text style={s.title}>{medicalOnly ? 'Check-up feedback' : 'Senior feedback'}</Text>
-            <Text style={s.subtitle}>{medicalOnly ? 'Resident feedback para sa check-up appointments' : 'Feedback mula sa mga application at serbisyo'}</Text>
+            <Text style={s.eyebrow}>{medicalFeedback ? 'MEDICAL SERVICES' : 'OSCA SERVICES'}</Text>
+            <Text style={s.title}>Feedback</Text>
+            <Text style={s.subtitle}>{medicalFeedback ? 'Resident feedback para sa check-up appointments' : 'Feedback mula sa mga application at serbisyo'}</Text>
           </View>
           <Pressable onPress={() => setRefresh((value) => value + 1)} style={s.iconButton} accessibilityRole="button" accessibilityLabel="Refresh feedback">
             <Ionicons name="refresh" size={20} color="#FFFFFF" />
           </Pressable>
         </View>
 
-        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.metrics}>
-            <View style={s.metricCard}><Text style={s.metricValue}>{feedback.length}</Text><Text style={s.metricLabel}>Feedback entries</Text></View>
-            <View style={s.metricCard}><Text style={s.metricValue}>{averageRating}<Text style={s.metricSuffix}> / 5</Text></Text><Text style={s.metricLabel}>Average rating</Text></View>
+            <View style={[s.metricCard, dark && s.darkCard]}><Text style={s.metricValue}>{feedback.length}</Text><Text style={s.metricLabel}>Feedback entries</Text></View>
+            <View style={[s.metricCard, dark && s.darkCard]}><Text style={s.metricValue}>{averageRating}<Text style={s.metricSuffix}> / 5</Text></Text><Text style={s.metricLabel}>Average rating</Text></View>
           </View>
 
-          {!medicalOnly && <View style={s.filterPanel}>
+          {!medicalFeedback && <View style={s.filterPanel}>
             <Text style={s.filterTitle}>Filter by service</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filters}>
               {[{ key: 'all', label: 'All services' }, ...serviceFilters.map((key) => ({ key, label: serviceNames[key] || key }))].map((item) => (
-                <Pressable key={item.key} onPress={() => setFilter(item.key)} style={[s.filterChip, s.filterChipWithIcon, filter === item.key && s.filterChipActive]} accessibilityRole="button" accessibilityState={{ selected: filter === item.key }}>
-                  <Ionicons name={serviceIcons[item.key] || 'apps-outline'} size={16} color={filter === item.key ? '#FFFFFF' : '#1F5C3E'} />
+                <Pressable key={item.key} onPress={() => setFilter(item.key)} style={[s.filterChip, dark && s.darkFilterChip, s.filterChipWithIcon, filter === item.key && s.filterChipActive]} accessibilityRole="button" accessibilityState={{ selected: filter === item.key }}>
+                  <Ionicons name={serviceIcons[item.key] || 'apps-outline'} size={16} color={filter === item.key ? '#FFFFFF' : dark ? '#8BD3A6' : '#1F5C3E'} />
                   <Text style={[s.filterText, filter === item.key && s.filterTextActive]}>{item.label}</Text>
                 </Pressable>
               ))}
@@ -177,13 +181,13 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
           {loading ? (
             <CenteredLoading message="Kinukuha ang feedback…" />
           ) : error ? (
-            <View style={s.stateCard}><Ionicons name="alert-circle-outline" size={24} color="#B3432E" /><Text style={s.stateText}>{error}</Text></View>
+            <View style={[s.stateCard, dark && s.darkCard]}><Ionicons name="alert-circle-outline" size={24} color="#B3432E" /><Text style={s.stateText}>{error}</Text></View>
           ) : visibleFeedback.length === 0 ? (
-            <View style={s.stateCard}><Ionicons name="chatbubble-ellipses-outline" size={30} color="#71857A" /><Text style={s.emptyTitle}>Wala pang feedback</Text><Text style={s.stateText}>Lalabas dito ang feedback ng mga senior kapag naisumite nila ito pagkatapos gumamit ng serbisyo.</Text></View>
+            <View style={[s.stateCard, dark && s.darkCard]}><Ionicons name="chatbubble-ellipses-outline" size={30} color="#71857A" /><Text style={s.emptyTitle}>Wala pang feedback</Text><Text style={s.stateText}>Lalabas dito ang feedback ng mga senior kapag naisumite nila ito pagkatapos gumamit ng serbisyo.</Text></View>
           ) : (
             <View style={s.list}>
               {visibleFeedback.map((item) => (
-                <View key={String(item.id)} style={s.feedbackCard}>
+                <View key={String(item.id)} style={[s.feedbackCard, dark && s.darkCard]}>
                   {(() => {
                     const sentiment = analyzeSentiment(item);
                     const tone = sentimentStyle(sentiment);
@@ -212,7 +216,7 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
                   </View>
                   <Text style={s.comment}>{item.comments}</Text>
                   <View style={s.cardFooter}>
-                    <Text style={s.date}>{formatDate(item.created_at)}</Text>
+                    <Text style={s.date}>{formatDate(item.created_at, language)}</Text>
                     {!!item.service_record_id && <Text style={s.reference} numberOfLines={1}>Ref: {item.service_record_id}</Text>}
                   </View>
                   <Pressable onPress={() => setSelectedFeedback(item)} style={s.detailsButton} accessibilityRole="button" accessibilityLabel={`View feedback details from ${seniorName(item)}`}>
@@ -233,7 +237,7 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
           const rating = Math.max(0, Math.min(5, Math.round(Number(selectedFeedback.rating) || 0)));
           return <View style={s.modalBackdrop}>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setSelectedFeedback(null)} accessibilityRole="button" accessibilityLabel="Close report details" />
-            <View style={s.detailModal}>
+            <View style={[s.detailModal, dark && s.darkModal]}>
               <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.detailContent}>
                 <View style={s.detailHeader}>
                   <Text style={s.detailTitle}>Report details</Text>
@@ -258,15 +262,15 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
                 <Text style={s.detailRating}>{'★'.repeat(rating)}{'☆'.repeat(5 - rating)} · {Number(selectedFeedback.rating) || 0}/5</Text>
                 <Text style={s.detailComment}>{selectedFeedback.comments || 'No comment provided.'}</Text>
                 <View style={s.detailRows}>
-                <View style={s.detailRow}><Ionicons name="person-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Senior: {seniorName(selectedFeedback)}</Text></View>
-                  <View style={s.detailRow}><Ionicons name="apps-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Service: {selectedFeedback.service_key}</Text></View>
-                  {!!selectedFeedback.service_record_id && <View style={s.detailRow}><Ionicons name="document-text-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Record: {selectedFeedback.service_record_id}</Text></View>}
+                  <View style={[s.detailRow, dark && s.darkDetailRow]}><Ionicons name="person-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Senior: {seniorName(selectedFeedback)}</Text></View>
+                  <View style={[s.detailRow, dark && s.darkDetailRow]}><Ionicons name="apps-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Service: {selectedFeedback.service_key}</Text></View>
+                  {!!selectedFeedback.service_record_id && <View style={[s.detailRow, dark && s.darkDetailRow]}><Ionicons name="document-text-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Record: {selectedFeedback.service_record_id}</Text></View>}
                 {!!selectedFeedback.appointment && <>
-                  <View style={s.detailRow}><Ionicons name="medkit-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Appointment: {selectedFeedback.appointment.name || seniorName(selectedFeedback)} · {selectedFeedback.appointment.status}</Text></View>
-                  <View style={s.detailRow}><Ionicons name="business-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Health center: {selectedFeedback.appointment.center}</Text></View>
-                  {!!selectedFeedback.appointment.scheduled_at && <View style={s.detailRow}><Ionicons name="calendar-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Scheduled {formatDate(selectedFeedback.appointment.scheduled_at)}</Text></View>}
+                  <View style={[s.detailRow, dark && s.darkDetailRow]}><Ionicons name="medkit-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Appointment: {selectedFeedback.appointment.name || seniorName(selectedFeedback)} · {selectedFeedback.appointment.status}</Text></View>
+                  <View style={[s.detailRow, dark && s.darkDetailRow]}><Ionicons name="business-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Health center: {selectedFeedback.appointment.center}</Text></View>
+                  {!!selectedFeedback.appointment.scheduled_at && <View style={[s.detailRow, dark && s.darkDetailRow]}><Ionicons name="calendar-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Scheduled {formatDate(selectedFeedback.appointment.scheduled_at, language)}</Text></View>}
                 </>}
-                  <View style={s.detailRow}><Ionicons name="time-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Submitted {formatDate(selectedFeedback.created_at)}</Text></View>
+                  <View style={[s.detailRow, dark && s.darkDetailRow]}><Ionicons name="time-outline" size={17} color="#71857A" /><Text style={s.detailRowText}>Submitted {formatDate(selectedFeedback.created_at, language)}</Text></View>
                 </View>
               </ScrollView>
             </View>
@@ -290,6 +294,9 @@ const s = StyleSheet.create({
   content: { width: '100%', maxWidth: 1480, alignSelf: 'center', padding: 22, gap: 16 },
   metrics: { flexDirection: 'row', gap: 12 },
   metricCard: { flex: 1, minHeight: 112, justifyContent: 'center', paddingHorizontal: 20, backgroundColor: '#FFFFFF', borderRadius: 18, borderWidth: 1, borderColor: '#E1E9DD' },
+  darkCard: { backgroundColor: '#19231D', borderColor: '#33483A' },
+  darkDetailRow: { backgroundColor: '#243229' },
+  darkFilterChip: { backgroundColor: '#19231D', borderColor: '#33483A' },
   metricValue: { color: '#132018', fontSize: 28, fontWeight: '800' },
   metricSuffix: { color: '#71857A', fontSize: 15 },
   metricLabel: { color: '#5B6E62', fontSize: 12, marginTop: 4, fontWeight: '600' },
@@ -322,6 +329,7 @@ const s = StyleSheet.create({
   detailsButtonText: { color: '#1F5C3E', fontSize: 12, fontWeight: '700' },
   modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.45)' },
   detailModal: { width: '100%', maxWidth: 700, maxHeight: '90%', borderRadius: 26, padding: 24, backgroundColor: '#FFFFFF', overflow: 'hidden' },
+  darkModal: { backgroundColor: '#19231D' },
   detailContent: { gap: 14 },
   detailHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   detailTitle: { color: '#132018', fontSize: 22, fontWeight: '800' },

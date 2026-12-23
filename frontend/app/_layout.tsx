@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Appearance, LogBox, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { AppState, Appearance, LogBox, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Stack, useGlobalSearchParams, usePathname, useRouter } from 'expo-router';
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
@@ -22,6 +22,8 @@ import { DARK_SURFACES } from '../lib/appTheme';
 import { Text } from '../components/AppText';
 import AdminSidebar from '../components/AdminSidebar';
 import { preloadBlenderElder3D } from '../components/assistant/BlenderElder3D';
+import { API_BASE_URL } from '../services/loloApi';
+import { OfflineStatusProvider } from '../context/OfflineStatusContext';
 
 void SplashScreen.preventAutoHideAsync().catch((error: unknown) => {
   console.error('[APP] Could not keep the splash screen visible:', error);
@@ -123,8 +125,45 @@ function AppNavigator() {
   const { section: managementSection } = useGlobalSearchParams<{ section?: string }>();
   const role = user?.role?.trim().toLowerCase();
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const [offline, setOffline] = useState(false);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  useEffect(() => {
+    let active = true;
+    let checking = false;
+    const check = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        try {
+          await fetch(API_BASE_URL, { method: 'HEAD', signal: controller.signal, cache: 'no-store' });
+          if (active) setOffline(false);
+        } finally { clearTimeout(timeout); }
+      } catch { if (active) setOffline(true); }
+      finally { checking = false; }
+    };
+    const onlineListener = () => { void check(); };
+    const offlineListener = () => { if (active) setOffline(true); };
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      setOffline(!window.navigator.onLine);
+      window.addEventListener('online', onlineListener);
+      window.addEventListener('offline', offlineListener);
+    }
+    void check();
+    const timer = setInterval(() => { void check(); }, 15000);
+    const appState = AppState.addEventListener('change', state => { if (state === 'active') void check(); });
+    return () => {
+      active = false;
+      clearInterval(timer);
+      appState.remove();
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.removeEventListener('online', onlineListener);
+        window.removeEventListener('offline', offlineListener);
+      }
+    };
+  }, []);
   useEffect(() => {
     if (Platform.OS === 'web') return;
 
@@ -196,11 +235,12 @@ function AppNavigator() {
     '/osca-emergency': 'emergency',
     '/admin-checkup-appointments': 'checkups',
     '/admin-checkup-records': 'checkup-records',
-    '/admin-checkup-feedback': 'checkup-feedback',
+    '/admin-checkup-feedback': 'feedback',
     '/admin-records': 'services',
     '/admin-service-delivery': 'service-delivery',
     '/admin-blockchain': 'blockchain',
     '/admin-community-reports': 'community-reports',
+    '/admin-issues': 'reports',
     '/osca-movie-center': 'cinema',
     '/admin-movie-center': 'cinema',
     '/admin-benefits': 'birthday',
@@ -222,6 +262,7 @@ function AppNavigator() {
       : activeRoute?.replace(/[-_]/g, ' ');
   return (
     <ThemeProvider value={colorScheme === 'dark' ? appDarkTheme : DefaultTheme}>
+      <OfflineStatusProvider value={offline}>
       <View style={{
         flex: 1,
         flexDirection: 'row',
@@ -293,6 +334,7 @@ function AppNavigator() {
             <Stack.Screen name="admin-service-delivery" options={{ headerShown: false }} />
             <Stack.Screen name="admin-blockchain" options={{ headerShown: false }} />
             <Stack.Screen name="admin-community-reports" options={{ headerShown: false }} />
+            <Stack.Screen name="admin-issues" options={{ headerShown: false }} />
             <Stack.Screen name="admin-benefits" options={{ headerShown: false }} />
             <Stack.Screen name="admin-movie-center" options={{ headerShown: false }} />
             <Stack.Screen name="admin-announcements" options={{ headerShown: false }} />
@@ -329,6 +371,7 @@ function AppNavigator() {
         )}
         <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
       </View>
+      </OfflineStatusProvider>
     </ThemeProvider>
   );
 }

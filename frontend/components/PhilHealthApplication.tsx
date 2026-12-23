@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { oscaDocumentRequest, type OscaDocumentApplication, type OscaDocumentRequirements } from '../services/oscaDocumentApi';
 import { API_BASE_URL } from '../services/loloApi';
 import { PhysicalIdButton, usePhysicalIdStyles } from './PhysicalIdControls';
-import { ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
+import { ServiceFeedbackSheet, ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
 
 /* ───────────────────────── Types & data ───────────────────────── */
 
@@ -164,6 +164,7 @@ export default function PhilHealthApplication() {
   const [feedbackRating, setFeedbackRating] = useState(0);
   const [feedbackComments, setFeedbackComments] = useState('');
   const [feedbackSaving, setFeedbackSaving] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   useFocusEffect(useCallback(() => {
     if (!token) return;
@@ -227,6 +228,7 @@ export default function PhilHealthApplication() {
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.message || 'Hindi na-save ang feedback.');
       setChecklist(current => (current ? { ...current, feedback: data.feedback } : current));
+      setFeedbackOpen(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Hindi na-save ang feedback.');
     } finally {
@@ -385,21 +387,14 @@ export default function PhilHealthApplication() {
                 </>
               ) : (
                 <>
-                  <Text style={t.sectionHint}>Na-endorse na ang PhilHealth application mo. I-rate ang serbisyo at mag-iwan ng maikling feedback.</Text>
-                  <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 4 }}>
-                    {[1, 2, 3, 4, 5].map(value => (
-                      <Pressable key={value} accessibilityRole="radio" accessibilityLabel={`${value} out of 5 stars`} accessibilityState={{ selected: feedbackRating === value }} onPress={() => setFeedbackRating(value)} style={t.starBtn}>
-                        <Text style={[t.star, { color: value <= feedbackRating ? C.gold : '#B9C4BD' }]}>{value <= feedbackRating ? '★' : '☆'}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                  <Field label="Ikuwento ang experience mo" accessibilityLabel="Feedback tungkol sa PhilHealth service" multiline value={feedbackComments} onChangeText={setFeedbackComments} maxLength={2000} />
-                  <PhysicalIdButton label={feedbackSaving ? 'Sine-submit…' : 'I-submit ang feedback'} disabled={!feedbackRating || !feedbackComments.trim() || feedbackSaving} onPress={() => void submitFeedback()} />
+                  <Text style={t.sectionHint}>Na-endorse na ang PhilHealth application mo.</Text>
+                  <PhysicalIdButton label="Give feedback" onPress={() => setFeedbackOpen(true)} />
                 </>
               )}
             </View>
           </View>
         )}
+        <ServiceFeedbackSheet visible={feedbackOpen} title="PhilHealth" rating={feedbackRating} comments={feedbackComments} saving={feedbackSaving} onRating={setFeedbackRating} onComments={setFeedbackComments} onClose={() => setFeedbackOpen(false)} onSubmit={() => void submitFeedback()} />
 
         {showFormArea && (
           <>

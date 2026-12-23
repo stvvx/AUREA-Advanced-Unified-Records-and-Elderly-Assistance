@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
 import {
   fetchChatMessages,
   fetchChatContacts,
@@ -30,7 +31,7 @@ import {
   type ChatThread,
 } from '../services/chatApi';
 
-const C = {
+const LIGHT_COLORS = {
   bg: '#F4F7F4',
   card: '#FFFFFF',
   ink: '#122018',
@@ -48,6 +49,12 @@ const C = {
   userBubble: '#1F5C3E',
   adminBubble: '#FFFFFF',
   danger: '#B3432E',
+};
+const DARK_COLORS: typeof LIGHT_COLORS = {
+  bg: '#101713', card: '#19231D', ink: '#E7F0E9', inkSoft: '#B7C9BC', inkFaint: '#91A697',
+  primary: '#67B987', primaryDark: '#D4E5D8', primaryMid: '#86CBA1', primarySoft: '#24372B',
+  gold: '#C4892E', goldDark: '#F1CB7E', goldSoft: '#382F1C', white: '#FFFFFF', line: '#33483A',
+  userBubble: '#286947', adminBubble: '#243229', danger: '#F09A84',
 };
 
 const sp = (n: number) => n * 4;
@@ -131,6 +138,10 @@ function shouldShowTimeDivider(current?: string, previous?: string): boolean {
 }
 
 export default function ChatScreen() {
+  const { colorScheme } = useSettings();
+  const dark = colorScheme === 'dark';
+  const palette = dark ? DARK_COLORS : LIGHT_COLORS;
+  const s = React.useMemo(() => createStyles(palette), [palette]);
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -350,7 +361,7 @@ export default function ChatScreen() {
             <Ionicons
               name={item.senderRole !== 'user' ? 'shield-checkmark' : 'person'}
               size={14}
-              color={item.senderRole !== 'user' ? C.goldDark : C.primaryDark}
+              color={item.senderRole !== 'user' ? palette.goldDark : palette.primaryDark}
             />
           </View>
         )}
@@ -388,7 +399,7 @@ export default function ChatScreen() {
   if (isAdmin && !selectedUser) {
     return (
       <SafeAreaView style={s.safe} edges={['top']}>
-        <StatusBar barStyle="dark-content" />
+        <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
 
         {/* Top Header */}
         <View style={s.header}>
@@ -397,7 +408,7 @@ export default function ChatScreen() {
             onPress={() => router.back()}
             activeOpacity={0.7}
           >
-            <Ionicons name="arrow-back" size={22} color={C.primaryDark} />
+            <Ionicons name="arrow-back" size={22} color={palette.primaryDark} />
           </TouchableOpacity>
 
           <View style={{ flex: 1, marginLeft: 10 }}>
@@ -410,23 +421,23 @@ export default function ChatScreen() {
             onPress={loadThreads}
             activeOpacity={0.7}
           >
-            <Ionicons name="refresh-outline" size={20} color={C.primaryDark} />
+            <Ionicons name="refresh-outline" size={20} color={palette.primaryDark} />
           </TouchableOpacity>
         </View>
 
         {/* Search Bar */}
         <View style={s.searchWrap}>
-          <Ionicons name="search" size={18} color={C.inkFaint} />
+          <Ionicons name="search" size={18} color={palette.inkFaint} />
           <TextInput
             style={s.searchInput}
             placeholder="Search by name, contact, or inquiry..."
-            placeholderTextColor={C.inkFaint}
+            placeholderTextColor={palette.inkFaint}
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
           {searchQuery.length > 0 && (
             <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <Ionicons name="close-circle" size={16} color={C.inkFaint} />
+              <Ionicons name="close-circle" size={16} color={palette.inkFaint} />
             </TouchableOpacity>
           )}
         </View>
@@ -439,15 +450,15 @@ export default function ChatScreen() {
         {/* Thread List */}
         {loadingThreads ? (
           <View style={s.centerBox}>
-            <ActivityIndicator size="large" color={C.primary} />
+            <ActivityIndicator size="large" color={palette.primary} />
             <Text style={s.loadingText}>Loading conversations...</Text>
           </View>
         ) : searchQuery.trim() && loadingContacts ? (
-          <View style={s.centerBox}><ActivityIndicator size="large" color={C.primary} /><Text style={s.loadingText}>Searching the senior directory...</Text></View>
+          <View style={s.centerBox}><ActivityIndicator size="large" color={palette.primary} /><Text style={s.loadingText}>Searching the senior directory...</Text></View>
         ) : threadError && threads.length === 0 ? null : filteredThreads.length === 0 ? (
           <View style={s.emptyBox}>
             <View style={s.emptyIconCircle}>
-              <Ionicons name={searchQuery.trim() ? 'search-outline' : 'chatbubbles-outline'} size={40} color={C.primaryMid} />
+              <Ionicons name={searchQuery.trim() ? 'search-outline' : 'chatbubbles-outline'} size={40} color={palette.primaryMid} />
             </View>
             <Text style={s.emptyTitle}>{searchQuery.trim() ? 'No seniors found' : 'No Active Inquiries'}</Text>
             <Text style={s.emptySubtitle}>
@@ -468,7 +479,7 @@ export default function ChatScreen() {
                     <Image source={{ uri: thread.avatarUrl }} style={s.threadAvatar} />
                   ) : (
                     <View style={s.threadAvatarFallback}>
-                      <Ionicons name="person" size={22} color={C.primaryDark} />
+                      <Ionicons name="person" size={22} color={palette.primaryDark} />
                     </View>
                   )}
                   {thread.unreadCount > 0 && <View style={s.unreadDot} />}
@@ -505,7 +516,7 @@ export default function ChatScreen() {
   // ── Conversation Screen (Senior Citizen OR Admin viewing a specific Senior) ──
   return (
     <SafeAreaView style={s.safe} edges={['top']}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
 
       {/* Header + Banner wrapped together and measured, so the
           KeyboardAvoidingView offset below always matches the actual
@@ -524,7 +535,7 @@ export default function ChatScreen() {
             }}
             activeOpacity={0.7}
           >
-            <Ionicons name="arrow-back" size={22} color={C.primaryDark} />
+            <Ionicons name="arrow-back" size={22} color={palette.primaryDark} />
           </TouchableOpacity>
 
           <View style={s.headerAvatarWrap}>
@@ -533,12 +544,12 @@ export default function ChatScreen() {
                 <Image source={{ uri: selectedUser.avatarUrl }} style={s.headerAvatar} />
               ) : (
                 <View style={s.headerAvatarFallback}>
-                  <Ionicons name="person" size={18} color={C.primaryDark} />
+                  <Ionicons name="person" size={18} color={palette.primaryDark} />
                 </View>
               )
             ) : (
-              <View style={[s.headerAvatarFallback, { backgroundColor: C.primarySoft }]}>
-                <Ionicons name="business" size={18} color={C.primaryDark} />
+              <View style={[s.headerAvatarFallback, { backgroundColor: palette.primarySoft }]}>
+                <Ionicons name="business" size={18} color={palette.primaryDark} />
               </View>
             )}
           </View>
@@ -560,14 +571,14 @@ export default function ChatScreen() {
             onPress={loadMessages}
             activeOpacity={0.7}
           >
-            <Ionicons name="refresh-outline" size={20} color={C.primaryDark} />
+            <Ionicons name="refresh-outline" size={20} color={palette.primaryDark} />
           </TouchableOpacity>
         </View>
 
         {/* Senior Informative Banner */}
         {!isAdmin && (
           <View style={s.infoBanner}>
-            <Ionicons name="shield-checkmark" size={16} color={C.primaryDark} />
+          <Ionicons name="shield-checkmark" size={16} color={palette.primaryDark} />
             <Text style={s.infoBannerText}>
               Opisyal na tulong mula sa Office of Senior Citizens Affairs (OSCA) Pateros.
             </Text>
@@ -594,13 +605,13 @@ export default function ChatScreen() {
       >
         {loadingMessages ? (
           <View style={s.centerBox}>
-            <ActivityIndicator size="large" color={C.primary} />
+            <ActivityIndicator size="large" color={palette.primary} />
             <Text style={s.loadingText}>Loading conversation...</Text>
           </View>
         ) : messages.length === 0 ? (
           <View style={s.emptyBox}>
             <View style={s.emptyIconCircle}>
-              <Ionicons name="chatbubbles-outline" size={44} color={C.primaryMid} />
+              <Ionicons name="chatbubbles-outline" size={44} color={palette.primaryMid} />
             </View>
             <Text style={s.emptyTitle}>
               {isAdmin ? 'No Messages Yet' : 'Magandang Araw po!'}
@@ -638,7 +649,7 @@ export default function ChatScreen() {
               activeOpacity={0.8}
             >
               <Text style={s.quickPromptHeader}>Pumili ng katanungan</Text>
-              <Ionicons name="chevron-down" size={18} color={C.primary} />
+              <Ionicons name="chevron-down" size={18} color={palette.primary} />
             </TouchableOpacity>
           </View>
         )}
@@ -650,7 +661,7 @@ export default function ChatScreen() {
               <View style={s.quickPromptMenuHeader}>
                 <Text style={s.quickPromptMenuTitle}>Pumili ng katanungan</Text>
                 <TouchableOpacity onPress={() => setQuickPromptOpen(false)} accessibilityRole="button" accessibilityLabel="Close questions" style={s.quickPromptClose}>
-                  <Ionicons name="close" size={19} color={C.inkSoft} />
+                  <Ionicons name="close" size={19} color={palette.inkSoft} />
                 </TouchableOpacity>
               </View>
               {QUICK_PROMPTS.map((prompt, idx) => (
@@ -660,7 +671,7 @@ export default function ChatScreen() {
                   onPress={() => { setQuickPromptOpen(false); void handleSend(prompt); }}
                   activeOpacity={0.8}
                 >
-                  <Ionicons name="help-circle-outline" size={18} color={C.primary} />
+                  <Ionicons name="help-circle-outline" size={18} color={palette.primary} />
                   <Text style={s.quickPromptOptionText}>{prompt}</Text>
                 </TouchableOpacity>
               ))}
@@ -673,7 +684,7 @@ export default function ChatScreen() {
           <TextInput
             style={s.input}
             placeholder={isAdmin ? 'Type your response as OSCA Admin...' : 'Sumulat ng mensahe sa OSCA...'}
-            placeholderTextColor={C.inkFaint}
+            placeholderTextColor={palette.inkFaint}
             value={inputText}
             onChangeText={setInputText}
             onFocus={() => {
@@ -693,9 +704,9 @@ export default function ChatScreen() {
             activeOpacity={0.85}
           >
             {sending ? (
-              <ActivityIndicator size="small" color={C.white} />
+              <ActivityIndicator size="small" color={palette.white} />
             ) : (
-              <Ionicons name="send" size={18} color={C.white} />
+              <Ionicons name="send" size={18} color={palette.white} />
             )}
           </TouchableOpacity>
         </View>
@@ -705,7 +716,8 @@ export default function ChatScreen() {
   );
 }
 
-const s = StyleSheet.create({
+function createStyles(C: typeof LIGHT_COLORS) {
+return StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: C.bg,
@@ -1146,3 +1158,4 @@ const s = StyleSheet.create({
     backgroundColor: '#9DB3A6',
   },
 });
+}

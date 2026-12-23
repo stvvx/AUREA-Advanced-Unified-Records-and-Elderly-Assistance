@@ -1,4 +1,5 @@
 import { useSettings } from '../../context/SettingsContext';
+import { useOfflineStatus } from '../../context/OfflineStatusContext';
 import { DARK_SURFACES } from '../../lib/appTheme';
 import React from 'react';
 import {
@@ -28,6 +29,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../lib/localization';
 import { getProfileCompletion } from '../../lib/profileCompletion';
 import { getUser } from '../../lib/authApi';
+import { maskBadWords } from '../../lib/textModeration';
 import Toast from '../../components/Toast';
 import { BENEFIT_ITEMS, type BenefitDefinition } from '../../data/benefits';
 import { emergencyBenefit } from '../../data/benefits/emergency';
@@ -207,6 +209,7 @@ function SectionHeader({
 export default function DashboardScreen() {
   const { C, s, dark } = useScreenTheme();
   const t = useTranslation();
+  const offline = useOfflineStatus();
   const router = useRouter();
   const { user, logout } = useAuth();
   const { width } = useWindowDimensions();
@@ -253,24 +256,27 @@ export default function DashboardScreen() {
   const [announcementsData, setAnnouncementsData] = React.useState<Announcement[]>([]);
   const [refreshingAnnouncements, setRefreshingAnnouncements] = React.useState(false);
   const [reviewOpen, setReviewOpen] = React.useState(false);
-  const [reviewRating, setReviewRating] = React.useState(0);
-  const [reviewComments, setReviewComments] = React.useState('');
+  const [reportSuccessOpen, setReportSuccessOpen] = React.useState(false);
+  const [reportSubject, setReportSubject] = React.useState('');
+  const [reportDescription, setReportDescription] = React.useState('');
   const [reviewSaving, setReviewSaving] = React.useState(false);
   const [dashboardProfile, setDashboardProfile] = React.useState<any>(null);
   const announcementsRequest = React.useRef<AbortController | null>(null);
   const announcementsScreenFocused = React.useRef(false);
+  const dashboardUserId = user?.id;
+  const dashboardToken = user?.token;
   const displayedUnreadChatCount = user?.id ? unreadChatCount : 0;
   useFocusEffect(React.useCallback(() => {
     let active = true;
-    if (!user?.id || !user.token) {
+    if (!dashboardUserId || !dashboardToken) {
       setDashboardProfile(null);
       return () => { active = false; };
     }
-    void getUser(user.id, user.token)
+    void getUser(dashboardUserId, dashboardToken)
       .then(({ user: profile }) => { if (active) setDashboardProfile(profile); })
       .catch(() => { if (active) setDashboardProfile(null); });
     return () => { active = false; };
-  }, [user?.id, user?.token]));
+  }, [dashboardUserId, dashboardToken]));
 
   const missingProfileFields = React.useMemo(() => {
     if (!user) return [];
@@ -395,25 +401,27 @@ export default function DashboardScreen() {
   }, [refreshAnnouncements]));
 
   const submitReview = async () => {
-    if (!user?.token || reviewRating === 0 || !reviewComments.trim()) {
-      showToast('Choose a star rating and add a comment.', 'error');
+    const subject = maskBadWords(reportSubject.trim());
+    const description = maskBadWords(reportDescription.trim());
+    if (!user?.token || subject.length < 3 || !description) {
+      showToast('Enter a report subject and description.', 'error');
       return;
     }
     setReviewSaving(true);
     try {
-      const response = await fetch(`${apiBase()}/api/feedback`, {
+      const response = await fetch(`${apiBase()}/api/issues`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
-        body: JSON.stringify({ rating: reviewRating, comments: reviewComments.trim() }),
+        body: JSON.stringify({ subject, description, category: 'general' }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.message || 'Could not submit your review.');
+      if (!response.ok) throw new Error(data.message || 'Could not submit your report.');
       setReviewOpen(false);
-      setReviewRating(0);
-      setReviewComments('');
-      showToast('Thank you for reviewing AUREA.');
+      setReportSubject('');
+      setReportDescription('');
+      setReportSuccessOpen(true);
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Could not submit your review.', 'error');
+      showToast(error instanceof Error ? error.message : 'Could not submit your report.', 'error');
     } finally {
       setReviewSaving(false);
     }
@@ -656,10 +664,10 @@ export default function DashboardScreen() {
                         }}
                         activeOpacity={0.8}
                         accessibilityRole="button"
-                        accessibilityLabel="Review AUREA"
+                        accessibilityLabel="Report"
                       >
-                        <Ionicons name="star-outline" size={18} color={C.goldDark} />
-                        <Text style={s.headerMenuText}>Review AUREA</Text>
+                        <Ionicons name="flag-outline" size={18} color={C.goldDark} />
+                        <Text style={s.headerMenuText}>Report</Text>
                       </TouchableOpacity>
                       <View style={s.headerMenuDivider} />
                     </>
@@ -738,6 +746,10 @@ export default function DashboardScreen() {
 
           {/* ── Search ── */}
           <View style={s.searchWrap}>
+            {offline && <View accessibilityRole="alert" style={s.offlineNotice}>
+              <Ionicons name="cloud-offline-outline" size={18} color={dark ? '#FFC0A8' : '#9A3F24'} />
+              <Text style={s.offlineNoticeText}>No internet connection · AUREA stays available; online data syncs after reconnecting.</Text>
+            </View>}
             <View style={[s.searchBar, searchFocused && s.searchBarFocused]}>
               <Ionicons name="search" size={22} color={searchFocused ? C.accent : C.inkFaint} />
               <TextInput
@@ -960,8 +972,8 @@ export default function DashboardScreen() {
 
           {/* ── About Pateros ── */}
           <SectionHeader
-            title="Tungkol sa Pateros"
-            subtitle="Ilang bagay na dapat malaman tungkol sa ating bayan"
+            title={t('Tungkol sa Pateros')}
+            subtitle={t('Ilang bagay na dapat malaman tungkol sa ating bayan')}
           />
           <View style={s.infoGrid}>
             {PATEROS_FACTS.map((fact) => (
@@ -970,8 +982,8 @@ export default function DashboardScreen() {
                   <View style={[s.infoIconWrap, { backgroundColor: fact.bg }]}>
                     <Ionicons name={fact.icon as any} size={26} color={fact.color} />
                   </View>
-                  <Text style={s.infoCardTitle}>{fact.title}</Text>
-                  <Text style={s.infoCardText}>{fact.text}</Text>
+                  <Text style={s.infoCardTitle}>{t(fact.title)}</Text>
+                  <Text style={s.infoCardText}>{t(fact.text)}</Text>
                 </View>
               </View>
             ))}
@@ -1082,20 +1094,24 @@ export default function DashboardScreen() {
         <View style={s.reviewBackdrop}>
           <View style={s.reviewModal}>
             <View style={s.reviewHeader}>
-              <View><Text style={s.reviewTitle}>Review AUREA</Text><Text style={s.reviewSubtitle}>How was your experience?</Text></View>
+              <View><Text style={s.reviewTitle}>Report</Text><Text style={s.reviewSubtitle}>Tell us about an issue that needs attention.</Text></View>
               <Pressable onPress={() => setReviewOpen(false)}><Ionicons name="close" size={22} color={C.ink} /></Pressable>
             </View>
-            <View style={s.reviewStars}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <Pressable key={star} onPress={() => setReviewRating(star)} accessibilityRole="button" accessibilityLabel={`${star} star rating`}>
-                  <Ionicons name={star <= reviewRating ? 'star' : 'star-outline'} size={34} color={star <= reviewRating ? C.gold : C.inkFaint} />
-                </Pressable>
-              ))}
-            </View>
-            <TextInput value={reviewComments} onChangeText={setReviewComments} multiline placeholder="Tell us what you think..." placeholderTextColor={C.inkFaint} style={s.reviewInput} />
+            <TextInput value={reportSubject} onChangeText={(value) => setReportSubject(value.slice(0, 160))} placeholder="Report subject" placeholderTextColor={C.inkFaint} style={s.reviewInput} />
+            <TextInput value={reportDescription} onChangeText={(value) => setReportDescription(value.slice(0, 5000))} multiline placeholder="Describe the issue..." placeholderTextColor={C.inkFaint} style={[s.reviewInput, { minHeight: 120, textAlignVertical: 'top' }]} />
             <Pressable onPress={submitReview} disabled={reviewSaving} style={s.reviewSubmit}>
-              {reviewSaving ? <ActivityIndicator color={C.white} /> : <Text style={s.reviewSubmitText}>Submit review</Text>}
+              {reviewSaving ? <ActivityIndicator color={C.white} /> : <Text style={s.reviewSubmitText}>Submit report</Text>}
             </Pressable>
+          </View>
+        </View>
+      </Modal>
+      <Modal visible={reportSuccessOpen} transparent animationType="fade" onRequestClose={() => setReportSuccessOpen(false)}>
+        <View style={s.successBackdrop}>
+          <View style={s.successCard}>
+            <View style={s.successIcon}><Ionicons name="checkmark" size={30} color="#FFFFFF" /></View>
+            <Text accessibilityRole="header" style={s.successTitle}>Report submitted successfully</Text>
+            <Text style={s.successText}>Thank you for letting us know. Your report has been sent to the AUREA administrators.</Text>
+            <Pressable accessibilityRole="button" onPress={() => setReportSuccessOpen(false)} style={s.successButton}><Text style={s.successButtonText}>Done</Text></Pressable>
           </View>
         </View>
       </Modal>
@@ -1224,6 +1240,13 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   headerMenuTextDanger: { color: C.danger },
   reviewBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,0.42)' },
   reviewModal: { width: '100%', maxWidth: 520, padding: 22, borderRadius: 22, backgroundColor: C.card, gap: 16 },
+  successBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: 'rgba(8,18,12,0.72)' },
+  successCard: { width: '100%', maxWidth: 440, alignItems: 'center', paddingHorizontal: 26, paddingTop: 30, paddingBottom: 24, borderRadius: 24, backgroundColor: C.card, gap: 12, ...shadow(C.primaryDark, 0.22, 22, 8) },
+  successIcon: { width: 64, height: 64, borderRadius: 32, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
+  successTitle: { color: C.ink, fontSize: 20, fontWeight: '800', textAlign: 'center' },
+  successText: { color: C.inkSoft, fontSize: 14, lineHeight: 21, textAlign: 'center', marginBottom: 8 },
+  successButton: { width: '100%', minHeight: 48, borderRadius: 14, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' },
+  successButtonText: { color: C.white, fontSize: 15, fontWeight: '700' },
   reviewHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   reviewTitle: { fontFamily: 'FraunTitle', fontSize: 21, color: C.ink },
   reviewSubtitle: { fontFamily: 'InterBody', fontSize: 13, color: C.inkFaint, marginTop: 3 },
@@ -1290,6 +1313,8 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     paddingVertical: 8,
     ...shadow(C.ink, 0.05, 10, 3),
   },
+  offlineNotice: { minHeight: 42, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, backgroundColor: dark ? '#44231F' : '#FFF1E8', borderWidth: 1, borderColor: dark ? '#74443B' : '#F0C8B5' },
+  offlineNoticeText: { flex: 1, color: dark ? '#FFC0A8' : '#81351F', fontFamily: 'InterBody', fontSize: 12, lineHeight: 17, fontWeight: '700' },
   searchBarFocused: { borderColor: C.primaryMid },
   searchInput: {
     flex: 1,

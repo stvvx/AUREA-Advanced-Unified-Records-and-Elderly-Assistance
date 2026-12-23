@@ -13,7 +13,7 @@ const C = {
 
 const languageOptions: { value: LanguagePreference; label: string }[] = [
   { value: 'english', label: 'English' },
-  { value: 'filipino', label: 'Filipino' },
+  { value: 'filipino', label: 'Tagalog' },
 ];
 
 const themeOptions: { value: ThemePreference; label: string; filipino: string; icon: keyof typeof Ionicons.glyphMap }[] = [

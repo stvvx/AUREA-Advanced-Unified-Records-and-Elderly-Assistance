@@ -9,8 +9,6 @@ import {
   Alert,
   useWindowDimensions,
   ActivityIndicator,
-  Modal,
-  TextInput,
 } from 'react-native';
 import { Text } from '../components/AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -18,11 +16,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
 import { API_BASE_URL } from '../services/loloApi';
 import { getUser } from '../lib/authApi';
 import { calculateAgeFromDob } from '../components/applications/ApplicationLayout';
 import { PhysicalIdButton } from '../components/PhysicalIdControls';
-import { ServiceHero, ServiceReceiptCard } from '../components/ServiceApplicationUI';
+import { ServiceFeedbackSheet, ServiceHero, ServiceReceiptCard } from '../components/ServiceApplicationUI';
 
 type Movie = {
   id: string | number;
@@ -138,6 +137,8 @@ async function parseResponse(response: Response) {
 }
 
 export default function MovieBookScreen() {
+  const dark = useSettings().colorScheme === 'dark';
+  const styles = dark ? movieStylesDark : movieStylesLight;
   const router = useRouter();
   const { user } = useAuth();
   const { width } = useWindowDimensions();
@@ -686,7 +687,7 @@ export default function MovieBookScreen() {
 
   if (checkingReservation || reservationError || existingReservation) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={[styles.container, dark && { backgroundColor: "#101713" }]}>
         <StatusBar barStyle="dark-content" />
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <ServiceHero title="Movie Center" onBack={() => router.back()} description="Tingnan at pamahalaan ang detalye ng iyong movie screening reservation." />
@@ -712,7 +713,7 @@ export default function MovieBookScreen() {
               note={reservationError}
             >
               {existingReservation.screening_date && existingReservation.screening_date.slice(0, 10) < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }) && (
-                <PhysicalIdButton label="Magbigay ng feedback sa screening" onPress={() => setMovieFeedbackOpen(true)} secondary />
+                <PhysicalIdButton label="Give feedback" onPress={() => setMovieFeedbackOpen(true)} secondary />
               )}
               <PhysicalIdButton label="I-refresh ang status" disabled={cancelling} onPress={() => void refreshReservation()} secondary />
               <PhysicalIdButton label="I-edit ang reservation" disabled={cancelling} onPress={() => void handleEditReservation()} />
@@ -722,34 +723,14 @@ export default function MovieBookScreen() {
             </ServiceReceiptCard>
           )}
         </ScrollView>
-        <Modal visible={movieFeedbackOpen} transparent animationType="fade" onRequestClose={() => setMovieFeedbackOpen(false)}>
-          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(15,31,22,0.45)' }}>
-            <View style={{ width: '100%', maxWidth: 500, backgroundColor: '#FFF', borderRadius: 18, padding: 18, gap: 12 }}>
-              <Text style={styles.confirmationTitle}>Feedback sa Movie Center</Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                {[1, 2, 3, 4, 5].map(star => (
-                  <TouchableOpacity key={star} onPress={() => setMovieFeedbackRating(star)} accessibilityRole="button" accessibilityLabel={`${star} star rating`}>
-                    <Text style={{ fontSize: 30, color: star <= movieFeedbackRating ? '#A8620B' : '#7A8E83' }}>{star <= movieFeedbackRating ? '★' : '☆'}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <TextInput value={movieFeedbackComments} onChangeText={setMovieFeedbackComments} placeholder="Ikuwento ang iyong experience" multiline style={{ minHeight: 110, borderWidth: 1, borderColor: '#BFD0C4', borderRadius: 12, padding: 12, textAlignVertical: 'top' }} />
-              <TouchableOpacity style={styles.doneButton} disabled={movieFeedbackSaving} onPress={() => void submitMovieFeedback()}>
-                <Text style={styles.doneButtonText}>{movieFeedbackSaving ? 'Sine-submit...' : 'I-submit ang feedback'}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.doneButton, { backgroundColor: '#7A8E83' }]} onPress={() => setMovieFeedbackOpen(false)}>
-                <Text style={styles.doneButtonText}>Sarado</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </Modal>
+        <ServiceFeedbackSheet visible={movieFeedbackOpen} title="Movie Center" rating={movieFeedbackRating} comments={movieFeedbackComments} saving={movieFeedbackSaving} onRating={setMovieFeedbackRating} onComments={setMovieFeedbackComments} onClose={() => setMovieFeedbackOpen(false)} onSubmit={() => void submitMovieFeedback()} />
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" />
+    <SafeAreaView style={[styles.container, dark && { backgroundColor: "#101713" }]}>
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -1206,7 +1187,7 @@ export default function MovieBookScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const movieStylesLight = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F7F2' },
   header: {
     flexDirection: 'row',
@@ -1620,4 +1601,44 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
   },
+});
+
+const movieStylesDark = StyleSheet.create({
+  ...movieStylesLight,
+  container: { ...movieStylesLight.container, backgroundColor: '#101713' },
+  header: { ...movieStylesLight.header, backgroundColor: '#17231C' },
+  headerTitle: { ...movieStylesLight.headerTitle, color: '#F2F6F2' },
+  headerSubtitle: { ...movieStylesLight.headerSubtitle, color: '#B8C8BD' },
+  backButton: { ...movieStylesLight.backButton, backgroundColor: '#20382A' },
+  headerIcon: { ...movieStylesLight.headerIcon, backgroundColor: '#20382A' },
+  sectionTitle: { ...movieStylesLight.sectionTitle, color: '#F2F6F2' },
+  sectionDescription: { ...movieStylesLight.sectionDescription, color: '#B8C8BD' },
+  loadingText: { ...movieStylesLight.loadingText, color: '#B8C8BD' },
+  emptyCard: { ...movieStylesLight.emptyCard, backgroundColor: '#19251E', borderColor: '#30443A' },
+  emptyTitle: { ...movieStylesLight.emptyTitle, color: '#F2F6F2' },
+  emptyDescription: { ...movieStylesLight.emptyDescription, color: '#B8C8BD' },
+  movieCard: { ...movieStylesLight.movieCard, backgroundColor: '#19251E', borderColor: '#30443A' },
+  movieTitle: { ...movieStylesLight.movieTitle, color: '#F2F6F2' },
+  movieMeta: { ...movieStylesLight.movieMeta, color: '#B8C8BD' },
+  movieDescription: { ...movieStylesLight.movieDescription, color: '#B8C8BD' },
+  dateCard: { ...movieStylesLight.dateCard, backgroundColor: '#19251E', borderColor: '#30443A' },
+  dateDay: { ...movieStylesLight.dateDay, color: '#B8C8BD' },
+  dateNumber: { ...movieStylesLight.dateNumber, color: '#F2F6F2' },
+  dateMonth: { ...movieStylesLight.dateMonth, color: '#B8C8BD' },
+  showtimeCard: { ...movieStylesLight.showtimeCard, backgroundColor: '#19251E', borderColor: '#30443A' },
+  showtimeTime: { ...movieStylesLight.showtimeTime, color: '#F2F6F2' },
+  showtimeAvailability: { ...movieStylesLight.showtimeAvailability, color: '#B8C8BD' },
+  seatCard: { ...movieStylesLight.seatCard, backgroundColor: '#19251E', borderColor: '#30443A' },
+  legendText: { ...movieStylesLight.legendText, color: '#B8C8BD' },
+  seatPlaceholder: { ...movieStylesLight.seatPlaceholder, backgroundColor: '#19251E', borderColor: '#30443A' },
+  seatPlaceholderText: { ...movieStylesLight.seatPlaceholderText, color: '#B8C8BD' },
+  summaryCard: { ...movieStylesLight.summaryCard, backgroundColor: '#19251E', borderColor: '#30443A' },
+  summaryTitle: { ...movieStylesLight.summaryTitle, color: '#F2F6F2' },
+  summaryLabel: { ...movieStylesLight.summaryLabel, color: '#B8C8BD' },
+  summaryValue: { ...movieStylesLight.summaryValue, color: '#F2F6F2' },
+  confirmationTitle: { ...movieStylesLight.confirmationTitle, color: '#F2F6F2' },
+  confirmationDetails: { ...movieStylesLight.confirmationDetails, color: '#B8C8BD' },
+  confirmationLabel: { ...movieStylesLight.confirmationLabel, color: '#B8C8BD' },
+  confirmationCode: { ...movieStylesLight.confirmationCode, color: '#A9E0BA' },
+  confirmationValue: { ...movieStylesLight.confirmationValue, color: '#F2F6F2' },
 });

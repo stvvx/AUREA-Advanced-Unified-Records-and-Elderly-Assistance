@@ -24,6 +24,7 @@ import { WebView } from 'react-native-webview';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Circle } from 'react-native-svg';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import Toast from '../components/Toast';
@@ -82,6 +83,118 @@ const surface = (colors: typeof darkColors, dark: boolean) => ({
 
 // Tabular numerals so changing counts don't jitter.
 const NUM = { fontVariant: ['tabular-nums' as const] };
+type MapVisualization = 'map' | 'bar' | 'pie';
+const MAP_CHART_COLORS = ['#1F5C3E', '#2E7A50', '#5FC28A', '#D79A35', '#4C7DB3', '#8A5FA8', '#D46E58', '#429A9A', '#748D35', '#B45D85'];
+
+function MapVisualizationPicker({ value, onChange, dark }: { value: MapVisualization; onChange: (value: MapVisualization) => void; dark: boolean }) {
+  const options: { value: MapVisualization; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+    { value: 'map', label: 'Map', icon: 'map-outline' },
+    { value: 'bar', label: 'Bar', icon: 'bar-chart-outline' },
+    { value: 'pie', label: 'Pie', icon: 'pie-chart-outline' },
+  ];
+  return (
+    <View style={[chartStyles.picker, dark && chartStyles.pickerDark]}>
+      {options.map((option) => {
+        const selected = value === option.value;
+        return (
+          <Pressable key={option.value} onPress={() => onChange(option.value)} accessibilityRole="button"
+            accessibilityState={{ selected }} accessibilityLabel={`${option.label} chart view`}
+            style={[chartStyles.pickerButton, selected && chartStyles.pickerButtonActive, dark && selected && chartStyles.pickerButtonActiveDark]}>
+            <Ionicons name={option.icon} size={15} color={selected ? (dark ? '#0C2E20' : '#FFFFFF') : (dark ? '#B7C9BC' : '#41564A')} />
+            <Text style={[chartStyles.pickerText, selected && chartStyles.pickerTextActive, dark && !selected && chartStyles.pickerTextDark, dark && selected && chartStyles.pickerTextActiveDark]}>{option.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function BarangayDistributionChart({ counts, mode, dark }: { counts: Record<string, number>; mode: Exclude<MapVisualization, 'map'>; dark: boolean }) {
+  const rows = Object.entries(counts).sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
+  const total = rows.reduce((sum, [, count]) => sum + count, 0);
+  const maximum = Math.max(1, ...rows.map(([, count]) => count));
+  const circumference = 2 * Math.PI * 54;
+  let dashOffset = 0;
+  return mode === 'bar' ? (
+    <View style={[chartStyles.chartFrame, dark && chartStyles.chartFrameDark]}>
+      {rows.map(([name, count], index) => (
+        <View key={name} style={chartStyles.barRow}>
+          <Text style={[chartStyles.barName, dark && chartStyles.textDark]} numberOfLines={1}>{name}</Text>
+          <View style={[chartStyles.barTrack, dark && chartStyles.barTrackDark]}>
+            <View style={[chartStyles.barFill, { width: `${count === 0 ? 0 : Math.max(4, count / maximum * 100)}%`, backgroundColor: MAP_CHART_COLORS[index % MAP_CHART_COLORS.length] }]} />
+          </View>
+          <Text style={[chartStyles.barValue, dark && chartStyles.textDark]}>{count}</Text>
+        </View>
+      ))}
+      <Text style={[chartStyles.chartSummary, dark && chartStyles.textDark]}>{total} seniors across {rows.length} barangays</Text>
+    </View>
+  ) : (
+    <View style={[chartStyles.chartFrame, chartStyles.pieFrame, dark && chartStyles.chartFrameDark]}>
+      <View style={chartStyles.pieWrap}>
+        <Svg width={170} height={170} viewBox="0 0 180 180">
+          <Circle cx={90} cy={90} r={54} fill="none" stroke={dark ? '#2B3A30' : '#E9F0E6'} strokeWidth={34} />
+          {total > 0 && rows.map(([name, count], index) => {
+            if (!count) return null;
+            const arcLength = count / total * circumference;
+            const element = (
+              <Circle key={name} cx={90} cy={90} r={54} fill="none" stroke={MAP_CHART_COLORS[index % MAP_CHART_COLORS.length]}
+                strokeWidth={34} strokeDasharray={[arcLength, circumference - arcLength]} strokeDashoffset={-dashOffset}
+                rotation={-90} origin="90, 90" />
+            );
+            dashOffset += arcLength;
+            return element;
+          })}
+        </Svg>
+        <View pointerEvents="none" style={chartStyles.pieCenter}>
+          <Text style={[chartStyles.pieTotal, dark && chartStyles.textDark]}>{total}</Text>
+          <Text style={[chartStyles.pieCaption, dark && chartStyles.chartMutedDark]}>seniors</Text>
+        </View>
+      </View>
+      <View style={chartStyles.pieLegend}>
+        {rows.map(([name, count], index) => (
+          <View key={name} style={chartStyles.pieLegendRow}>
+            <View style={[chartStyles.pieDot, { backgroundColor: MAP_CHART_COLORS[index % MAP_CHART_COLORS.length] }]} />
+            <Text style={[chartStyles.pieLabel, dark && chartStyles.textDark]} numberOfLines={1}>{name}</Text>
+            <Text style={[chartStyles.pieValue, dark && chartStyles.chartMutedDark]}>{count}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+const chartStyles = StyleSheet.create({
+  picker: { alignSelf: 'flex-start', flexDirection: 'row', gap: 4, padding: 4, margin: 12, borderRadius: 14, backgroundColor: '#EDF3EA' },
+  pickerDark: { backgroundColor: '#243229' },
+  pickerButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 10 },
+  pickerButtonActive: { backgroundColor: '#1F5C3E' },
+  pickerButtonActiveDark: { backgroundColor: '#9AD6AE' },
+  pickerText: { color: '#41564A', fontSize: 12, fontWeight: '700' },
+  pickerTextDark: { color: '#B7C9BC' },
+  pickerTextActive: { color: '#FFFFFF' },
+  pickerTextActiveDark: { color: '#0C2E20' },
+  chartFrame: { height: 400, padding: 18, justifyContent: 'center', gap: 8, backgroundColor: '#FFFFFF' },
+  chartFrameDark: { backgroundColor: '#19231D' },
+  barRow: { minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  barName: { width: 112, color: '#24392D', fontSize: 12, fontWeight: '600' },
+  barTrack: { flex: 1, height: 13, overflow: 'hidden', borderRadius: 7, backgroundColor: '#E9F0E6' },
+  barTrackDark: { backgroundColor: '#33483A' },
+  barFill: { height: '100%', borderRadius: 7 },
+  barValue: { width: 28, textAlign: 'right', color: '#24392D', fontSize: 13, fontWeight: '700' },
+  chartSummary: { marginTop: 8, textAlign: 'center', color: '#66796E', fontSize: 12 },
+  pieFrame: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  pieWrap: { width: 174, height: 174, alignItems: 'center', justifyContent: 'center' },
+  pieCenter: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
+  pieTotal: { color: '#0F1F16', fontSize: 24, fontWeight: '800' },
+  pieCaption: { color: '#66796E', fontSize: 10 },
+  pieLegend: { flex: 1, gap: 8 },
+  pieLegendRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
+  pieDot: { width: 9, height: 9, borderRadius: 5 },
+  pieLabel: { flex: 1, minWidth: 0, color: '#24392D', fontSize: 11 },
+  pieValue: { width: 22, textAlign: 'right', color: '#66796E', fontSize: 11, fontWeight: '700' },
+  textDark: { color: '#E7F0E9' },
+  chartMutedDark: { color: '#91A697' },
+});
 
 const ROLE_META: Record<string, { label: string; color: string; icon: string }> = {
   'osca admin':  { label: 'OSCA Admin',  color: '#14503A', icon: 'people'  },
@@ -151,7 +264,7 @@ const PENDING_SERVICE_ROUTES: Record<string, string> = {
 const MED_ACTIONS: Action[] = [
   { icon: 'document-text', label: 'Records', desc: 'View records for your assigned health center', route: '/admin-records' },
   { icon: 'calendar', label: 'Appointments',    desc: 'Manage health appointments', route: '/admin-checkup-appointments' },
-  { icon: 'chatbox-ellipses', label: 'Checkup Feedback', desc: 'Review feedback for your appointments', route: '/admin-checkup-feedback' },
+  { icon: 'chatbox-ellipses', label: 'Feedback', desc: 'Review feedback for your appointments', route: '/osca-feedback' },
   { icon: 'warning', label: 'Emergency reports', desc: 'Review alerts and update case referrals', route: '/osca-emergency' },
 ];
 
@@ -932,6 +1045,7 @@ function ListSkeleton({ rows = 3 }: { rows?: number }) {
 // ---------------------------------------------------------------------------
 export default function AdminDashboard() {
   const { C, s, dark } = useScreenTheme();
+  const [mapVisualizations, setMapVisualizations] = useState<Record<'location' | 'category' | 'illness', MapVisualization>>({ location: 'map', category: 'map', illness: 'map' });
   const [heatCategory, setHeatCategory] = useState(SENIOR_CATEGORIES[0]);
   const [heatIllness, setHeatIllness] = useState(SENIOR_ILLNESSES[0]);
   const mainScroll = useRef<React.ElementRef<typeof ScrollView>>(null);
@@ -1713,16 +1827,19 @@ export default function AdminDashboard() {
               />
             </View>
             <View style={s.mapCard}>
+              <MapVisualizationPicker value={mapVisualizations.location} dark={dark} onChange={(value) => setMapVisualizations((current) => ({ ...current, location: value }))} />
               <View style={s.mapFrame}>
                 {isUsersLoading ? (
                   <View style={s.mapLoading}>
                     <ActivityIndicator color={C.primaryDark} />
                     <Text style={s.mapLoadingTxt}>Loading map…</Text>
                   </View>
-                ) : (
+                ) : mapVisualizations.location === 'map' ? (
                   <BarangayMap html={activeMapHtml} title={isSuperAdmin ? 'Live registered AUREA members by barangay' : undefined} />
+                ) : (
+                  <BarangayDistributionChart counts={activeMapCounts} mode={mapVisualizations.location} dark={dark} />
                 )}
-                {!isUsersLoading && (
+                {!isUsersLoading && mapVisualizations.location === 'map' && (
                   <View style={s.mapBadge} pointerEvents="none">
                     <Ionicons name="location" size={12} color={C.primary} />
                     <Text style={s.mapBadgeTxt}>{activeMapTotal} of {activeMapPopulation} mapped</Text>
@@ -1731,7 +1848,7 @@ export default function AdminDashboard() {
               </View>
 
               {/* Ranked barangay bars */}
-              <View style={s.rankList}>
+              {mapVisualizations.location === 'map' && <View style={s.rankList}>
                 {visibleBarangays.map((barangay) => {
                   const count = activeMapCounts[barangay];
                   const pct = count === 0 ? 0 : Math.max(6, (count / maxBarangayCount) * 100);
@@ -1762,11 +1879,11 @@ export default function AdminDashboard() {
                   </Text>
                   <Ionicons name={showAllBarangays ? 'chevron-up' : 'chevron-down'} size={14} color={C.primary} />
                 </Pressable>
-              </View>
+              </View>}
 
-              <Text style={s.mapAttribution}>
+              {mapVisualizations.location === 'map' && <Text style={s.mapAttribution}>
                 Approximate barangay centers · © OpenStreetMap contributors
-              </Text>
+              </Text>}
             </View>
           </View>}
           {(canViewSeniorMap || canViewMedicalMaps) && <View style={s.mapSection}>
@@ -1801,10 +1918,13 @@ export default function AdminDashboard() {
                 <Ionicons name="chevron-forward" size={20} color={C.primaryDark} />
               </Pressable>
               </View>
+              <MapVisualizationPicker value={mapVisualizations.category} dark={dark} onChange={(value) => setMapVisualizations((current) => ({ ...current, category: value }))} />
               <View style={s.mapFrame}>
                 {(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /><Text style={s.mapLoadingTxt}>Loading category map…</Text></View>
-                  : <BarangayMap html={categoryMapHtml} title={`${heatCategory} senior distribution in Pateros`} />}
-                {!(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) && (
+                  : mapVisualizations.category === 'map'
+                    ? <BarangayMap html={categoryMapHtml} title={`${heatCategory} senior distribution in Pateros`} />
+                    : <BarangayDistributionChart counts={categoryCounts} mode={mapVisualizations.category} dark={dark} />}
+                {!(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) && mapVisualizations.category === 'map' && (
                   <View style={s.mapBadge} pointerEvents="none">
                     <Ionicons name="flame" size={12} color={C.danger} />
                     <Text style={s.mapBadgeTxt}>{categoryMappedCount} mapped</Text>
@@ -1816,9 +1936,11 @@ export default function AdminDashboard() {
                 <View style={s.categoryEmptyHint}>
                   {!isUsersLoading && categoryMappedCount === 0 && <Text style={s.sectionSub}>No seniors in this category have a recognized barangay address.</Text>}
                 </View>
-                <LinearGradient colors={['#2563eb', '#06b6d4', '#84cc16', '#facc15', '#ef4444']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.categoryGradient} />
-                <View style={s.categoryLegendLabels}><Text style={s.sectionSub}>Fewer seniors</Text><Text style={s.sectionSub}>More seniors</Text></View>
-                <Text style={s.sectionSub}>Counts grouped at approximate barangay locations. Tap a point to view its count.</Text>
+                {mapVisualizations.category === 'map' && <>
+                  <LinearGradient colors={['#2563eb', '#06b6d4', '#84cc16', '#facc15', '#ef4444']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.categoryGradient} />
+                  <View style={s.categoryLegendLabels}><Text style={s.sectionSub}>Fewer seniors</Text><Text style={s.sectionSub}>More seniors</Text></View>
+                  <Text style={s.sectionSub}>Counts grouped at approximate barangay locations. Tap a point to view its count.</Text>
+                </>}
               </View>
             </View>
           </View>}
@@ -1851,10 +1973,13 @@ export default function AdminDashboard() {
                   <Ionicons name="chevron-forward" size={20} color={C.primaryDark} />
                 </Pressable>
               </View>
+              <MapVisualizationPicker value={mapVisualizations.illness} dark={dark} onChange={(value) => setMapVisualizations((current) => ({ ...current, illness: value }))} />
               <View style={s.mapFrame}>
                 {(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) ? <View style={s.mapLoading}><ActivityIndicator color={C.primaryDark} /><Text style={s.mapLoadingTxt}>Loading illness map…</Text></View>
-                  : <BarangayMap html={illnessMapHtml} title={`${heatIllness} senior distribution in Pateros`} />}
-                {!(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) && (
+                  : mapVisualizations.illness === 'map'
+                    ? <BarangayMap html={illnessMapHtml} title={`${heatIllness} senior distribution in Pateros`} />
+                    : <BarangayDistributionChart counts={illnessCounts} mode={mapVisualizations.illness} dark={dark} />}
+                {!(isUsersLoading || (canViewMedicalMaps && loadingHealthDistribution)) && mapVisualizations.illness === 'map' && (
                   <View style={s.mapBadge} pointerEvents="none">
                     <Ionicons name="medical" size={12} color={C.primary} />
                     <Text style={s.mapBadgeTxt}>{illnessMappedCount} mapped</Text>
@@ -1866,9 +1991,11 @@ export default function AdminDashboard() {
                 <View style={s.categoryEmptyHint}>
                   {!isUsersLoading && illnessMappedCount === 0 && <Text style={s.sectionSub}>No seniors with this illness have a recognized barangay address.</Text>}
                 </View>
-                <LinearGradient colors={['#2563eb', '#06b6d4', '#84cc16', '#facc15', '#ef4444']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.categoryGradient} />
-                <View style={s.categoryLegendLabels}><Text style={s.sectionSub}>Fewer seniors</Text><Text style={s.sectionSub}>More seniors</Text></View>
-                <Text style={s.sectionSub}>Counts grouped at approximate barangay locations. Tap a point to view its count.</Text>
+                {mapVisualizations.illness === 'map' && <>
+                  <LinearGradient colors={['#2563eb', '#06b6d4', '#84cc16', '#facc15', '#ef4444']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.categoryGradient} />
+                  <View style={s.categoryLegendLabels}><Text style={s.sectionSub}>Fewer seniors</Text><Text style={s.sectionSub}>More seniors</Text></View>
+                  <Text style={s.sectionSub}>Counts grouped at approximate barangay locations. Tap a point to view its count.</Text>
+                </>}
               </View>
             </View>
           </View>}

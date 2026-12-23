@@ -92,15 +92,39 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
   const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
   const [medicalPendingCounts, setMedicalPendingCounts] = useState<Record<string, number>>({});
   const [verificationPendingCount, setVerificationPendingCount] = useState<number | null>(null);
+  const [reportsPendingCount, setReportsPendingCount] = useState<number | undefined>();
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const displayedChatUnreadCount = superAdmin || medicalRole || !user?.token ? 0 : chatUnreadCount;
+  useEffect(() => {
+    if ((!superAdmin && role !== 'osca admin') || !user?.token) {
+      return;
+    }
+    let activeRequest = true;
+    const loadReports = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/issues`, {
+          headers: { Authorization: `Bearer ${user.token}` },
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || 'Could not load report count.');
+        if (activeRequest) setReportsPendingCount(Array.isArray(data.issues)
+          ? data.issues.filter((issue: { status?: string }) => ['open', 'in_progress'].includes(String(issue.status || '').toLowerCase())).length
+          : 0);
+      } catch {
+        if (activeRequest) setReportsPendingCount(undefined);
+      }
+    };
+    void loadReports();
+    const timer = setInterval(() => { void loadReports(); }, 30000);
+    return () => { activeRequest = false; clearInterval(timer); };
+  }, [superAdmin, role, user?.token]);
   const hasActiveService = serviceItems.some((item) => item.key === active);
   const servicesOpen = hasActiveService || servicesExpanded;
   useEffect(() => subscribeAccountVerificationCount(setVerificationPendingCount), []);
   useEffect(() => {
     if (superAdmin || medicalRole || !user?.token) {
-      setChatUnreadCount(0);
       return;
     }
     let activeRequest = true;
@@ -210,7 +234,8 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         { key: 'users', label: 'Users', icon: 'people', route: '/admin-management', params: { section: 'users' } },
         { key: 'transactions', label: 'Transactions', icon: 'swap-horizontal', route: '/admin-management', params: { section: 'transactions' } },
         { key: 'seniors', label: 'Seniors', icon: 'person', route: '/admin-senior-citizens' },
-        { key: 'issues', label: 'Reports & feedback', icon: 'flag', route: '/admin-management', params: { section: 'issues' } },
+        { key: 'reports', label: 'Reports', icon: 'flag', route: '/admin-issues' },
+        { key: 'feedback', label: 'Feedback', icon: 'chatbox-ellipses', route: '/osca-feedback' },
         { key: 'services', label: 'Service records', icon: 'documents', route: '/admin-records' },
         { key: 'checkup-records', label: 'Check-up records', icon: 'documents', route: '/admin-checkup-records' },
         { key: 'blockchain', label: 'Polygon blockchain', icon: 'cube', route: '/admin-blockchain' },
@@ -220,11 +245,11 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
     : medicalRole
       ? [
           { key: 'Home', label: 'Home', icon: 'grid', route: '/admin-dashboard' },
-          ...(medicalAdmin ? [
+          ...(medicalAdmin || healthCenter ? [
               { key: 'services', label: 'Records', icon: 'documents', route: '/admin-records' },
             { key: 'checkups', label: 'Appointments', icon: 'calendar', route: '/admin-checkup-appointments' },
             { key: 'checkup-records', label: 'Check-up records', icon: 'documents', route: '/admin-checkup-records' },
-            { key: 'checkup-feedback', label: 'Check-up feedback', icon: 'chatbox-ellipses', route: '/admin-checkup-feedback' },
+            { key: 'feedback', label: 'Feedback', icon: 'chatbox-ellipses', route: '/osca-feedback' },
           ] : []),
           { key: 'emergency', label: 'Emergency reports', icon: 'warning', route: '/osca-emergency' },
           { key: 'settings', label: 'Settings', icon: 'settings-outline', route: '/settings' },
@@ -234,6 +259,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         { key: 'announcements', label: 'Announcements', icon: 'megaphone', route: '/admin-announcements' },
         { key: 'verification', label: 'Account Verification', icon: 'shield-checkmark', route: '/account-verification' },
         { key: 'seniors', label: 'Senior citizens', icon: 'people', route: '/admin-senior-citizens' },
+        { key: 'reports', label: 'Reports', icon: 'flag', route: '/admin-issues' },
         { key: 'feedback', label: 'Feedback', icon: 'chatbox-ellipses', route: '/osca-feedback' },
         { key: 'service-delivery', label: 'Service Delivery', icon: 'briefcase', route: '/admin-service-delivery' },
         { key: 'services', label: 'Service records', icon: 'documents', route: '/admin-records' },
@@ -336,7 +362,8 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
       <ScrollView contentContainerStyle={styles.nav} showsVerticalScrollIndicator={false}>
         {items.map((item) => {
           const selected = active === item.key || (!active && item.key === 'Home');
-          const pendingCount = item.key === 'chat' ? chatUnreadCount : medicalAdmin
+          const pendingCount = item.key === 'chat' ? displayedChatUnreadCount : item.key === 'reports'
+            ? reportsPendingCount : medicalAdmin
             ? medicalPendingCounts[item.key]
             : item.key === 'verification' ? verificationPendingCount ?? undefined : undefined;
           const showPendingCount = pendingCount !== undefined && (item.key !== 'chat' || pendingCount > 0);

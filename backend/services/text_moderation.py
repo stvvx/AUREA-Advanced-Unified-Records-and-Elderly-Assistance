@@ -7,7 +7,8 @@ _BAD_WORDS = (
     "ass", "asshole", "bastard", "bitch", "bullshit", "crap", "cunt",
     "damn", "dammit", "dick", "fucker", "fuck", "motherfucker", "piss",
     "shit", "slut", "whore", "gago", "gaga", "bobo", "tanga", "ulol",
-    "puta", "putang ina", "tite", "puke", "leche", "bwisit",
+    "puta", "putang ina", "tite", "puke", "leche", "bwisit", "tanginamo", "putangina", 
+    "tangina", "nigga", "nigger", "baliw"
 )
 
 

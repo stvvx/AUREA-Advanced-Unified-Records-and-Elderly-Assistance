@@ -237,7 +237,7 @@ export default function AdminAnnouncements() {
       if (finalImageUrl) setImageUrl(finalImageUrl);
       setItems((current) => editing
         ? current.map((item) => item.id === editing.id ? data.announcement : item)
-        : [data.announcement, ...current]);
+        : [data.announcement]);
       setEditing(null);
       setEditorOpen(false);
       setTitle('');
@@ -321,7 +321,7 @@ export default function AdminAnnouncements() {
       </View>
       <ScrollView contentContainerStyle={s.content}>
         <Pressable onPress={() => openEditor()} style={s.createButton}><Ionicons name="add" size={18} color="#FFF" /><Text style={s.createText}>New announcement</Text></Pressable>
-        <Text style={s.helper}>You can publish multiple announcements. Disable or delete an announcement when it is no longer needed.</Text>
+        <Text style={s.helper}>Publishing a new announcement replaces the current announcement for residents.</Text>
         <View style={s.filters}>
           <View style={s.searchField}>
             <Ionicons name="search" size={18} color={COLORS.faint} />

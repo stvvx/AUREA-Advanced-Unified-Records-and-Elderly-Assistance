@@ -4629,9 +4629,16 @@ def medical_checkup_feedback():
             "order": "created_at.desc",
             "limit": "1000",
         })
+        try:
+            centers = _health_center_records(active_only=False)
+        except Exception:
+            # Feedback is still useful when the optional center-name lookup
+            # is temporarily unavailable; use the legacy name or center ID.
+            app.logger.warning("Could not load health center names for check-up feedback.", exc_info=True)
+            centers = []
         center_names = {
             str(center.get("id")): str(center.get("name"))
-            for center in _health_center_records(active_only=False)
+            for center in centers
             if center.get("id") and center.get("name")
         }
         feedback = []
@@ -4782,16 +4789,22 @@ def announcements():
     if active_from and active_until and str(active_until) < str(active_from):
         return jsonify({"message": "The active until date must be after the active from date."}), 400
     try:
-        created = supabase_rest("POST", "announcements", payload={
-            "title": title,
-            "body": body,
-            "image_url": image_url,
-            "published": published,
-            "created_by": user["id"],
-            "active_from": active_from,
-            "active_until": active_until,
+        created = supabase_rest("POST", "rpc/replace_announcement", payload={
+            "p_title": title,
+            "p_body": body,
+            "p_image_url": image_url,
+            "p_published": published,
+            "p_created_by": user["id"],
         }, prefer_return=True)
         announcement = created[0] if isinstance(created, list) and created else created
+        if isinstance(announcement, dict) and announcement.get("id") and (active_from or active_until):
+            scheduled = supabase_rest("PATCH", "announcements", params={
+                "id": f"eq.{announcement['id']}",
+            }, payload={"active_from": active_from, "active_until": active_until}, prefer_return=True)
+            if isinstance(scheduled, list) and scheduled:
+                announcement = scheduled[0]
+            elif isinstance(scheduled, dict):
+                announcement = scheduled
         if published:
             _queue_announcement_push(announcement)
         return jsonify({"announcement": announcement}), 201
@@ -5074,7 +5087,7 @@ def notification_preferences():
         return jsonify({"message": str(exc)}), 503
 
 
-@app.route("/api/feedback", methods=["POST", "OPTIONS"])
+@app.route("/api/feedback", methods=["GET", "POST", "OPTIONS"])
 def submit_service_feedback():
     if request.method == "OPTIONS":
         return ("", 204)
@@ -5083,6 +5096,19 @@ def submit_service_feedback():
         return session_response, session_status
     session_user = (session_response.get_json(silent=True) or {}).get("user") or {}
     payload = request.get_json(silent=True) or {}
+    if request.method == "GET":
+        service_key = str(request.args.get("service_key") or "").strip()[:80]
+        service_record_id = str(request.args.get("service_record_id") or "").strip()[:200]
+        if not service_key or not service_record_id:
+            return jsonify({"message": "A service and record are required."}), 400
+        try:
+            rows = supabase_rest("GET", "service_feedback", params={
+                "user_id": f"eq.{session_user.get('id')}", "service_key": f"eq.{service_key}",
+                "service_record_id": f"eq.{service_record_id}", "select": "rating,comments,created_at", "limit": "1",
+            })
+            return jsonify({"feedback": rows[0] if rows else None}), 200
+        except RuntimeError as exc:
+            return jsonify({"message": str(exc)}), 503
     try:
         rating = int(payload.get("rating"))
     except (TypeError, ValueError):
@@ -5145,7 +5171,7 @@ def admin_audit_logs():
 def issue_reports():
     if request.method == "OPTIONS":
         return ("", 204)
-    user, error = require_admin_session(ADMIN_ROLES) if request.method == "GET" else require_admin_session(
+    user, error = require_admin_session({"osca admin", "super admin"}) if request.method == "GET" else require_admin_session(
         {"user", "senior", "senior citizen", *ADMIN_ROLES}
     )
     if error:
@@ -5153,8 +5179,8 @@ def issue_reports():
     try:
         if request.method == "POST":
             data = request.get_json(silent=True) or {}
-            subject = str(data.get("subject") or "").strip()
-            description = str(data.get("description") or "").strip()
+            subject = mask_bad_words(str(data.get("subject") or "").strip())
+            description = mask_bad_words(str(data.get("description") or "").strip())
             category = str(data.get("category") or "general").strip()[:40]
             if len(subject) < 3 or not description:
                 return jsonify({"message": "Subject and description are required."}), 400
@@ -5175,13 +5201,19 @@ def issue_reports():
         return jsonify({"message": str(exc)}), 500
 
 
-@app.route("/api/admin/issues/<issue_id>", methods=["PATCH", "OPTIONS"])
+@app.route("/api/admin/issues/<issue_id>", methods=["PATCH", "DELETE", "OPTIONS"])
 def update_issue(issue_id):
     if request.method == "OPTIONS":
         return ("", 204)
-    _, error = require_admin_session({"super admin"})
+    _, error = require_admin_session({"osca admin", "super admin"})
     if error:
         return error
+    if request.method == "DELETE":
+        try:
+            supabase_rest("DELETE", "issue_reports", params={"id": f"eq.{issue_id}"}, prefer_return=False)
+            return jsonify({"success": True}), 200
+        except RuntimeError as exc:
+            return jsonify({"message": str(exc)}), 500
     status = str((request.get_json(silent=True) or {}).get("status") or "").strip()
     if status not in {"open", "in_progress", "resolved", "closed"}:
         return jsonify({"message": "Invalid issue status."}), 400
@@ -5214,7 +5246,7 @@ def community_posts():
             })
             return jsonify({"post": created[0] if created else {}}), 201
         posts = supabase_rest("GET", "community_posts", params={
-            "select": "*", "order": "created_at.desc",
+            "select": "*", "order": "created_at.desc", "limit": "50",
         })
         if isinstance(posts, dict):
             posts = [posts]
@@ -5226,33 +5258,46 @@ def community_posts():
             and str(post.get("status") or "published") == "published"
         ]
         all_comments = []
-        for post in posts:
-            post_id = post["id"]
+        comments_by_post = {}
+        likes_by_post = {}
+        post_ids = [str(post["id"]) for post in posts]
+        if post_ids:
+            post_filter = "in.(" + ",".join(post_ids) + ")"
             try:
-                post["comments"] = supabase_rest("GET", "community_comments", params={
-                    "select": "*", "post_id": f"eq.{post_id}",
-                    "order": "created_at.asc",
-                })
-                if isinstance(post["comments"], dict):
-                    post["comments"] = [post["comments"]]
-                if isinstance(post["comments"], list):
-                    all_comments.extend(comment for comment in post["comments"] if isinstance(comment, dict))
+                comments = supabase_rest("GET", "community_comments", params={
+                    "select": "*", "post_id": post_filter,
+                    "order": "created_at.asc", "limit": "5000",
+                }) or []
+                if isinstance(comments, dict):
+                    comments = [comments]
+                for comment in comments:
+                    if not isinstance(comment, dict):
+                        continue
+                    all_comments.append(comment)
+                    comments_by_post.setdefault(str(comment.get("post_id")), []).append(comment)
             except RuntimeError as exc:
                 app.logger.warning("Community comments unavailable: %s", exc)
-                post["comments"] = []
             try:
                 likes = supabase_rest("GET", "community_post_likes", params={
-                    "select": "user_id", "post_id": f"eq.{post_id}",
-                })
+                    "select": "post_id,user_id", "post_id": post_filter, "limit": "5000",
+                }) or []
+                if isinstance(likes, dict):
+                    likes = [likes]
+                for like in likes:
+                    if isinstance(like, dict):
+                        post_id = str(like.get("post_id"))
+                        entry = likes_by_post.setdefault(post_id, {"count": 0, "liked_by_me": False})
+                        entry["count"] += 1
+                        if str(like.get("user_id")) == str(user["id"]):
+                            entry["liked_by_me"] = True
             except RuntimeError as exc:
                 app.logger.warning("Community likes unavailable: %s", exc)
-                likes = []
-            if isinstance(likes, dict):
-                likes = [likes]
-            if not isinstance(likes, list):
-                likes = []
-            post["likes_count"] = len(likes)
-            post["liked_by_me"] = any(row.get("user_id") == user["id"] for row in likes)
+
+        for post in posts:
+            post["comments"] = comments_by_post.get(str(post["id"]), [])
+            like_state = likes_by_post.get(str(post["id"]), {})
+            post["likes_count"] = like_state.get("count", 0)
+            post["liked_by_me"] = like_state.get("liked_by_me", False)
 
         # Resolve author names separately so a profile relationship/query issue can
         # never suppress forum posts or comments.

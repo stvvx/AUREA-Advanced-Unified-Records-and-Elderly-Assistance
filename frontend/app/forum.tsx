@@ -47,7 +47,8 @@ function Avatar({ name, size = 42 }: { name?: string; size?: number }) {
 
 export default function ForumScreen() {
   const { user } = useAuth();
-  const { language } = useSettings();
+  const { language, colorScheme } = useSettings();
+  const dark = colorScheme === 'dark';
   const t = useTranslation();
   const router = useRouter();
   const [posts, setPosts] = useState<any[]>([]);
@@ -64,6 +65,7 @@ export default function ForumScreen() {
   const [pendingCommentIds, setPendingCommentIds] = useState<Set<string>>(() => new Set());
   const pendingCommentIdsRef = useRef<Set<string>>(new Set());
   const [openComments, setOpenComments] = useState<Record<string, boolean>>({});
+  const hasLoaded = useRef(false);
 
   const token = user?.token;
   const load = useCallback(async () => {
@@ -73,7 +75,7 @@ export default function ForumScreen() {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!hasLoaded.current) setLoading(true);
     setMessage('');
     try {
       const response = await fetch(`${API_BASE_URL}/api/community/posts`, { headers: { Authorization: `Bearer ${token}` } });
@@ -83,7 +85,10 @@ export default function ForumScreen() {
       setMessage('');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not load the community forum.');
-    } finally { setLoading(false); }
+    } finally {
+      hasLoaded.current = true;
+      setLoading(false);
+    }
   }, [token]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
@@ -204,7 +209,7 @@ export default function ForumScreen() {
   const canPost = !!body.trim() && !saving;
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={[styles.safe, dark && darkStyles.safe]} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
           contentContainerStyle={styles.container}
@@ -213,12 +218,12 @@ export default function ForumScreen() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#1F5C3E" colors={['#1F5C3E']} />}
         >
           <Pressable
-            style={styles.backButton}
+            style={[styles.backButton, dark && darkStyles.backButton]}
             onPress={() => router.back()}
             accessibilityRole="button"
             accessibilityLabel={t('Back to previous page')}
           >
-            <Ionicons name="arrow-back" size={22} color="#1F5C3E" />
+            <Ionicons name="arrow-back" size={22} color={dark ? '#9AD6AE' : '#1F5C3E'} />
             <Text style={styles.backButtonText}>Bumalik</Text>
           </Pressable>
 
@@ -234,15 +239,15 @@ export default function ForumScreen() {
                 {language === 'filipino' ? 'Mga usapan ng Pateros' : 'Discussions in Pateros'}
               </Text>
             </View>
-            <View style={styles.heroIcon}><Ionicons name="people" size={34} color="#1F5C3E" /></View>
+            <View style={[styles.heroIcon, dark && darkStyles.heroIcon]}><Ionicons name="people" size={34} color={dark ? '#9AD6AE' : '#1F5C3E'} /></View>
           </View>
 
           {/* Composer */}
-          <View style={styles.composer}>
+          <View style={[styles.composer, dark && darkStyles.surface]}>
             <View style={styles.composerTop}>
               <Avatar name={myName} size={40} />
               <TextInput
-                style={styles.composerInput}
+                style={[styles.composerInput, dark && darkStyles.composerInput]}
                 placeholder="What would you like to share?"
                 placeholderTextColor="#71857A"
                 value={body}
@@ -265,7 +270,7 @@ export default function ForumScreen() {
           </View>
 
           {message ? (
-            <View style={styles.messageCard}>
+            <View style={[styles.messageCard, dark && darkStyles.messageCard]}>
               <Ionicons name="information-circle" size={22} color="#7E5417" />
               <View style={{ flex: 1 }}>
                 <Text style={styles.message}>{message}</Text>
@@ -281,14 +286,14 @@ export default function ForumScreen() {
 
           <View style={styles.sectionRow}>
             <Text style={styles.sectionTitle}>Recent discussions</Text>
-            {!loading && posts.length > 0 && <View style={styles.countPill}><Text style={styles.countPillText}>{posts.length}</Text></View>}
+            {!loading && posts.length > 0 && <View style={[styles.countPill, dark && darkStyles.softSurface]}><Text style={styles.countPillText}>{posts.length}</Text></View>}
           </View>
 
           {loading && !refreshing ? (
             <ActivityIndicator color="#1F5C3E" style={{ marginVertical: 30 }} />
           ) : posts.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <View style={styles.emptyIcon}><Ionicons name="chatbubbles-outline" size={34} color="#1F5C3E" /></View>
+            <View style={[styles.emptyCard, dark && darkStyles.surface]}>
+              <View style={[styles.emptyIcon, dark && darkStyles.softSurface]}><Ionicons name="chatbubbles-outline" size={34} color={dark ? '#9AD6AE' : '#1F5C3E'} /></View>
               <Text style={styles.emptyTitle}>No discussions yet</Text>
               <Text style={styles.empty}>Be the first to start one.</Text>
             </View>
@@ -298,7 +303,7 @@ export default function ForumScreen() {
             const comments = post.comments || [];
             const commentsOpen = !!openComments[post.id];
             return (
-              <View style={styles.post} key={post.id}>
+              <View style={[styles.post, dark && darkStyles.surface]} key={post.id}>
                 {/* Author row */}
                 <View style={styles.postHeader}>
                   <Avatar name={author} />
@@ -312,7 +317,7 @@ export default function ForumScreen() {
                   {isMine && editingPost !== post.id && (
                     <View style={styles.ownerActions}>
                       <Pressable onPress={() => { setEditingPost(post.id); setEditBody(post.body); }} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={t('Edit post')}>
-                        <Ionicons name="create-outline" size={20} color="#1F5C3E" />
+                      <Ionicons name="create-outline" size={20} color={dark ? '#9AD6AE' : '#1F5C3E'} />
                       </Pressable>
                       <Pressable
                         onPress={() => Alert.alert(t('Delete post'), t('Delete this post?'), [{ text: t('Cancel') }, { text: t('Delete'), style: 'destructive', onPress: () => changePost(post.id, 'DELETE').catch((error) => setMessage(error.message)) }])}
@@ -342,12 +347,12 @@ export default function ForumScreen() {
 
                 {/* Action bar */}
                 <View style={styles.actionBar}>
-                  <Pressable onPress={() => void toggleLike(post.id)} style={[styles.pill, post.liked_by_me && styles.pillLiked]} disabled={pendingLikeIds.has(post.id)} accessibilityRole="button" accessibilityLabel={`${t(post.liked_by_me ? 'Unlike post' : 'Like post')}, ${post.likes_count || 0} ${t('likes')}`}>
-                    <Ionicons name={post.liked_by_me ? 'heart' : 'heart-outline'} size={19} color={post.liked_by_me ? '#B3432E' : '#4F6558'} />
+                  <Pressable onPress={() => void toggleLike(post.id)} style={[styles.pill, dark && darkStyles.pill, post.liked_by_me && styles.pillLiked]} disabled={pendingLikeIds.has(post.id)} accessibilityRole="button" accessibilityLabel={`${t(post.liked_by_me ? 'Unlike post' : 'Like post')}, ${post.likes_count || 0} ${t('likes')}`}>
+                    <Ionicons name={post.liked_by_me ? 'heart' : 'heart-outline'} size={19} color={post.liked_by_me ? '#B3432E' : dark ? '#B7C9BC' : '#4F6558'} />
                     <Text style={[styles.pillText, post.liked_by_me && { color: '#B3432E' }]}>{post.likes_count || 0}</Text>
                   </Pressable>
-                  <Pressable onPress={() => setOpenComments((c) => ({ ...c, [post.id]: !c[post.id] }))} style={[styles.pill, commentsOpen && styles.pillActive]} accessibilityRole="button" accessibilityLabel={t('Toggle comments')}>
-                    <Ionicons name={commentsOpen ? 'chatbubble' : 'chatbubble-outline'} size={18} color={commentsOpen ? '#1F5C3E' : '#4F6558'} />
+                  <Pressable onPress={() => setOpenComments((c) => ({ ...c, [post.id]: !c[post.id] }))} style={[styles.pill, dark && darkStyles.pill, commentsOpen && (dark ? darkStyles.pillActive : styles.pillActive)]} accessibilityRole="button" accessibilityLabel={t('Toggle comments')}>
+                    <Ionicons name={commentsOpen ? 'chatbubble' : 'chatbubble-outline'} size={18} color={commentsOpen ? (dark ? '#9AD6AE' : '#1F5C3E') : dark ? '#B7C9BC' : '#4F6558'} />
                     <Text style={[styles.pillText, commentsOpen && { color: '#1F5C3E' }]}>{comments.length}</Text>
                   </Pressable>
                 </View>
@@ -361,7 +366,7 @@ export default function ForumScreen() {
                       return (
                         <View style={styles.comment} key={comment.id}>
                           <Avatar name={cName} size={30} />
-                          <View style={styles.commentBubble}>
+                          <View style={[styles.commentBubble, dark && darkStyles.commentBubble]}>
                             <Text style={styles.commentMeta}>{cName}{cMine ? ` · ${t('You')}` : ''}</Text>
                             {editingComment === comment.id
                               ? <TextInput style={styles.commentEditInput} value={editBody} onChangeText={setEditBody} multiline />
@@ -386,7 +391,7 @@ export default function ForumScreen() {
                 )}
 
                 {/* Comment composer */}
-                <View style={styles.commentComposer}>
+                    <View style={[styles.commentComposer, dark && darkStyles.commentComposer]}>
                   <TextInput
                     style={styles.commentInput}
                     placeholder="Add a comment..."
@@ -521,4 +526,20 @@ const styles = StyleSheet.create({
   sendButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#1F5C3E', alignItems: 'center', justifyContent: 'center' },
   sendButtonDisabled: { backgroundColor: '#A9BDB0' },
 
+});
+
+const darkStyles = StyleSheet.create({
+  safe: { backgroundColor: '#101713' },
+  surface: { backgroundColor: '#19231D', borderColor: '#33483A' },
+  softSurface: { backgroundColor: '#243229' },
+  backButton: { backgroundColor: '#243229' },
+  heroIcon: { backgroundColor: '#19231D' },
+  composerInput: { backgroundColor: '#243229' },
+  messageCard: { backgroundColor: '#382F1C', borderLeftColor: '#C99B45' },
+  countPill: { backgroundColor: '#243229' },
+  emptyIcon: { backgroundColor: '#243229' },
+  commentBubble: { backgroundColor: '#243229' },
+  commentComposer: { backgroundColor: '#243229' },
+  pill: { backgroundColor: '#243229' },
+  pillActive: { backgroundColor: '#304633' },
 });
