@@ -63,6 +63,7 @@ class SpeechEngine {
   private handsFreeEnabled = true;
   private vadTimer: any = null;
   private handsFreeRecorder: AudioRecorder | null = null;
+  private finishHandsFreeCapture: (() => void) | null = null;
   private handsFreeSttAbortController: AbortController | null = null;
 
   private handsFreeSession = 0;
@@ -230,7 +231,7 @@ class SpeechEngine {
   private deliverHandsFreeTranscript(
     text: string,
     onTranscript: (text: string) => void
-  ): void {
+  ): boolean {
     const normalized = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     const now = Date.now();
     if (
@@ -238,11 +239,12 @@ class SpeechEngine {
       (normalized === this.lastDeliveredTranscript && now - this.lastDeliveredTranscriptAt < 2000)
     ) {
       console.log('[LOLO STT] Suppressed duplicate/empty transcript.');
-      return;
+      return false;
     }
     this.lastDeliveredTranscript = normalized;
     this.lastDeliveredTranscriptAt = now;
     onTranscript(text.trim());
+    return true;
   }
 
   private waitForNativeAudioLoaded(
@@ -1594,6 +1596,12 @@ await this.waitForNativeAudioLoaded(sound);
     return this.handsFreeEnabled;
   }
 
+  public finishHandsFree(): boolean {
+    if (!this.handsFreeActive || !this.finishHandsFreeCapture) return false;
+    this.finishHandsFreeCapture();
+    return true;
+  }
+
   public setHandsFreeEnabled(enabled: boolean, reason: string): void {
     if (this.handsFreeEnabled === enabled) {
       console.log(`[LOLO MIC] Mute state unchanged muted=${!enabled} reason=${reason}`);
@@ -1610,6 +1618,7 @@ await this.waitForNativeAudioLoaded(sound);
     this.handsFreeSession++;   // cancels any running or pending recording cycle
     this.handsFreeActive = false;
     this.isListeningActive = false;
+    this.finishHandsFreeCapture = null;
     console.log(`[LOLO MIC] Hands-free stop requested reason=${reason} wasListening=${wasListening}`);
 
     this.handsFreeSttAbortController?.abort();
@@ -1654,6 +1663,7 @@ await this.waitForNativeAudioLoaded(sound);
     let lastResultAt = 0;
     let lastResultWasFinal = false;
     let firstBrowserResultLogged = false;
+    let manualFinishRequested = false;
     const FINAL_RESULT_PAUSE_MS = 450;
     const INTERIM_RESULT_PAUSE_MS = 850;
 
@@ -1736,6 +1746,16 @@ await this.waitForNativeAudioLoaded(sound);
             .join(' ');
           interimTranscript = '';
         }
+        if (manualFinishRequested) {
+          const transcript = finalTranscript.trim();
+          delivered = true;
+          this.isListeningActive = false;
+          this.stopHandsFree('manual_finish');
+          if (!this.deliverHandsFreeTranscript(transcript, onTranscript)) {
+            onError?.(new Error('No speech detected. Please try again.'));
+          }
+          return;
+        }
         setTimeout(() => {
           if (isCurrentSession() && !delivered) {
             try {
@@ -1747,6 +1767,22 @@ await this.waitForNativeAudioLoaded(sound);
             }
           }
         }, 150);
+      }
+    };
+
+    this.finishHandsFreeCapture = () => {
+      if (!isCurrentSession() || delivered) return;
+      manualFinishRequested = true;
+      if (this.webFinalizeTimer) {
+        clearTimeout(this.webFinalizeTimer);
+        this.webFinalizeTimer = null;
+      }
+      try {
+        this.recognition?.stop();
+      } catch (error) {
+        delivered = true;
+        this.stopHandsFree('manual_finish_error');
+        onError?.(error);
       }
     };
 
@@ -1790,7 +1826,7 @@ await this.waitForNativeAudioLoaded(sound);
     this.isListeningActive = true;
 
     const MIN_VOICED_MS    = 350;
-    const SILENCE_END_MS   = 750;
+    const SILENCE_END_MS   = 600;
     const IDLE_RESTART_MS  = 12000;
     const POLL_MS          = 60;
     const WARMUP_MS        = 400;
@@ -1837,6 +1873,8 @@ await this.waitForNativeAudioLoaded(sound);
         let sub: any = null;
         let timer: any = null;
         let lastEventMeteringAt = 0;
+        let manualFinishRequested = false;
+        let finishCapture: (() => void) | null = null;
 
         const cleanup = () => {
           if (timer) {
@@ -1846,6 +1884,9 @@ await this.waitForNativeAudioLoaded(sound);
           }
           try { sub?.remove(); } catch {}
           sub = null;
+          if (this.finishHandsFreeCapture === finishCapture) {
+            this.finishHandsFreeCapture = null;
+          }
         };
 
         const finish = async (fromIdle: boolean) => {
@@ -1934,11 +1975,17 @@ await this.waitForNativeAudioLoaded(sound);
               this.handsFreeActive   = false;
               this.isListeningActive = false;
               console.log(`[LATENCY] stt_text_ready chars=${text.length}`);
-              this.deliverHandsFreeTranscript(text, onTranscript);
+              if (!this.deliverHandsFreeTranscript(text, onTranscript) && manualFinishRequested) {
+                onError?.(new Error('No new speech detected. Please try again.'));
+              }
             } else if (res.error === 'quota_exceeded') {
               this.handsFreeActive   = false;
               this.isListeningActive = false;
               onError?.(new Error('quota_exceeded'));
+            } else if (manualFinishRequested) {
+              this.handsFreeActive = false;
+              this.isListeningActive = false;
+              onError?.(new Error('No speech detected. Please try again.'));
             } else {
               void cycle();
             }
@@ -1952,6 +1999,20 @@ await this.waitForNativeAudioLoaded(sound);
             onError?.(e instanceof Error ? e : new Error(msg));
           }
         };
+
+        finishCapture = () => {
+          if (
+            finished ||
+            !this.handsFreeEnabled ||
+            !this.handsFreeActive ||
+            session !== this.handsFreeSession
+          ) {
+            return;
+          }
+          manualFinishRequested = true;
+          void finish(false);
+        };
+        this.finishHandsFreeCapture = finishCapture;
 
         const tick = (db: number | null) => {
           if (finished) return;
@@ -1977,10 +2038,18 @@ await this.waitForNativeAudioLoaded(sound);
           let voiceActive = false;
 
           if (db !== null && db > -155) {
-            // noise floor: drops to new lows instantly, creeps up slowly (~1.7 dB/s)
-            floorDb =
-              floorDb === null ? db : db < floorDb ? db : floorDb + dt * 0.0017;
-            const threshold = Math.max(floorDb + MARGIN_DB, -42);
+            if (floorDb === null) {
+              floorDb = db;
+            } else if (!speechDetected) {
+              // Calibrate below the gate so sustained speech cannot raise the noise floor.
+              if (db < floorDb) {
+                floorDb = db;
+              } else if (db <= Math.max(floorDb + MARGIN_DB, -42)) {
+                floorDb += dt * 0.0017;
+              }
+            }
+            const currentFloorDb = floorDb;
+            const threshold = Math.max(currentFloorDb + MARGIN_DB, -42);
 
             if (elapsed >= WARMUP_MS && db > threshold) {
               voiceActive = true;
@@ -1993,7 +2062,7 @@ await this.waitForNativeAudioLoaded(sound);
             if (now - lastLogAt > 1000) {
               lastLogAt = now;
               console.log(
-                `[LOLO VAD] db=${db.toFixed(0)} floor=${floorDb.toFixed(0)} thr=${threshold.toFixed(0)} speech=${speechDetected}`
+                `[LOLO VAD] db=${db.toFixed(0)} floor=${currentFloorDb.toFixed(0)} thr=${threshold.toFixed(0)} active=${voiceActive} speech=${speechDetected} silence_ms=${speechDetected ? now - lastVoiceAt : 0}`
               );
             }
           }

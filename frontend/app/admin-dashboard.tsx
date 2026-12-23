@@ -164,9 +164,9 @@ function BarangayDistributionChart({ counts, mode, dark }: { counts: Record<stri
 }
 
 const chartStyles = StyleSheet.create({
-  picker: { alignSelf: 'flex-start', flexDirection: 'row', gap: 4, padding: 4, margin: 12, borderRadius: 14, backgroundColor: '#EDF3EA' },
+  picker: { alignSelf: 'stretch', flexDirection: 'row', gap: 4, padding: 4, margin: 12, borderRadius: 14, backgroundColor: '#EDF3EA' },
   pickerDark: { backgroundColor: '#243229' },
-  pickerButton: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 10 },
+  pickerButton: { flex: 1, minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 10 },
   pickerButtonActive: { backgroundColor: '#1F5C3E' },
   pickerButtonActiveDark: { backgroundColor: '#9AD6AE' },
   pickerText: { color: '#41564A', fontSize: 12, fontWeight: '700' },
@@ -1086,6 +1086,7 @@ export default function AdminDashboard() {
   const [refreshing, setRefreshing]     = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [psaPopulation, setPsaPopulation] = useState<PsaPopulation | null>(null);
+  const [psaLoading, setPsaLoading] = useState(true);
   const [psaError, setPsaError] = useState('');
   const [lastSynced, setLastSynced]     = useState<Date | null>(null);
   const [activeTab, setActiveTab] = useState<'users' | 'transactions' | 'seniors' | 'issues' | 'audit'>('users');
@@ -1303,8 +1304,9 @@ export default function AdminDashboard() {
   }, [isSuperAdmin, activeTab, showToast, user?.token]);
 
   const loadPopulation = useCallback(async (signal?: AbortSignal) => {
+    if (!signal?.aborted) setPsaLoading(true);
     try {
-      const response = await fetch(`${getBaseUrl()}/api/population/pateros`, { signal });
+      const response = await fetch(`${API_BASE_URL}/api/population/pateros`, { signal });
       if (!response.ok) throw new Error('Population data is unavailable.');
       const data: PsaPopulation = await response.json();
       if (!data.census || !Array.isArray(data.barangays) || !Number.isInteger(data.population)
@@ -1314,6 +1316,8 @@ export default function AdminDashboard() {
       if (!signal?.aborted) { setPsaPopulation(data); setPsaError(''); }
     } catch {
       if (!signal?.aborted) setPsaError('Unable to refresh PSA data.');
+    } finally {
+      if (!signal?.aborted) setPsaLoading(false);
     }
   }, []);
 
@@ -1590,6 +1594,8 @@ export default function AdminDashboard() {
             start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
             style={s.banner}
           >
+            <View pointerEvents="none" style={s.bannerOrbLarge} />
+            <View pointerEvents="none" style={s.bannerOrbSmall} />
             <View style={s.bannerTop}>
               <View style={s.bannerLeft}>
                 <View style={s.rolePill}>
@@ -1609,7 +1615,10 @@ export default function AdminDashboard() {
                     </Text>
                   </View>
                 )}
-                <Text style={s.bannerDate} numberOfLines={1}>{getTodayLabel()}</Text>
+                <View style={s.bannerDatePill}>
+                  <Ionicons name="calendar-outline" size={14} color={C.primaryBright} />
+                  <Text style={s.bannerDate} numberOfLines={1}>{getTodayLabel()}</Text>
+                </View>
               </View>
               <View style={s.bannerArt}>
                 <CartoonPair size={78} animated />
@@ -1791,7 +1800,9 @@ export default function AdminDashboard() {
           <View style={s.operationsSection}>
             <View style={s.sectionHeading}>
               <View><Text style={s.operationsTitle}>OSCA operations</Text><Text style={s.operationsSub}>Manage senior services and resident support</Text></View>
-              <Ionicons name="grid-outline" size={20} color={C.primary} />
+              <View style={s.operationsHeadingIcon}>
+                <Ionicons name="grid-outline" size={18} color={C.primary} />
+              </View>
             </View>
             <View style={s.actionGrid}>
               {actions.map((action, index) => (
@@ -1808,6 +1819,7 @@ export default function AdminDashboard() {
                     <Text style={s.actionTitle}>{action.label}</Text>
                     <Text style={s.actionDesc} numberOfLines={2}>{action.desc}</Text>
                   </View>
+                  <Ionicons name="chevron-forward" size={16} color={C.inkFaint} />
                 </Pressable>
               ))}
             </View>
@@ -2164,7 +2176,31 @@ export default function AdminDashboard() {
                 <Pressable accessibilityRole="link" onPress={() => { void Linking.openURL('https://rssoncr.psa.gov.ph/sites/default/files/CIF%20MUNICIPALITY%20OF%20PATEROS%202022.pdf'); }}><Text style={s.populationSource}>Age source: PSA Pateros Countryside in Figures 2022, Table 1.4 (2020 CPH) ↗</Text></Pressable>
               </View>
             </View>
-          </View> : <View style={s.populationCard}><View style={s.populationFooter}>{psaError ? <><Text style={s.populationSource}>{psaError}</Text><Pressable onPress={() => { void loadPopulation(); }}><Text style={s.smallActionText}>Retry</Text></Pressable></> : <ActivityIndicator color={C.primary} />}</View></View>}
+          </View> : <View style={s.populationCard}>
+            <View style={s.populationState} accessibilityRole={psaLoading ? 'progressbar' : undefined}>
+              {psaLoading ? (
+                <>
+                  <ActivityIndicator size="large" color={C.primary} />
+                  <Text style={s.populationStateTitle}>Loading population data</Text>
+                  <Text style={s.populationStateText}>Checking the latest official PSA figures…</Text>
+                </>
+              ) : (
+                <>
+                  <Ionicons name="alert-circle-outline" size={30} color={C.danger} />
+                  <Text style={s.populationStateTitle}>Population data unavailable</Text>
+                  <Text style={s.populationStateText}>{psaError || 'Unable to refresh PSA data.'}</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => { void loadPopulation(); }}
+                    style={({ pressed }) => [s.populationRetryButton, pressed && s.pressed]}
+                  >
+                    <Ionicons name="refresh-outline" size={16} color={C.white} />
+                    <Text style={s.populationRetryText}>Try again</Text>
+                  </Pressable>
+                </>
+              )}
+            </View>
+          </View>}
         </View>
 
         {/* ── SUPER ADMIN: MANAGEMENT ── */}
@@ -2496,7 +2532,7 @@ export default function AdminDashboard() {
 const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create({
   safe:   { flex: 1, backgroundColor: C.bg },
   scroll: { flex: 1 },
-  container: { paddingHorizontal: sp(5), paddingTop: sp(2), paddingBottom: sp(10) },
+  container: { width: '100%', maxWidth: 1440, alignSelf: 'center', paddingHorizontal: sp(5), paddingTop: sp(3), paddingBottom: sp(10) },
   pressed: { opacity: 0.82, transform: [{ scale: 0.985 }] },
 
   // Header
@@ -2504,6 +2540,8 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     backgroundColor: C.primaryDark, borderRadius: R.hero,
     paddingVertical: 16, paddingHorizontal: 18, marginTop: sp(1), marginBottom: sp(4),
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
+    ...shadow(C.primaryDark, 0.12, 12, 4),
   },
   // Inside the super-admin hero the header shares the hero's surface.
   headerFlat: {
@@ -2566,9 +2604,14 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   },
   superWelcomeFooterText: { fontFamily: 'InterBody', fontSize: 12, color: 'rgba(255,255,255,0.68)' },
   operationsSection: { marginBottom: sp(6) },
-  sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
   operationsTitle: { fontFamily: 'FraunTitle', fontSize: 22, color: C.ink, letterSpacing: -0.2 },
   operationsSub: { fontFamily: 'InterBody', fontSize: 13, color: C.inkSoft, marginTop: 2 },
+  operationsHeadingIcon: {
+    width: 42, height: 42, borderRadius: 14,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: C.primarySoft, borderWidth: 1, borderColor: C.line,
+  },
 
   // Emergency card: red means "act now"
   urgentEmergencyCard: {
@@ -2632,10 +2675,10 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   operationCard: {
     ...surface(C, dark),
     flexDirection: 'row', alignItems: 'center', gap: 12,
-    width: '48%', minHeight: 84, padding: 14, borderRadius: R.card,
+    width: '48%', minHeight: 92, padding: 15, borderRadius: R.card,
   },
-  actionIcon: { width: 44, height: 44, borderRadius: R.control, alignItems: 'center', justifyContent: 'center' },
-  actionTitle: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '700', color: C.ink, lineHeight: 19 },
+  actionIcon: { width: 46, height: 46, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  actionTitle: { fontFamily: 'InterBody', fontSize: 14.5, fontWeight: '700', color: C.ink, lineHeight: 20 },
   actionDesc: { fontFamily: 'InterBody', fontSize: 12, lineHeight: 17, color: C.inkSoft, marginTop: 2 },
 
   // Banner
@@ -2643,7 +2686,17 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     marginBottom: sp(5), borderRadius: R.hero,
     ...shadow(C.primaryDark, 0.22, 16, 8),
   },
-  banner: { borderRadius: R.hero, padding: sp(5), overflow: 'hidden' },
+  banner: { minHeight: 196, borderRadius: R.hero, padding: sp(5), overflow: 'hidden' },
+  bannerOrbLarge: {
+    position: 'absolute', width: 220, height: 220, borderRadius: 110,
+    top: -118, right: -44, borderWidth: 1, borderColor: 'rgba(255,255,255,0.11)',
+    backgroundColor: 'rgba(255,255,255,0.035)',
+  },
+  bannerOrbSmall: {
+    position: 'absolute', width: 132, height: 132, borderRadius: 66,
+    top: 62, right: 106, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'rgba(255,255,255,0.025)',
+  },
   bannerTop: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   bannerLeft: { flex: 1, paddingRight: sp(2), paddingBottom: sp(1) },
   bannerArt: { paddingTop: sp(3) },
@@ -2659,7 +2712,13 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   bannerEmail: { fontFamily: 'InterBody', fontSize: 12.5, color: 'rgba(255,255,255,0.68)', marginTop: 4 },
   bannerHealthCenter: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, maxWidth: '100%' },
   bannerHealthCenterText: { flexShrink: 1, fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, color: C.white },
-  bannerDate:  { fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, color: C.primaryBright, marginTop: 6 },
+  bannerDatePill: {
+    alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7,
+    borderRadius: R.pill, backgroundColor: 'rgba(255,255,255,0.09)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)',
+    paddingHorizontal: 11, paddingVertical: 7, marginTop: 12,
+  },
+  bannerDate:  { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.primaryBright },
   bannerStats: { flexDirection: 'row', gap: sp(2), marginTop: sp(5) },
   bannerStat: {
     flex: 1, borderRadius: R.card, padding: sp(3),
@@ -2779,6 +2838,24 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     ...surface(C, dark),
     borderRadius: R.card, overflow: 'hidden', marginBottom: sp(6),
   },
+  populationState: {
+    minHeight: 260, alignItems: 'center', justifyContent: 'center',
+    gap: 10, paddingHorizontal: 24, paddingVertical: 28,
+  },
+  populationStateTitle: {
+    fontFamily: 'InterBody', fontWeight: '700', fontSize: 16, color: C.ink,
+    textAlign: 'center', marginTop: 4,
+  },
+  populationStateText: {
+    maxWidth: 360, fontFamily: 'InterBody', fontSize: 13, lineHeight: 19,
+    color: C.inkSoft, textAlign: 'center',
+  },
+  populationRetryButton: {
+    minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: 8, marginTop: 6, paddingHorizontal: 18, borderRadius: R.pill,
+    backgroundColor: C.primaryDark,
+  },
+  populationRetryText: { fontFamily: 'InterBody', fontWeight: '700', fontSize: 13, color: C.white },
   populationSummary: {
     flexDirection: 'row', alignItems: 'center', gap: 14,
     padding: sp(5), backgroundColor: C.primaryDark,

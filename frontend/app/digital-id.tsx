@@ -15,7 +15,7 @@ import {
   Alert,
   useWindowDimensions,
 } from 'react-native';
-import { Text } from '../components/AppText';
+import { ForceLightTextProvider, Text } from '../components/AppText';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -423,8 +423,9 @@ function DigitalIdContent() {
             {/* ══════════════════════════════════════════════════════════════════════
                 CARD VIEW CONTAINER
             ══════════════════════════════════════════════════════════════════════ */}
-            <View style={[s.cardOuterShadow, shadow(C.ink, 0.25, 20, 10)]}>
-              {activeSide === 'front' ? (
+            <ForceLightTextProvider>
+              <View style={[s.cardOuterShadow, shadow(C.ink, 0.25, 20, 10)]}>
+                {activeSide === 'front' ? (
                 /* ─── FRONT ID CARD (Exact Replica of Pateros OSCA ID) ─── */
                 <View style={s.idCard}>
                   {/* Decorative Background Geometric Watermarks */}
@@ -721,8 +722,9 @@ function DigitalIdContent() {
                     </View>
                   </View>
                 </View>
-              )}
-            </View>
+                )}
+              </View>
+            </ForceLightTextProvider>
 
             {/* Flip / Action Floating Pill Buttons */}
             <View style={s.actionRow}>

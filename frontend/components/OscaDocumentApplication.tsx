@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text, TextInput } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,6 +15,7 @@ import {
   type PhysicalIdType,
 } from '../services/oscaDocumentApi';
 import type { OscaApplicationOptions } from './applications/osca/types';
+import { s as applicationStyles } from './applications/ApplicationLayout';
 import { PhysicalIdButton } from './PhysicalIdControls';
 import { ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
 import { API_BASE_URL } from '../services/loloApi';
@@ -34,13 +35,19 @@ const statusLabels = {
 const RATING_LABELS = ['', 'Hindi maganda', 'Medyo mahina', 'Okay lang', 'Maganda', 'Napakahusay'];
 
 function Callout({ icon, tone, children }: { icon: keyof typeof Ionicons.glyphMap; tone: 'info' | 'warn' | 'error' | 'ok'; children: React.ReactNode }) {
-  const t = tone === 'warn' ? { bg: '#FCF1DB', fg: '#7E5417', bar: '#D9A441' }
-    : tone === 'error' ? { bg: '#FBEAE6', fg: '#8E2F1D', bar: '#B3432E' }
-    : tone === 'ok' ? { bg: '#E8F3EC', fg: '#1F5C3E', bar: '#1F5C3E' }
-    : { bg: '#E4EEF8', fg: '#1F4E79', bar: '#4A86C5' };
+  const dark = useSettings().colorScheme === 'dark';
+  const t = dark
+    ? tone === 'warn' ? { bg: '#382C18', fg: '#FFFFFF', icon: '#F2C879', bar: '#B98B3E' }
+      : tone === 'error' ? { bg: '#38211D', fg: '#FFFFFF', icon: '#FFAB9C', bar: '#C96554' }
+        : tone === 'ok' ? { bg: '#1D3024', fg: '#FFFFFF', icon: '#8BD3A6', bar: '#62A77B' }
+          : { bg: '#1B2B3A', fg: '#FFFFFF', icon: '#A8D4FF', bar: '#70A6D8' }
+    : tone === 'warn' ? { bg: '#FCF1DB', fg: '#7E5417', icon: '#7E5417', bar: '#D9A441' }
+      : tone === 'error' ? { bg: '#FBEAE6', fg: '#8E2F1D', icon: '#8E2F1D', bar: '#B3432E' }
+        : tone === 'ok' ? { bg: '#E8F3EC', fg: '#1F5C3E', icon: '#1F5C3E', bar: '#1F5C3E' }
+          : { bg: '#E4EEF8', fg: '#1F4E79', icon: '#1F4E79', bar: '#4A86C5' };
   return (
     <View style={[aLight.callout, { backgroundColor: t.bg, borderLeftColor: t.bar }]}>
-      <Ionicons name={icon} size={21} color={t.fg} />
+      <Ionicons name={icon} size={21} color={t.icon} />
       <Text style={[aLight.calloutText, { color: t.fg }]}>{children}</Text>
     </View>
   );
@@ -229,7 +236,14 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
 
   return (
     <SafeAreaView style={a.screen}>
-      <ScrollView key={application?.id ?? 'form'} contentContainerStyle={a.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <ScrollView
+        key={application?.id ?? 'form'}
+        style={{ flex: 1 }}
+        contentContainerStyle={a.content}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false}
+      >
         <ServiceHero title={options.title} onBack={() => router.back()} description="I-track ang iyong request o magsumite ng kumpletong application para sa serbisyong ito." />
 
         {!token && <Callout icon="log-in-outline" tone="warn">Mag-sign in muna para makapag-apply.</Callout>}
@@ -500,25 +514,37 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
                   )}
                 </View>
 
-                {/* Submit */}
-                <View style={a.submitWrap}>
-                  {!canSubmit && !submitting && (
-                    <View style={a.hintRow}>
-                      <Ionicons name="lock-closed-outline" size={15} color="#71857A" />
-                      <Text style={a.hintText}>Kumpletuhin muna ang lahat ng kailangan para ma-submit.</Text>
-                    </View>
-                  )}
-                  <PhysicalIdButton
-                    label={submitting ? 'Sine-submit na…' : 'I-submit sa OSCA'}
-                    disabled={!canSubmit || submitting}
-                    onPress={() => void submit()}
-                  />
-                </View>
               </>
             )}
           </>
         )}
       </ScrollView>
+      {applicationFormVisible && (
+        <View style={a.stickyFooter}>
+          <View style={a.submitWrap}>
+            {!canSubmit && !submitting && (
+              <View style={a.hintRow}>
+                <Ionicons name="lock-closed-outline" size={15} color="#71857A" />
+                <Text style={a.hintText}>Kumpletuhin muna ang lahat ng kailangan para ma-submit.</Text>
+              </View>
+            )}
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canSubmit || submitting }}
+              style={[applicationStyles.submitButton, (!canSubmit || submitting) && applicationStyles.submitButtonDisabled]}
+              onPress={() => void submit()}
+              activeOpacity={0.9}
+              disabled={!canSubmit || submitting}
+            >
+              {submitting ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <Text style={applicationStyles.submitText}>Submit Application</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
 
       {/* Feedback sheet */}
       <Modal visible={feedbackOpen} transparent animationType="slide" onRequestClose={() => setFeedbackOpen(false)}>
@@ -574,6 +600,7 @@ const SHADOW = {
 const aLight = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#F6F8F2' },
   content: { padding: 16, paddingBottom: 56, gap: 14 },
+  stickyFooter: { paddingHorizontal: 16, paddingVertical: 8, backgroundColor: '#F6F8F2' },
   pressed: { opacity: 0.85, transform: [{ scale: 0.99 }] },
 
   loadingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 6 },
@@ -646,6 +673,7 @@ const aLight = StyleSheet.create({
 const aDark = StyleSheet.create({
   ...aLight,
   screen: { ...aLight.screen, backgroundColor: '#101713' },
+  stickyFooter: { ...aLight.stickyFooter, backgroundColor: '#101713' },
   card: { ...aLight.card, backgroundColor: '#19251E', borderColor: '#30443A' },
   feedbackCard: { ...aLight.feedbackCard, backgroundColor: '#19251E', borderColor: '#30443A' },
   feedbackTitle: { ...aLight.feedbackTitle, color: '#F2F6F2' },

@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View, type TextInputProps } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TouchableOpacity, View, type TextInputProps } from 'react-native';
 import { Text, TextInput } from './AppText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -7,8 +7,11 @@ import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../context/AuthContext';
 import { oscaDocumentRequest, type OscaDocumentApplication, type OscaDocumentRequirements } from '../services/oscaDocumentApi';
 import { API_BASE_URL } from '../services/loloApi';
+import { s as applicationStyles } from './applications/ApplicationLayout';
 import { PhysicalIdButton, usePhysicalIdStyles } from './PhysicalIdControls';
 import { ServiceFeedbackSheet, ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
+import { useSettings } from '../context/SettingsContext';
+import { DARK_SURFACES } from '../lib/appTheme';
 
 /* ───────────────────────── Types & data ───────────────────────── */
 
@@ -149,6 +152,7 @@ function ChoiceGroup({ label, invalid, children }: { label: string; invalid?: bo
 
 export default function PhilHealthApplication() {
   const s = usePhysicalIdStyles();
+  const dark = useSettings().colorScheme === 'dark';
   const router = useRouter();
   const { user } = useAuth();
   const token = user?.token;
@@ -350,12 +354,22 @@ export default function PhilHealthApplication() {
     return null;
   }
 
-  const showFormArea = requirements && (!checklist?.application || ['Returned', 'Released'].includes(checklist.application.status));
   const app = checklist?.application;
+  const hasSubmittedFeedback = app?.status === 'Endorsed' && !!checklist?.feedback;
+  const showFormArea = requirements && (
+    !app
+    || ['Returned', 'Released'].includes(app.status)
+    || hasSubmittedFeedback
+  );
 
   return (
     <SafeAreaView style={s.screen}>
-      <ScrollView contentContainerStyle={[s.content, { gap: 16, paddingBottom: 40 }]} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={[s.content, { gap: 16, paddingBottom: 40 }]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
         <ServiceHero title="PhilHealth Member Registration" onBack={() => router.back()} description="Digital PMRF (UHC v.1 January 2020). Punan lang ang mga detalye. Hindi mo na kailangang mag-download o mag-attach ng PMRF." />
 
         {!token && <View style={t.notice}><Text style={t.noticeText}>Mag-sign in muna para makapag-apply.</Text></View>}
@@ -367,30 +381,18 @@ export default function PhilHealthApplication() {
         )}
 
         {/* Application receipt */}
-        {app && <ServiceReceiptCard title="PhilHealth application" status={app.status} statusLabel={app.status === 'Endorsed' ? 'Na-endorse na sa PhilHealth' : undefined} reference={app.id} date={app.created_at} note={app.review_note} />}
+        {app && !hasSubmittedFeedback && <ServiceReceiptCard title="PhilHealth application" status={app.status} statusLabel={app.status === 'Endorsed' ? 'Na-endorse na sa PhilHealth' : undefined} reference={app.id} date={app.created_at} note={app.review_note} />}
 
         {/* Feedback */}
-        {app?.status === 'Endorsed' && (
-          <View style={t.section}>
+        {app?.status === 'Endorsed' && !hasSubmittedFeedback && (
+          <View style={[t.section, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]}>
             <View style={t.sectionHead}>
               <View style={[t.sectionBar, { backgroundColor: C.gold }]} />
-              <Text accessibilityRole="header" style={t.sectionTitle}>{checklist?.feedback ? 'Salamat sa feedback mo' : 'Kailangan ang feedback'}</Text>
+              <Text accessibilityRole="header" style={[t.sectionTitle, dark && { color: '#FFFFFF' }]}>Kailangan ang feedback</Text>
             </View>
             <View style={t.sectionBody}>
-              {checklist?.feedback ? (
-                <>
-                  <View style={{ flexDirection: 'row', gap: 2 }}>
-                    {[1, 2, 3, 4, 5].map(v => <Text key={v} style={[t.star, { color: v <= checklist.feedback!.rating ? C.gold : '#B9C4BD' }]}>{v <= checklist.feedback!.rating ? '★' : '☆'}</Text>)}
-                  </View>
-                  <Text style={t.sectionHint}>PhilHealth coverage assistance · {checklist.feedback.rating} / 5</Text>
-                  <Text style={t.bodyText}>{checklist.feedback.comments}</Text>
-                </>
-              ) : (
-                <>
-                  <Text style={t.sectionHint}>Na-endorse na ang PhilHealth application mo.</Text>
-                  <PhysicalIdButton label="Give feedback" onPress={() => setFeedbackOpen(true)} />
-                </>
-              )}
+              <Text style={[t.sectionHint, dark && { color: '#FFFFFF' }]}>Na-endorse na ang PhilHealth application mo.</Text>
+              <PhysicalIdButton label="Give feedback" onPress={() => setFeedbackOpen(true)} />
             </View>
           </View>
         )}
@@ -413,7 +415,7 @@ export default function PhilHealthApplication() {
             )}
 
             {/* Step 0b: PIN gate */}
-            {isAmendment && !showForm && (
+            {showFormArea && isAmendment && !showForm && (
               <Section title="Existing PhilHealth number" hint="Ilagay ang 12-digit PhilHealth identification number, tapos pindutin ang Continue.">
                 <Field
                   label="PhilHealth number *"
@@ -426,7 +428,6 @@ export default function PhilHealthApplication() {
                   editable={!saving}
                 />
                 <Text style={t.counter}>{(form.philHealthNumber ?? '').length} / 12 digits</Text>
-                <PhysicalIdButton label="Continue" disabled={!/^\d{12}$/.test(form.philHealthNumber ?? '')} onPress={() => setAmendmentPinConfirmed(true)} />
               </Section>
             )}
 
@@ -498,10 +499,6 @@ export default function PhilHealthApplication() {
                   })}
                 </Section>
 
-                <View style={{ gap: 8 }}>
-                  <PhysicalIdButton label={saving ? 'Isinusumite…' : 'I-submit sa OSCA'} disabled={!canSubmit || saving} onPress={() => void submit()} />
-                  {!canSubmit && remaining > 0 && <Text style={[t.sectionHint, { textAlign: 'center' }]}>Sagutan muna ang mga naka-pula para ma-submit.</Text>}
-                </View>
               </>
             )}
           </>
@@ -509,6 +506,34 @@ export default function PhilHealthApplication() {
 
         {token && !loading && !checklist && <PhysicalIdButton label="Subukan ulit" onPress={() => setRefresh(v => v + 1)} />}
       </ScrollView>
+      {showFormArea && showForm && token && (
+        <View style={{ paddingHorizontal: 18, paddingVertical: 8, gap: 8 }}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !canSubmit || saving }}
+            style={[applicationStyles.submitButton, (!canSubmit || saving) && applicationStyles.submitButtonDisabled]}
+            onPress={() => void submit()}
+            activeOpacity={0.9}
+            disabled={!canSubmit || saving}
+          >
+            {saving ? (
+              <ActivityIndicator color="#FFFFFF" size="small" />
+            ) : (
+              <Text style={applicationStyles.submitText}>Submit Application</Text>
+            )}
+          </TouchableOpacity>
+          {!canSubmit && remaining > 0 && <Text style={[t.sectionHint, dark && { color: '#FFFFFF' }, { textAlign: 'center' }]}>Sagutan muna ang mga naka-pula para ma-submit.</Text>}
+        </View>
+      )}
+      {showFormArea && isAmendment && !showForm && (
+        <View style={{ paddingHorizontal: 18, paddingVertical: 8 }}>
+          <PhysicalIdButton
+            label="Continue"
+            disabled={!/^\d{12}$/.test(form.philHealthNumber ?? '')}
+            onPress={() => setAmendmentPinConfirmed(true)}
+          />
+        </View>
+      )}
     </SafeAreaView>
   );
 }

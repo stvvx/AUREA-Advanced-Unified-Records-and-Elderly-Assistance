@@ -829,7 +829,9 @@ export default function MovieBookScreen() {
                       isSelected ? 'radio-button-on' : 'radio-button-off'
                     }
                     size={24}
-                    color={isSelected ? '#1F5C3E' : '#A7A7A7'}
+                    color={isSelected
+                      ? (dark ? '#8BD3A6' : '#1F5C3E')
+                      : (dark ? '#A0B0A4' : '#A7A7A7')}
                   />
                 </TouchableOpacity>
               );
@@ -1618,6 +1620,7 @@ const movieStylesDark = StyleSheet.create({
   emptyTitle: { ...movieStylesLight.emptyTitle, color: '#F2F6F2' },
   emptyDescription: { ...movieStylesLight.emptyDescription, color: '#B8C8BD' },
   movieCard: { ...movieStylesLight.movieCard, backgroundColor: '#19251E', borderColor: '#30443A' },
+  selectedMovieCard: { ...movieStylesLight.selectedMovieCard, backgroundColor: '#20382A', borderColor: '#62A77B' },
   movieTitle: { ...movieStylesLight.movieTitle, color: '#F2F6F2' },
   movieMeta: { ...movieStylesLight.movieMeta, color: '#B8C8BD' },
   movieDescription: { ...movieStylesLight.movieDescription, color: '#B8C8BD' },

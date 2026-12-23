@@ -58,12 +58,14 @@ export default function ApplicationLayout({
   toast,
   hideToast,
   requiresEligibility = true,
+  footer,
   children,
 }: {
   label: string;
   toast: ApplicationToast;
   hideToast: () => void;
   requiresEligibility?: boolean;
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const router = useRouter();
@@ -162,7 +164,13 @@ export default function ApplicationLayout({
       <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
       <Toast visible={toast.visible} message={toast.message} type={toast.type} onHide={hideToast} />
 
-      <ScrollView style={[s.scroll, dark && { backgroundColor: DARK_SURFACES.bg }]} contentContainerStyle={s.container} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={[s.scroll, dark && { backgroundColor: DARK_SURFACES.bg }]}
+        contentContainerStyle={s.container}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false}
+      >
         <ServiceHero title={label} description="Ilagay ang mga detalye sa form at isumite ito sa OSCA." onBack={() => router.back()} />
 
         {!user ? (
@@ -184,6 +192,11 @@ export default function ApplicationLayout({
           <View style={[s.card, dark && { backgroundColor: DARK_SURFACES.card, borderColor: DARK_SURFACES.line }]}>{children}</View>
         )}
       </ScrollView>
+      {user && footer && (
+        <View style={[s.stickyFooter, dark && s.stickyFooterDark]}>
+          <View style={s.stickyFooterContent}>{footer}</View>
+        </View>
+      )}
     </SafeAreaView>
   );
 }
@@ -275,6 +288,21 @@ export const s = StyleSheet.create({
     fontFamily: 'InterBody',
     fontWeight: '700',
     fontSize: 14,
+  },
+  stickyFooter: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    paddingBottom: 8,
+    backgroundColor: '#F6F8F2',
+  },
+  stickyFooterDark: {
+    backgroundColor: DARK_SURFACES.bg,
+  },
+  stickyFooterContent: {
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+    gap: 8,
   },
   label: {
     fontFamily: 'InterBody',

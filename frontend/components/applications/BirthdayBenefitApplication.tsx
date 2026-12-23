@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
-import { Text, TextInput } from '../AppText';
+import { Text as AppText, TextInput } from '../AppText';
 import { useAuth } from '../../context/AuthContext';
 import { getUser } from '../../lib/authApi';
 import ApplicationLayout, { calculateAgeFromDob, FIELD_STYLE as APPLICATION_FIELD_STYLE, s, type ApplicationToast } from './ApplicationLayout';
@@ -9,6 +9,8 @@ import * as ImagePicker from 'expo-image-picker';
 import { formatSeniorId } from '../../lib/seniorId';
 import { submitOctogenarianBenefitApplication } from '../../services/benefitApi';
 import { exportBirthdayBenefitsFormPdf } from '../../services/birthdayBenefitsPdf';
+import { useSettings } from '../../context/SettingsContext';
+import { DARK_SURFACES } from '../../lib/appTheme';
 
 type BenefitAttachment = {
   uri: string;
@@ -26,6 +28,11 @@ const FIELD_STYLE = {
   fontSize: 14.5,
 };
 
+function Text({ style, ...props }: React.ComponentProps<typeof AppText>) {
+  const dark = useSettings().colorScheme === 'dark';
+  return <AppText {...props} style={[style, dark && styles.darkText]} />;
+}
+
 function classifySeniorBenefit(dob?: string): 'Octogenarian' | 'Nonagenarian' | 'Centenarian' | null {
   const age = Number(calculateAgeFromDob(dob));
   if (!Number.isFinite(age) || age < 80) return null;
@@ -41,17 +48,19 @@ function AttachmentStatus({
   label: string;
   attached: boolean;
 }) {
+  const dark = useSettings().colorScheme === 'dark';
   return (
     <View
       style={[
         styles.attachmentStatusRow,
         attached ? styles.attachmentStatusRowAttached : styles.attachmentStatusRowMissing,
+        dark && (attached ? styles.attachmentStatusRowAttachedDark : styles.attachmentStatusRowMissingDark),
       ]}
     >
       <Ionicons
         name={attached ? 'checkmark-circle' : 'alert-circle-outline'}
         size={19}
-        color={attached ? '#1F5C3E' : '#9A5B13'}
+        color={dark ? (attached ? DARK_SURFACES.accent : DARK_SURFACES.goldDark) : (attached ? '#1F5C3E' : '#9A5B13')}
       />
       <Text style={[styles.attachmentStatusText, !attached && styles.attachmentStatusTextMissing]}>
         {label}: {attached ? 'Naka-attach na' : 'Kailangan'}
@@ -70,6 +79,7 @@ export default function BirthdayBenefitApplication({
   eligibilityMessage?: string;
 }) {
   const { user } = useAuth();
+  const dark = useSettings().colorScheme === 'dark';
   const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState<ApplicationToast>({ visible: false, message: '', type: 'error' });
   const [financialAidForm, setFinancialAidForm] = useState({
@@ -331,6 +341,20 @@ export default function BirthdayBenefitApplication({
       label="Birthday Benefits"
       toast={toast}
       hideToast={() => setToast((prev) => ({ ...prev, visible: false }))}
+      footer={(
+        <TouchableOpacity
+          style={[s.submitButton, (submitting || !displayedBenefitType || !isQualifyingAge || !canApply) && s.submitButtonDisabled]}
+          onPress={handleSubmit}
+          activeOpacity={0.9}
+          disabled={submitting || !displayedBenefitType || !isQualifyingAge || !canApply}
+        >
+          {submitting ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={s.submitText}>I-submit ang application</Text>
+          )}
+        </TouchableOpacity>
+      )}
     >
       <>
         <Text style={s.formCaption}>Mag-apply para sa Birthday Benefits</Text>
@@ -405,11 +429,17 @@ export default function BirthdayBenefitApplication({
         </View>
 
         <Text style={s.label}>Benefit category ayon sa edad</Text>
-        <View style={[styles.detectedBenefitCard, (!displayedBenefitType || !isQualifyingAge) && styles.detectedBenefitCardIneligible]}>
+        <View style={[
+          styles.detectedBenefitCard,
+          (!displayedBenefitType || !isQualifyingAge) && styles.detectedBenefitCardIneligible,
+          dark && (displayedBenefitType && isQualifyingAge ? styles.detectedBenefitCardDark : styles.detectedBenefitCardIneligibleDark),
+        ]}>
           <Ionicons
             name={displayedBenefitType && isQualifyingAge ? 'checkmark-circle-outline' : 'alert-circle-outline'}
             size={20}
-            color={displayedBenefitType && isQualifyingAge ? '#1F5C3E' : '#9A5B13'}
+            color={dark
+              ? (displayedBenefitType && isQualifyingAge ? DARK_SURFACES.accent : DARK_SURFACES.goldDark)
+              : (displayedBenefitType && isQualifyingAge ? '#1F5C3E' : '#9A5B13')}
           />
           <Text style={[styles.detectedBenefitText, (!displayedBenefitType || !isQualifyingAge) && styles.detectedBenefitTextIneligible]}>
             {displayedBenefitType && isQualifyingAge
@@ -485,7 +515,7 @@ export default function BirthdayBenefitApplication({
           onPress={() => updateFinancialAidField('isDualCitizen', !financialAidForm.isDualCitizen)}
           activeOpacity={0.8}
         >
-          <Ionicons name={financialAidForm.isDualCitizen ? 'checkbox' : 'square-outline'} size={22} color="#1F5C3E" />
+          <Ionicons name={financialAidForm.isDualCitizen ? 'checkbox' : 'square-outline'} size={22} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} />
           <Text style={styles.checkboxText}>May dual citizenship</Text>
         </TouchableOpacity>
         {financialAidForm.isDualCitizen && (
@@ -505,19 +535,19 @@ export default function BirthdayBenefitApplication({
         <Text style={styles.helperText}>Kailangan ang full-body photo.</Text>
         <View style={styles.attachmentActions}>
           <TouchableOpacity
-            style={styles.attachmentButton}
+            style={[styles.attachmentButton, dark && styles.attachmentButtonDark]}
             onPress={() => chooseFullBodyPhoto('camera')}
             activeOpacity={0.85}
           >
-            <Ionicons name="camera-outline" size={18} color="#1F5C3E" />
+            <Ionicons name="camera-outline" size={18} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} />
             <Text style={styles.attachmentButtonText}>Kumuha ng full-body photo</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={styles.attachmentButton}
+            style={[styles.attachmentButton, dark && styles.attachmentButtonDark]}
             onPress={() => chooseFullBodyPhoto('library')}
             activeOpacity={0.85}
           >
-            <Ionicons name="image-outline" size={18} color="#1F5C3E" />
+            <Ionicons name="image-outline" size={18} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} />
             <Text style={styles.attachmentButtonText}>I-attach ang litrato</Text>
           </TouchableOpacity>
         </View>
@@ -549,10 +579,10 @@ export default function BirthdayBenefitApplication({
 
         <Text style={s.formCaption}>B.3 Mga pangalan ng anak</Text>
         {profileChildren.length > 0 ? (
-          <View style={styles.childrenList}>
+          <View style={[styles.childrenList, dark && styles.childrenListDark]}>
             {profileChildren.map((child, index) => (
-              <View key={child.id || `${child.name}-${index}`} style={styles.childDisplayRow}>
-                <View style={styles.childDisplayNumber}>
+              <View key={child.id || `${child.name}-${index}`} style={[styles.childDisplayRow, dark && styles.childDisplayRowDark]}>
+                <View style={[styles.childDisplayNumber, dark && styles.childDisplayNumberDark]}>
                   <Text style={styles.childDisplayNumberText}>{index + 1}</Text>
                 </View>
                 <View style={styles.childDisplayInfo}>
@@ -630,23 +660,11 @@ export default function BirthdayBenefitApplication({
           />
         </View>
       </>
-      {!canApply && <Text style={styles.eligibilityNotice}>
+      {!canApply && <Text style={[styles.eligibilityNotice, dark && styles.eligibilityNoticeDark]}>
         {eligibilityMessage || 'Hindi ka pa qualified para mag-apply ulit. Maa-update ang eligibility ayon sa edad na nasa profile mo.'}
       </Text>}
-      <TouchableOpacity
-        style={[s.submitButton, (submitting || !displayedBenefitType || !isQualifyingAge || !canApply) && s.submitButtonDisabled]}
-        onPress={handleSubmit}
-        activeOpacity={0.9}
-        disabled={submitting || !displayedBenefitType || !isQualifyingAge || !canApply}
-      >
-        {submitting ? (
-          <ActivityIndicator color="#FFFFFF" size="small" />
-        ) : (
-          <Text style={s.submitText}>I-submit ang application</Text>
-        )}
-      </TouchableOpacity>
-      <TouchableOpacity style={styles.exportPdfButton} onPress={handleExportAnnexAPdf} activeOpacity={0.85}>
-        <Ionicons name="document-text-outline" size={18} color="#1F5C3E" />
+      <TouchableOpacity style={[styles.exportPdfButton, dark && styles.exportPdfButtonDark]} onPress={handleExportAnnexAPdf} activeOpacity={0.85}>
+        <Ionicons name="document-text-outline" size={18} color={dark ? DARK_SURFACES.accent : '#1F5C3E'} />
         <Text style={styles.exportPdfButtonText}>I-download o i-print ang Annex &quot;A&quot; Form (PDF)</Text>
       </TouchableOpacity>
     </ApplicationLayout>
@@ -654,6 +672,7 @@ export default function BirthdayBenefitApplication({
 }
 
 const styles = StyleSheet.create({
+  darkText: { color: '#FFFFFF' },
   singleColumnRow: {
     flexDirection: 'column',
     gap: 12,
@@ -663,6 +682,7 @@ const styles = StyleSheet.create({
     flex: 0,
   },
   eligibilityNotice: { fontFamily: 'InterBody', color: '#8A5A12', backgroundColor: '#FCF1DB', borderRadius: 12, padding: 12, fontSize: 14, lineHeight: 20 },
+  eligibilityNoticeDark: { backgroundColor: DARK_SURFACES.goldSoft, borderColor: '#705D35', borderWidth: 1 },
   helperText: {
     fontFamily: 'InterBody',
     fontSize: 13,
@@ -693,6 +713,14 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     backgroundColor: '#F1F8F2',
     marginBottom: 16,
+  },
+  detectedBenefitCardDark: {
+    backgroundColor: DARK_SURFACES.primarySoft,
+    borderColor: DARK_SURFACES.line,
+  },
+  detectedBenefitCardIneligibleDark: {
+    backgroundColor: DARK_SURFACES.goldSoft,
+    borderColor: '#705D35',
   },
   detectedBenefitCardIneligible: {
     borderColor: '#E6C58E',
@@ -736,6 +764,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 9,
   },
+  attachmentButtonDark: {
+    backgroundColor: DARK_SURFACES.primarySoft,
+    borderColor: DARK_SURFACES.line,
+  },
   attachmentButtonText: {
     fontFamily: 'InterBody',
     fontWeight: '700',
@@ -757,6 +789,12 @@ const styles = StyleSheet.create({
   attachmentStatusRowMissing: {
     backgroundColor: '#FFF8EC',
   },
+  attachmentStatusRowAttachedDark: {
+    backgroundColor: DARK_SURFACES.primarySoft,
+  },
+  attachmentStatusRowMissingDark: {
+    backgroundColor: DARK_SURFACES.goldSoft,
+  },
   attachmentStatusText: {
     fontFamily: 'InterBody',
     fontWeight: '700',
@@ -774,6 +812,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FCF9',
     marginBottom: 16,
   },
+  childrenListDark: {
+    backgroundColor: DARK_SURFACES.bg,
+    borderColor: DARK_SURFACES.line,
+  },
   childDisplayRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -782,6 +824,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#E5EEE3',
   },
+  childDisplayRowDark: {
+    borderBottomColor: DARK_SURFACES.line,
+  },
   childDisplayNumber: {
     width: 26,
     height: 26,
@@ -789,6 +834,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#E3F2E8',
+  },
+  childDisplayNumberDark: {
+    backgroundColor: DARK_SURFACES.primarySoft,
   },
   childDisplayNumberText: {
     fontFamily: 'InterBody',
@@ -831,6 +879,10 @@ const styles = StyleSheet.create({
     minHeight: 58,
     borderWidth: 1,
     borderColor: '#B7DEC7',
+  },
+  exportPdfButtonDark: {
+    backgroundColor: DARK_SURFACES.primarySoft,
+    borderColor: DARK_SURFACES.line,
   },
   exportPdfButtonText: {
     flex: 1,

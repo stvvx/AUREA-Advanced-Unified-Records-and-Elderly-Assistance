@@ -91,7 +91,25 @@ export default function GeneralBenefitApplication({
   }
 
   return (
-    <ApplicationLayout label={label} toast={toast} hideToast={() => setToast((prev) => ({ ...prev, visible: false }))}>
+    <ApplicationLayout
+      label={label}
+      toast={toast}
+      hideToast={() => setToast((prev) => ({ ...prev, visible: false }))}
+      footer={(
+        <TouchableOpacity
+          style={[s.submitButton, submitting && s.submitButtonDisabled]}
+          onPress={handleSubmit}
+          activeOpacity={0.9}
+          disabled={submitting}
+        >
+          {submitting ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={s.submitText}>I-submit ang application</Text>
+          )}
+        </TouchableOpacity>
+      )}
+    >
       <>
         <View style={s.fieldRow}>
           <Text style={s.label}>Pangalan ng applicant</Text>
@@ -142,18 +160,6 @@ export default function GeneralBenefitApplication({
           />
         </View>
       </>
-      <TouchableOpacity
-        style={[s.submitButton, submitting && s.submitButtonDisabled]}
-        onPress={handleSubmit}
-        activeOpacity={0.9}
-        disabled={submitting}
-      >
-        {submitting ? (
-          <ActivityIndicator color="#FFFFFF" size="small" />
-        ) : (
-          <Text style={s.submitText}>I-submit ang application</Text>
-        )}
-      </TouchableOpacity>
     </ApplicationLayout>
   );
 }

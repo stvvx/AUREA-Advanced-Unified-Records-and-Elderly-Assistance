@@ -287,16 +287,19 @@ export default function AssistantScreen() {
       }
       if (busyRef.current) return;
 
+      setIsFinishing(false);
       setIsListening(true);
 
       void speechEngine.startHandsFree(
         (text) => {
+          setIsFinishing(false);
           setIsListening(false);
           setMicLevel(0);
           handleVoiceQuestion(text);
         },
         (err) => {
           console.warn('[Assistant] hands-free error:', err);
+          setIsFinishing(false);
           setIsListening(false);
           setMicLevel(0);
           if (err?.message === 'quota_exceeded') {
@@ -320,6 +323,7 @@ export default function AssistantScreen() {
         (level) => setMicLevel(Math.max(0, Math.min(1, level)))
       ).then((started) => {
         if (!started) {
+          setIsFinishing(false);
           setIsListening(false);
           if (!speechEngine.isHandsFreeEnabled()) {
             console.warn(`[LOLO MIC] Start completion ignored while muted reason=${reason}`);
@@ -389,6 +393,7 @@ export default function AssistantScreen() {
 
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isFinishing, setIsFinishing] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
 
@@ -949,12 +954,21 @@ export default function AssistantScreen() {
         resumeTimerRef.current = null;
       }
       updateHandsFreeEnabled(false, 'mute_button');
+      setIsFinishing(false);
       setIsListening(false);
       setMicLevel(0);
     } else {
       // unmute
       updateHandsFreeEnabled(true, 'unmute_button');
       resumeListening('unmute_button');
+    }
+  };
+
+  const handleFinishSpeaking = () => {
+    if (isFinishing) return;
+    setIsFinishing(true);
+    if (!speechEngine.finishHandsFree()) {
+      setIsFinishing(false);
     }
   };
   // ───────────────────────────────────────────────────────────────────────────
@@ -1325,6 +1339,24 @@ export default function AssistantScreen() {
           <View style={styles.visualizerContent}>
             <AudioVisualizer level={micLevel} active={isListening && handsFree} dark={dark} />
           </View>
+          {isListening && handsFree && (
+            <TouchableOpacity
+              style={[styles.finishButton, isFinishing && styles.finishButtonDisabled]}
+              onPress={handleFinishSpeaking}
+              disabled={isFinishing}
+              accessibilityRole="button"
+              accessibilityLabel={isFinishing ? 'Pinoproseso ang sinabi mo' : 'Tapos na magsalita'}
+            >
+              <Ionicons
+                name={isFinishing ? 'hourglass-outline' : 'checkmark'}
+                size={20}
+                color="#FFFFFF"
+              />
+              <Text style={styles.finishButtonText}>
+                {isFinishing ? 'Pinoproseso...' : 'Tapos na'}
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
     </SafeAreaView>
   );
@@ -1811,6 +1843,27 @@ const lightStyles = StyleSheet.create({
 
   micButtonActive: {
     backgroundColor: '#DC2626',
+  },
+
+  finishButton: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    borderRadius: 26,
+    backgroundColor: '#1F5C3E',
+  },
+
+  finishButtonDisabled: {
+    opacity: 0.65,
+  },
+
+  finishButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
   },
 
 });

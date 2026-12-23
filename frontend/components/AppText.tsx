@@ -5,6 +5,11 @@ import { DARK_SURFACES } from '../lib/appTheme';
 import { translateChildren, translateText } from '../lib/localization';
 
 const NestedText = createContext(false);
+const ForceLightText = createContext(false);
+
+export function ForceLightTextProvider({ children }: { children: React.ReactNode }) {
+  return <ForceLightText.Provider value={true}>{children}</ForceLightText.Provider>;
+}
 
 function scaledStyle(style: TextProps['style'], scale: number, defaultFontSize?: number): TextProps['style'] {
   if (scale === 1) return style;
@@ -48,8 +53,9 @@ export const Text = forwardRef<React.ComponentRef<typeof NativeText>, TextProps>
   const scale = useAppFontScale();
   const { colorScheme, language } = useSettings();
   const nested = useContext(NestedText);
+  const forceLight = useContext(ForceLightText);
   const flattened = StyleSheet.flatten(style);
-  const themedStyle = colorScheme === 'dark'
+  const themedStyle = colorScheme === 'dark' && !forceLight
     ? [style, { color: readableDarkTextColor(flattened?.color) }]
     : style;
   return (

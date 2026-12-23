@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
-import { Text, TextInput } from '../AppText';
+import { Text as AppText, TextInput } from '../AppText';
 import { useAuth } from '../../context/AuthContext';
 import { getUser } from '../../lib/authApi';
 import ApplicationLayout, { calculateAgeFromDob, FIELD_STYLE, s, type ApplicationToast } from './ApplicationLayout';
 import { useFocusEffect } from 'expo-router';
 import { ServiceFeedbackSheet, ServiceReceiptCard } from '../ServiceApplicationUI';
+import { useSettings } from '../../context/SettingsContext';
 import { API_BASE_URL } from '../../services/loloApi';
 import {
   appointmentStatus,
@@ -14,8 +15,14 @@ import {
   type HealthCenter,
 } from '../../services/checkupApi';
 
+function Text({ style, ...props }: React.ComponentProps<typeof AppText>) {
+  const dark = useSettings().colorScheme === 'dark';
+  return <AppText {...props} style={[style, dark && styles.darkText]} />;
+}
+
 export default function CheckupApplication() {
   const { user } = useAuth();
+  const dark = useSettings().colorScheme === 'dark';
   const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState<ApplicationToast>({ visible: false, message: '', type: 'error' });
   const [checkUpForm, setCheckUpForm] = useState({
@@ -40,7 +47,7 @@ export default function CheckupApplication() {
   const [centerId, setCenterId] = useState('');
   const [checkupError, setCheckupError] = useState('');
   const [refreshCheckup, setRefreshCheckup] = useState(0);
-  const [checkupFeedback, setCheckupFeedback] = useState<{ rating: number; comments: string } | null>(null);
+  const [checkupFeedback, setCheckupFeedback] = useState<{ appointmentId: string; rating: number; comments: string } | null>(null);
   const [feedbackRating, setFeedbackRating] = useState(0);
   const [feedbackComments, setFeedbackComments] = useState('');
   const [feedbackSaving, setFeedbackSaving] = useState(false);
@@ -75,6 +82,7 @@ export default function CheckupApplication() {
 
   const appointment = checkup?.appointment;
   const activeAppointment = appointment?.status === 'Pending' || appointment?.status === 'Confirmed';
+  const feedbackForAppointment = appointment?.id === checkupFeedback?.appointmentId ? checkupFeedback : null;
 
   useEffect(() => {
     if (!token || appointment?.status !== 'Completed') {
@@ -86,7 +94,7 @@ export default function CheckupApplication() {
     }).then(async (response) => {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'Hindi ma-load ang feedback.');
-      if (!controller.signal.aborted && data.feedback) setCheckupFeedback(data.feedback);
+      if (!controller.signal.aborted && data.feedback) setCheckupFeedback({ ...data.feedback, appointmentId: appointment.id });
     }).catch((error) => {
       if (!controller.signal.aborted) setFeedbackError(error instanceof Error ? error.message : 'Hindi ma-load ang feedback.');
     });
@@ -104,7 +112,7 @@ export default function CheckupApplication() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'Hindi naipadala ang feedback.');
-      setCheckupFeedback(data.feedback);
+      setCheckupFeedback({ ...data.feedback, appointmentId: appointment.id });
       setFeedbackOpen(false);
     } catch (error) {
       setFeedbackError(error instanceof Error ? error.message : 'Hindi naipadala ang feedback.');
@@ -221,8 +229,22 @@ export default function CheckupApplication() {
       toast={toast}
       hideToast={() => setToast((prev) => ({ ...prev, visible: false }))}
       requiresEligibility={false}
+      footer={checkup && !activeAppointment && token ? (
+        <TouchableOpacity
+          style={[s.submitButton, submitting && s.submitButtonDisabled]}
+          onPress={handleSubmit}
+          activeOpacity={0.9}
+          disabled={submitting}
+        >
+          {submitting ? (
+            <ActivityIndicator color="#FFFFFF" size="small" />
+          ) : (
+            <Text style={s.submitText}>I-submit ang application</Text>
+          )}
+        </TouchableOpacity>
+      ) : undefined}
     >
-      {appointment ? (
+      {appointment && !feedbackForAppointment ? (
         <>
         <ServiceReceiptCard
           title="Check-up appointment"
@@ -237,32 +259,24 @@ export default function CheckupApplication() {
         >
           <Text style={styles.centerAddress}>Hintayin ang confirmed na petsa at oras bago pumunta. Kung first visit mo, magdala ng long brown envelope.</Text>
           {!!checkupError && <Text accessibilityRole="alert" style={styles.centerAddress}>{checkupError}</Text>}
-          {token && <TouchableOpacity accessibilityRole="button" style={styles.recheckButton} onPress={() => setRefreshCheckup(value => value + 1)}><Text style={styles.recheckText}>I-refresh ang status</Text></TouchableOpacity>}
+          {token && <TouchableOpacity accessibilityRole="button" style={[styles.recheckButton, dark && styles.recheckButtonDark]} onPress={() => setRefreshCheckup(value => value + 1)}><Text style={styles.recheckText}>I-refresh ang status</Text></TouchableOpacity>}
         </ServiceReceiptCard>
         {appointment.status === 'Completed' && token && (
-          <View style={styles.feedbackCard}>
-            {checkupFeedback ? (
-              <>
-                <Text style={styles.centerTitle}>Salamat sa feedback mo</Text>
-                <Text style={styles.centerAddress}>Salamat sa feedback mo. Rating: {checkupFeedback.rating}/5</Text>
-                <Text style={styles.centerAddress}>{checkupFeedback.comments}</Text>
-              </>
-            ) : (
-              <TouchableOpacity accessibilityRole="button" style={styles.feedbackButton} onPress={() => setFeedbackOpen(true)}><Text style={styles.feedbackButtonText}>Give feedback</Text></TouchableOpacity>
-            )}
+          <View style={[styles.feedbackCard, dark && styles.feedbackCardDark]}>
+            <TouchableOpacity accessibilityRole="button" style={styles.feedbackButton} onPress={() => setFeedbackOpen(true)}><Text style={styles.feedbackButtonText}>Give feedback</Text></TouchableOpacity>
           </View>
         )}
         <ServiceFeedbackSheet visible={feedbackOpen} title="Check-up appointment" rating={feedbackRating} comments={feedbackComments} saving={feedbackSaving} error={feedbackError} onRating={setFeedbackRating} onComments={setFeedbackComments} onClose={() => setFeedbackOpen(false)} onSubmit={() => void submitCheckupFeedback()} />
         </>
-      ) : (
-        <View style={styles.centerCard}>
+      ) : !feedbackForAppointment ? (
+        <View style={[styles.centerCard, dark && styles.centerCardDark]}>
           <Text style={styles.centerTitle} accessibilityLiveRegion="polite">Request para sa check-up</Text>
           <Text style={styles.centerAddress}>Pumili ng health center. Kung first visit mo, magdala ng long brown envelope sa confirmed na schedule.</Text>
           {!token && <Text style={styles.centerAddress}>Mag-log in ulit para makapag-request.</Text>}
           {!!checkupError && <Text accessibilityRole="alert" style={styles.centerAddress}>{checkupError}</Text>}
-          {token && <TouchableOpacity accessibilityRole="button" style={styles.recheckButton} onPress={() => setRefreshCheckup(value => value + 1)}><Text style={styles.recheckText}>I-refresh ang status</Text></TouchableOpacity>}
+          {token && <TouchableOpacity accessibilityRole="button" style={[styles.recheckButton, dark && styles.recheckButtonDark]} onPress={() => setRefreshCheckup(value => value + 1)}><Text style={styles.recheckText}>I-refresh ang status</Text></TouchableOpacity>}
         </View>
-      )}
+      ) : null}
 
       {checkup?.eligibilityMessage && !activeAppointment && (
         <Text accessibilityRole="alert" style={styles.centerAddress}>
@@ -417,7 +431,7 @@ export default function CheckupApplication() {
             />
           </View>
 
-          <View style={styles.centerCard}>
+          <View style={[styles.centerCard, dark && styles.centerCardDark]}>
             <Text style={styles.centerTitle}>Piliin ang health center</Text>
             {checkup?.centers.map((center) => (
               <TouchableOpacity
@@ -425,7 +439,7 @@ export default function CheckupApplication() {
                 accessibilityRole="radio"
                 accessibilityState={{ checked: centerId === center.id }}
                 onPress={() => setCenterId(center.id)}
-                style={styles.centerCard}
+                style={[styles.centerCard, dark && styles.centerCardDark]}
               >
                 <Text style={styles.centerName}>
                   {centerId === center.id ? 'Napili: ' : ''}
@@ -437,25 +451,12 @@ export default function CheckupApplication() {
           </View>
         </>
       )}
-      {checkup && !activeAppointment && token && (
-        <TouchableOpacity
-          style={[s.submitButton, submitting && s.submitButtonDisabled]}
-          onPress={handleSubmit}
-          activeOpacity={0.9}
-          disabled={submitting}
-        >
-          {submitting ? (
-            <ActivityIndicator color="#FFFFFF" size="small" />
-          ) : (
-            <Text style={s.submitText}>I-submit ang application</Text>
-          )}
-        </TouchableOpacity>
-      )}
     </ApplicationLayout>
   );
 }
 
 const styles = StyleSheet.create({
+  darkText: { color: '#FFFFFF' },
   centerCard: {
     marginTop: 10,
     borderWidth: 1,
@@ -464,7 +465,9 @@ const styles = StyleSheet.create({
     padding: 14,
     backgroundColor: '#F8FCF9',
   },
+  centerCardDark: { backgroundColor: '#19231D', borderColor: '#33483A' },
   feedbackCard: { marginTop: 14, borderWidth: 1, borderColor: '#DCE7D8', borderRadius: 16, padding: 14, backgroundColor: '#FFFFFF', gap: 9 },
+  feedbackCardDark: { backgroundColor: '#19231D', borderColor: '#33483A' },
   ratingRow: { flexDirection: 'row', gap: 8 },
   ratingStar: { fontSize: 30, color: '#B8C8BD' },
   ratingStarSelected: { color: '#E0A526' },
@@ -487,6 +490,7 @@ const styles = StyleSheet.create({
     minWidth: 70,
     alignItems: 'center',
   },
+  recheckButtonDark: { backgroundColor: '#284333', borderColor: '#33483A' },
   recheckText: {
     fontFamily: 'InterBody',
     fontWeight: '700',

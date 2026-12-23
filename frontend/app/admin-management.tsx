@@ -85,7 +85,7 @@ const TONES: Record<Tone, { fg: string; bg: string }> = {
 
 const ROLES = ['user', 'senior citizen', 'osca admin', 'med admin', 'health center', 'super admin'] as const;
 const MANAGEMENT_ROLES = ['super admin', 'osca admin', 'user', 'med admin', 'health center'] as const;
-const CREATE_USER_ROLES = MANAGEMENT_ROLES.filter((role) => role !== 'user');
+const CREATE_USER_ROLES = MANAGEMENT_ROLES.filter((role) => role !== 'user' && role !== 'health center');
 const isHealthCenterRole = (role: string) => role === 'med admin' || role === 'health center';
 const EMAIL_RE = /^[^\s@,;()]+@[^\s@,;()]+\.[^\s@,;()]+$/;
 const ROLE_FILTERS = ROLES.filter((role) => role !== 'senior citizen' && role !== 'health center');
@@ -340,7 +340,7 @@ export default function AdminManagement() {
     setNewFullName('');
     setNewEmail('');
     setNewContact('');
-    setNewRole('user');
+    setNewRole(CREATE_USER_ROLES[0]);
     setNewHealthCenter('');
     setAddUserError('');
     setAddUserOpen(true);

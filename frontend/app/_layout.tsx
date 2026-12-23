@@ -256,6 +256,15 @@ function AppNavigator() {
     : adminRoutes[pathname];
   const hasAdminNavigation = Boolean(sidebarRole && Object.prototype.hasOwnProperty.call(adminRoutes, pathname));
   const showMobileAdminNavigation = hasAdminNavigation && width < 900;
+  const residentRole = role === 'user' || role === 'senior' || role === 'senior citizen';
+  const showResidentNavigation = residentRole && (Platform.OS !== 'web' || width < 768);
+  const residentItems = [
+    { label: 'Home', route: '/(tabs)', icon: 'home' as const, active: pathname === '/' || pathname === '/(tabs)' },
+    { label: 'Chat', route: '/chat', icon: 'chatbubble-ellipses' as const, active: pathname === '/chat' },
+    { label: 'Digital ID', route: '/digital-id', icon: 'card' as const, active: pathname === '/digital-id' },
+    { label: 'Profile', route: '/profile', icon: 'person' as const, active: pathname === '/profile' },
+    { label: 'Notifications', route: '/notifications', icon: 'notifications' as const, active: pathname === '/notifications' },
+  ];
   const activeLabel = activeRoute === 'Home' ? 'Dashboard'
     : activeRoute === 'checkups' ? 'Appointments'
         : activeRoute === 'checkup-records' ? 'Check-up records'
@@ -275,7 +284,7 @@ function AppNavigator() {
             active={activeRoute}
           />
         )}
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, flexDirection: 'column' }}>
           {showMobileAdminNavigation && (
             <View style={[styles.mobileAdminHeader, { paddingTop: Math.max(insets.top, 8) }]}>
               <Pressable
@@ -344,6 +353,23 @@ function AppNavigator() {
             <Stack.Screen name="settings" options={{ headerShown: false }} />
             <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
           </Stack>
+          {showResidentNavigation && (
+            <View style={[styles.residentNav, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+              {residentItems.map((item) => (
+                <Pressable
+                  key={item.label}
+                  onPress={() => router.navigate(item.route as any)}
+                  style={styles.residentNavItem}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.label}
+                  accessibilityState={{ selected: item.active }}
+                >
+                <Ionicons name={item.active ? item.icon : `${item.icon}-outline` as any} size={23} color={item.active ? '#FFFFFF' : '#D8E8DC'} />
+                <Text numberOfLines={1} style={[styles.residentNavLabel, item.active && styles.residentNavLabelActive]}>{item.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
         </View>
         {showMobileAdminNavigation && sidebarRole && (
           <Modal
@@ -398,4 +424,18 @@ const styles = StyleSheet.create({
   mobileHeaderSubtitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', textTransform: 'capitalize', marginTop: 2 },
   mobileHeaderSpacer: { width: 42 },
   drawerOverlay: { flex: 1, flexDirection: 'row', backgroundColor: 'rgba(9,24,16,0.42)' },
+  residentNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    minHeight: 68,
+    paddingTop: 7,
+    paddingHorizontal: 5,
+    backgroundColor: '#1F5C3E',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#174A31',
+  },
+  residentNavItem: { flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 2 },
+  residentNavLabel: { color: '#D8E8DC', fontSize: 10, fontWeight: '500' },
+  residentNavLabelActive: { color: '#FFFFFF', fontWeight: '700' },
 });

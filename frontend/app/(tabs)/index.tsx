@@ -561,29 +561,6 @@ export default function DashboardScreen() {
                 {user && (
                   <TouchableOpacity
                     style={[s.iconBtn, webPointer]}
-                    onPress={() => {
-                      setMenuOpen(false);
-                      router.push('/chat');
-                    }}
-                    activeOpacity={0.8}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open OSCA support chat"
-                  >
-                    <Ionicons name="chatbubbles-outline" size={22} color={dark ? C.accent : C.primaryDark} />
-                    {displayedUnreadChatCount > 0 && (
-                      <View style={s.chatBadge}>
-                        <Text style={s.chatBadgeText}>
-                          {displayedUnreadChatCount > 9 ? '9+' : displayedUnreadChatCount}
-                        </Text>
-                      </View>
-                    )}
-                  </TouchableOpacity>
-                )}
-
-                {user && (
-                  <TouchableOpacity
-                    style={[s.iconBtn, webPointer]}
                     onPress={() => setMenuOpen((prev) => !prev)}
                     activeOpacity={0.8}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -594,28 +571,7 @@ export default function DashboardScreen() {
                   </TouchableOpacity>
                 )}
 
-                {user ? (
-                  <TouchableOpacity
-                    style={[s.avatarButton, webPointer]}
-                    onPress={() => {
-                      setMenuOpen(false);
-                      router.push('/profile');
-                    }}
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityLabel="Open profile"
-                  >
-                    {avatarSource ? (
-                      <Image
-                        key={avatarSource}
-                        source={{ uri: avatarSource }}
-                        style={s.avatarImg}
-                      />
-                    ) : (
-                      <Ionicons name="person-circle" size={42} color={dark ? C.accent : C.primaryDark} />
-                    )}
-                  </TouchableOpacity>
-                ) : (
+                {!user && (
                   <TouchableOpacity
                     style={[s.loginPill, webPointer]}
                     onPress={() => router.push('/login')}
