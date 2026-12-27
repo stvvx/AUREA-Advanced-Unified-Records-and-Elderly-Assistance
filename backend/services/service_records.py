@@ -29,6 +29,18 @@ def fetch_all(rest, table, select="*", filters=None):
             return rows
 
 
+def fetch_optional_all(rest, table, select="*", filters=None):
+    """Return no rows when an optional legacy table is not installed."""
+    try:
+        return fetch_all(rest, table, select, filters)
+    except RuntimeError as exc:
+        message = str(exc).lower()
+        missing_table = "could not find the table" in message or "does not exist" in message
+        if missing_table and table.lower() in message:
+            return []
+        raise
+
+
 def request_details(service, row):
     request_type = str(row.get("request_type") or "").strip().lower()
     if service == "Physical ID":
@@ -90,7 +102,7 @@ def service_records(rest, users_table="users", *, health_center_id=None):
     }
     emergency_reports = fetch_all(rest, "emergency_reports", filters=owner_filters)
     medicine_requests = (
-        fetch_all(rest, "medicine_assistance_requests", filters=owner_filters)
+        fetch_optional_all(rest, "medicine_assistance_requests", filters=owner_filters)
         if health_center_id is None else []
     )
     result = []

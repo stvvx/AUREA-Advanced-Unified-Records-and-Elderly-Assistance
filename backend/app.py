@@ -2779,6 +2779,7 @@ def osca_document_application(service):
                 raise ValueError("Masyadong mahaba ang mga detalye ng PhilHealth form.")
             if any(not isinstance(key, str) or not isinstance(value, str) or len(value) > 1800 for key, value in philhealth_form.items()):
                 raise ValueError("Suriin ang mga inilagay sa PhilHealth form.")
+            philhealth_applications.normalize_purpose(philhealth_form)
             required_form_fields = ("purpose", "lastName", "firstName", "dateOfBirth", "sex", "civilStatus", "citizenship", "permanentAddress", "mobileNumber", "memberType")
             if any(not str(philhealth_form.get(key) or "").strip() for key in required_form_fields):
                 raise ValueError("Punan ang mga kailangang detalye sa digital PhilHealth form.")
@@ -2811,8 +2812,10 @@ def osca_document_application(service):
             applicant.pop("signature", None)
         if service == "philhealth":
             applicant["indigency_declared"] = True
-        if service == "philhealth":
-            applicant.pop("philhealthForm", None)
+            # Keep the complete form in the JSON snapshot as well as dedicated
+            # columns. This preserves submissions on deployments where the
+            # newer PhilHealth column/dependent migrations have not been applied.
+            applicant["philhealthForm"] = philhealth_form
         if service == "osca-transfer":
             applicant["destination"] = destination
         if financial and request_type == "burial":
@@ -2825,16 +2828,31 @@ def osca_document_application(service):
                 "attachments": attachments,
             }
             if service == "philhealth":
-                payload.update(philhealth_applications.form_to_columns(philhealth_form))
-            rows = supabase_rest("POST", table, params={"select": physical_ids.SUMMARY}, payload=payload)
+                column_payload = {**payload, **philhealth_applications.form_to_columns(philhealth_form)}
+                try:
+                    rows = supabase_rest("POST", table, params={"select": physical_ids.SUMMARY}, payload=column_payload)
+                except RuntimeError as exc:
+                    message = str(exc).lower()
+                    if "column" not in message or ("schema cache" not in message and "does not exist" not in message):
+                        raise
+                    app.logger.warning("PhilHealth form columns are unavailable; saving the form in the application JSON snapshot.")
+                    rows = supabase_rest("POST", table, params={"select": physical_ids.SUMMARY}, payload=payload)
+            else:
+                rows = supabase_rest("POST", table, params={"select": physical_ids.SUMMARY}, payload=payload)
             if service == "philhealth":
                 dependent_rows = philhealth_applications.dependent_rows_from_form(philhealth_form, rows[0]["id"])
                 if dependent_rows:
                     try:
                         supabase_rest("POST", "philhealth_application_dependents", payload=dependent_rows)
-                    except RuntimeError:
-                        supabase_rest("DELETE", table, params={"id": f"eq.{rows[0]['id']}"})
-                        raise
+                    except RuntimeError as exc:
+                        message = str(exc).lower()
+                        if "philhealth_application_dependents" in message and (
+                            "could not find the table" in message or "does not exist" in message
+                        ):
+                            app.logger.warning("PhilHealth dependents table is unavailable; dependent details remain in the saved form JSON.")
+                        else:
+                            supabase_rest("DELETE", table, params={"id": f"eq.{rows[0]['id']}"})
+                            raise
         except RuntimeError:
             existing = supabase_rest("GET", table, params={
                 **params, "status": f"in.({','.join(open_statuses)})",
@@ -2883,10 +2901,22 @@ def review_osca_document_application(service, application_id):
         record = rows[0]
         if request.method == "GET":
             if service == "philhealth":
-                dependents = supabase_rest("GET", "philhealth_application_dependents", params={
-                    "application_id": f"eq.{record['id']}", "select": "*", "order": "dependent_number.asc",
-                })
-                record.setdefault("applicant", {})["philhealthForm"] = philhealth_applications.form_from_columns(record, dependents)
+                try:
+                    dependents = supabase_rest("GET", "philhealth_application_dependents", params={
+                        "application_id": f"eq.{record['id']}", "select": "*", "order": "dependent_number.asc",
+                    })
+                except RuntimeError as exc:
+                    message = str(exc).lower()
+                    if "philhealth_application_dependents" not in message or (
+                        "could not find the table" not in message and "does not exist" not in message
+                    ):
+                        raise
+                    dependents = []
+                stored_form = (record.get("applicant") or {}).get("philhealthForm")
+                column_form = philhealth_applications.form_from_columns(record, dependents)
+                record.setdefault("applicant", {})["philhealthForm"] = (
+                    column_form if column_form.get("purpose") else stored_form or column_form
+                )
             return jsonify({"application": record})
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -2919,10 +2949,20 @@ def export_philhealth_pmrf(application_id):
         rows = supabase_rest("GET", philhealth_applications.TABLE, params={"id": f"eq.{application_id}"})
         if not rows:
             return jsonify({"message": "PhilHealth application not found."}), 404
-        dependents = supabase_rest("GET", "philhealth_application_dependents", params={
-            "application_id": f"eq.{application_id}", "select": "*", "order": "dependent_number.asc",
-        })
+        try:
+            dependents = supabase_rest("GET", "philhealth_application_dependents", params={
+                "application_id": f"eq.{application_id}", "select": "*", "order": "dependent_number.asc",
+            })
+        except RuntimeError as exc:
+            message = str(exc).lower()
+            if "philhealth_application_dependents" not in message or (
+                "could not find the table" not in message and "does not exist" not in message
+            ):
+                raise
+            dependents = []
         form = philhealth_applications.form_from_columns(rows[0], dependents)
+        if not form.get("purpose"):
+            form = (rows[0].get("applicant") or {}).get("philhealthForm") or form
         linked_users = supabase_rest("GET", SUPABASE_USERS_TABLE, params={
             "id": f"eq.{rows[0]['user_id']}",
             "select": "id,first_name,middle_name,last_name,dob,gender,address,avatar_url,signature,created_at",

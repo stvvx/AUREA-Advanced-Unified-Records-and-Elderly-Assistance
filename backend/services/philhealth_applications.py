@@ -41,9 +41,21 @@ AMENDMENT_FIELD_PAIRS = {
 }
 DEPENDENT_FIELDS = ("lastName", "firstName", "nameExtension", "middleName", "relationship", "dateOfBirth", "citizenship")
 DEPENDENT_FLAGS = ("noMiddleName", "mononym", "withDisability")
+REGISTRATION_PURPOSES = {"Registration", "Initial Registration"}
+VALID_PURPOSES = REGISTRATION_PURPOSES | {"Updating / Amendment"}
+
+
+def normalize_purpose(form):
+    purpose = str(form.get("purpose") or "").strip()
+    if purpose in REGISTRATION_PURPOSES:
+        form["purpose"] = "Registration"
+    elif purpose not in VALID_PURPOSES:
+        raise ValueError("Piliin kung Registration o Updating / Amendment ang application.")
+    return form
 
 
 def form_to_columns(form):
+    normalize_purpose(form)
     columns = {column: form.get(key) or None for key, column in FORM_COLUMNS.items()}
     columns["mailing_same_as_permanent"] = form.get("mailingSameAsPermanent") == "true"
     columns["mobile_same_as_profile"] = form.get("mobileSameAsProfile") == "true"
@@ -54,8 +66,8 @@ def form_to_columns(form):
 def dependent_rows_from_form(form, application_id):
     dependents = []
     indexes = sorted({int(match.group(1)) for key in form if (match := re.fullmatch(r"dependent(\d+)_.+", key))})
-    if len(indexes) > 50 or (indexes and indexes[-1] >= 50):
-        raise ValueError("Hanggang 50 dependent entries lamang ang maaaring idagdag.")
+    if len(indexes) > 4 or (indexes and indexes[-1] >= 4):
+        raise ValueError("Hanggang 4 na dependent entries lamang ang maaaring idagdag.")
     for index in indexes:
         dependent = {field: form.get(f"dependent{index}_{field}") or None for field in DEPENDENT_FIELDS}
         dependent.update({flag: form.get(f"dependent{index}_{flag}") == "true" for flag in DEPENDENT_FLAGS})

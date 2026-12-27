@@ -753,7 +753,7 @@ def generate_pmrf_pdf(form, signature=None, submitted_at=None, applicant_name=No
         pdf.drawCentredString(center, pin_y, digit)
 
     purpose = _value(form, "purpose")
-    _mark(pdf, 356, 714, purpose == "Registration")
+    _mark(pdf, 356, 714, purpose in ("Registration", "Initial Registration"))
     _mark(pdf, 447, 714, purpose == "Updating / Amendment")
     _fit_text(pdf, form.get("preferredProvider"), 356, 687, 210, 7.2)
 

@@ -2,6 +2,7 @@ import base64
 from io import BytesIO
 import unittest
 from unittest.mock import patch
+from services.philhealth_applications import form_to_columns
 
 from PIL import Image
 
@@ -9,6 +10,10 @@ import app as backend
 
 
 class PhysicalIdApplicationsTests(unittest.TestCase):
+    def test_philhealth_registration_purpose_is_canonicalized(self):
+        payload = form_to_columns({"purpose": "Initial Registration"})
+        self.assertEqual(payload["purpose"], "Registration")
+
     @patch.object(backend, "supabase_rest")
     def test_financial_assistance_medical_reuses_claimant_id(self, rest):
         self.profile["oscaIdNumber"] = "AG-0007"
@@ -142,6 +147,63 @@ class PhysicalIdApplicationsTests(unittest.TestCase):
         self.assertEqual(payload["attachments"]["government_id"], {"jpeg": self.photo})
         self.assertTrue(payload["applicant"]["indigency_declared"])
         self.assertNotIn("signature", payload["applicant"])
+
+    @patch.object(backend, "supabase_rest")
+    def test_philhealth_submission_falls_back_to_json_when_form_columns_are_missing(self, rest):
+        self.profile["oscaIdNumber"] = "AG-0007"
+        rest.side_effect = [
+            [],
+            [],
+            RuntimeError("Supabase REST error (400): Could not find the 'mobile_same_as_profile' column of 'philhealth_applications' in the schema cache"),
+            [{"id": "application", "status": "Pending"}],
+        ]
+        response = self.client.post("/api/philhealth", json={
+            "attachments": {"government_id": self.photo},
+            "philhealthForm": self.valid_philhealth_form(),
+        })
+
+        self.assertEqual(response.status_code, 201, response.get_json())
+        fallback_payload = rest.call_args.kwargs["payload"]
+        self.assertNotIn("mobile_same_as_profile", fallback_payload)
+        self.assertEqual(fallback_payload["applicant"]["philhealthForm"]["purpose"], "Registration")
+        self.assertEqual(fallback_payload["applicant"]["philhealthForm"]["memberType"], "Individual Paying")
+
+    @patch.object(backend, "supabase_rest")
+    def test_philhealth_submission_is_kept_when_dependents_table_is_missing(self, rest):
+        self.profile["oscaIdNumber"] = "AG-0007"
+        form = {**self.valid_philhealth_form(), "dependent0_firstName": "Ben", "dependent0_lastName": "Reyes"}
+        rest.side_effect = [
+            [],
+            [],
+            [{"id": "application", "status": "Pending"}],
+            RuntimeError("Supabase REST error (404): Could not find the table 'public.philhealth_application_dependents' in the schema cache"),
+        ]
+
+        response = self.client.post("/api/philhealth", json={
+            "attachments": {"government_id": self.photo},
+            "philhealthForm": form,
+        })
+
+        self.assertEqual(response.status_code, 201, response.get_json())
+        self.assertEqual(rest.call_count, 4)
+        self.assertEqual(rest.call_args_list[2].args, ("POST", "philhealth_applications"))
+        self.assertEqual(rest.call_args_list[3].args, ("POST", "philhealth_application_dependents"))
+        self.assertEqual(rest.call_args_list[2].kwargs["payload"]["applicant"]["philhealthForm"]["dependent0_firstName"], "Ben")
+
+    @patch.object(backend, "supabase_rest")
+    def test_osca_can_read_philhealth_form_from_json_when_dependent_table_is_missing(self, rest):
+        self.profile["role"] = "osca admin"
+        stored_form = self.valid_philhealth_form()
+        application_id = "987aa56d-9fad-4dca-9984-90adcf96620c"
+        rest.side_effect = [
+            [{"id": application_id, "applicant": {"philhealthForm": stored_form}}],
+            RuntimeError("Supabase REST error (404): Could not find the table 'public.philhealth_application_dependents' in the schema cache"),
+        ]
+
+        response = self.client.get(f"/api/philhealth/admin/{application_id}")
+
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(response.json["application"]["applicant"]["philhealthForm"]["memberType"], "Individual Paying")
 
     @patch.object(backend, "supabase_rest", return_value=[])
     def test_philhealth_requires_digital_form_and_lists_representative_documents(self, rest):

@@ -41,6 +41,7 @@ export default function NotificationsScreen() {
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [markingAllRead, setMarkingAllRead] = useState(false);
   const [error, setError] = useState('');
 
   const fetchPage = useCallback(async (reset: boolean) => {
@@ -83,6 +84,26 @@ export default function NotificationsScreen() {
     router.push(link as any);
   };
 
+  const readAll = async () => {
+    if (!user?.token || markingAllRead || !items.some(item => !item.read_at)) return;
+    setMarkingAllRead(true);
+    setError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/notifications`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ read_all: true }),
+      });
+      if (!response.ok) throw new Error('Could not mark notifications as read.');
+      const readAt = new Date().toISOString();
+      setItems(current => current.map(item => item.read_at ? item : { ...item, read_at: readAt }));
+    } catch {
+      setError('Could not mark all notifications as read. Try again.');
+    } finally {
+      setMarkingAllRead(false);
+    }
+  };
+
   return (
     <SafeAreaView style={[s.safe, { backgroundColor: colors.bg }]}>
       <StatusBar barStyle={colorScheme === 'dark' ? 'light-content' : 'dark-content'} />
@@ -107,6 +128,17 @@ export default function NotificationsScreen() {
             contentContainerStyle={s.list}
             refreshControl={<RefreshControl refreshing={loading && offset === 0} onRefresh={() => void fetchPage(true)} tintColor={colors.primary} />}
           >
+            {items.some(item => !item.read_at) && (
+              <TouchableOpacity
+                accessibilityRole="button"
+                disabled={markingAllRead}
+                onPress={() => void readAll()}
+                style={[s.readAll, { borderColor: colors.line, opacity: markingAllRead ? 0.6 : 1 }]}
+              >
+                <Ionicons name="checkmark-done-outline" size={17} color={colors.primary} />
+                <Text style={[s.readAllText, { color: colors.primary }]}>{markingAllRead ? 'Marking…' : 'Read all'}</Text>
+              </TouchableOpacity>
+            )}
             {items.map(item => (
               <TouchableOpacity key={item.id} style={[s.card, { backgroundColor: colors.card, borderColor: colors.line }]} onPress={() => openNotification(item)} activeOpacity={0.78}>
                 <Ionicons name={item.read_at ? 'notifications-outline' : 'notifications'} size={21} color={colors.primary} style={s.icon} />
@@ -177,6 +209,8 @@ const s = StyleSheet.create({
   title: { fontSize: 27, fontWeight: '700', marginTop: 2 },
   count: { fontSize: 14, fontWeight: '600' },
   list: { paddingBottom: 32, gap: 10 },
+  readAll: { alignSelf: 'flex-end', minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, marginBottom: 2 },
+  readAllText: { fontSize: 14, fontWeight: '700' },
   card: { borderWidth: 1, borderRadius: 14, padding: 15, flexDirection: 'row', alignItems: 'flex-start' },
   icon: { marginRight: 12, marginTop: 2 },
   copy: { flex: 1 },

@@ -20,7 +20,7 @@ import { s as applicationStyles } from './applications/ApplicationLayout';
 import { PhysicalIdButton } from './PhysicalIdControls';
 import { ServiceHero, ServiceReceiptCard } from './ServiceApplicationUI';
 import { API_BASE_URL } from '../services/loloApi';
-import { isNetworkUnavailable, subscribeToOfflineSubmissionSync } from '../services/offlineSubmissions';
+import { getQueuedSubmission, isNetworkUnavailable, subscribeToOfflineSubmissionSync } from '../services/offlineSubmissions';
 import { useOfflineStatus } from '../context/OfflineStatusContext';
 
 type Feedback = { rating: number; comments: string; created_at?: string };
@@ -113,7 +113,29 @@ export default function OscaDocumentApplication({ options }: { options: OscaAppl
       setLoading(true);
       setError('');
       oscaDocumentRequest<Checklist>(token, service, `?requestType=${requestType}&represented=${represented}`)
-        .then((result) => {
+        .then(async (result) => {
+          // A queued application may still be waiting to sync even after the
+          // device can reach the server. Keep showing it until the server
+          // confirms receipt instead of reopening an empty application form.
+          if (!result.application && user?.id) {
+            try {
+              const queued = await getQueuedSubmission<{
+                requestType?: Application['request_type'];
+              }>(`${API_BASE_URL}/api/${service}`, user.id);
+              if (queued) {
+                result.application = {
+                  id: `offline-${queued.id}`,
+                  request_type: queued.body.requestType ?? requestType,
+                  status: 'Pending',
+                  offline_queued: true,
+                  created_at: queued.createdAt,
+                  review_note: queued.lastSyncError,
+                };
+              }
+            } catch (queueError) {
+              console.warn('[OFFLINE SYNC] Could not restore the saved service application:', queueError);
+            }
+          }
           if (active) {
             setChecklist(result);
             if (service === 'physical-id' && result.requirements.hasPriorApplication) {

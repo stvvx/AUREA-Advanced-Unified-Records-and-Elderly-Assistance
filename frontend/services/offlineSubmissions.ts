@@ -40,7 +40,7 @@ export function setOfflineSubmissionNetworkState(offline: boolean) {
 export function isNetworkUnavailable(error: unknown): boolean {
   const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   return error instanceof TypeError
-    || /fetch failed|network request failed|networkerror|connectexception|failed to connect|connection refused|timed out/.test(message);
+    || /fetch failed|load failed|network request failed|networkerror|network is unreachable|no internet|offline|connectexception|failed to connect|connection refused|timed out/.test(message);
 }
 
 export function subscribeToOfflineSubmissionSync(
@@ -131,6 +131,30 @@ async function enqueueSubmission(
   if (typeof init.body !== 'string') {
     throw new Error('This form cannot be saved for offline syncing.');
   }
+  await queueWrite;
+  const queuedSubmissions = await readQueue();
+  let existing: QueuedSubmission | undefined;
+  for (const item of queuedSubmissions) {
+    if (
+      item.userId !== userId
+      || item.url !== url
+      || item.method !== (init.method ?? 'POST')
+      || item.needsAttention
+    ) continue;
+    let savedBody: string | undefined;
+    try {
+      savedBody = item.bodyFileUri
+        ? await FileSystem.readAsStringAsync(item.bodyFileUri)
+        : item.body;
+    } catch (error) {
+      console.warn(`[OFFLINE SYNC] Could not read queued submission ${item.id}:`, error);
+    }
+    if (savedBody === init.body) {
+      existing = item;
+      break;
+    }
+  }
+  if (existing) return existing.id;
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const bodyFileUri = Platform.OS !== 'web' && FileSystem.documentDirectory
     ? `${FileSystem.documentDirectory}offline-submission-${id}.json`
@@ -184,7 +208,8 @@ export async function submitWithOfflineQueue<T>(
       signal: init.signal ?? controller.signal,
     });
   } catch (error) {
-    const timedOut = !init.signal && error instanceof Error && error.name === 'AbortError';
+    const externallyAborted = Boolean(init.signal?.aborted);
+    const timedOut = !externallyAborted && error instanceof Error && error.name === 'AbortError';
     if (isNetworkUnavailable(error) || timedOut || networkOffline) {
       return queue();
     }

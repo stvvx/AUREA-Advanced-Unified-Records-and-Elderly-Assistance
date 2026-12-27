@@ -7,6 +7,7 @@
     "build:web": "expo export --platform web && node ./scripts/build-offline.mjs",
     "postinstall": "patch-package",
     "reset-project": "node ./scripts/reset-project.js",
+    "test:offline": "node ./node_modules/jest/bin/jest.js --config jest.config.cjs --runInBand",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",

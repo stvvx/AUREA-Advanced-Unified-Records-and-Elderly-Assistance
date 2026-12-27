@@ -1275,8 +1275,8 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     paddingVertical: 8,
     ...shadow(C.ink, 0.05, 10, 3),
   },
-  offlineNotice: { minHeight: 42, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, backgroundColor: dark ? '#44231F' : '#FFF1E8', borderWidth: 1, borderColor: dark ? '#74443B' : '#F0C8B5' },
-  offlineNoticeText: { flex: 1, color: dark ? '#FFC0A8' : '#81351F', fontFamily: 'InterBody', fontSize: 12, lineHeight: 17, fontWeight: '700' },
+  offlineNotice: { minHeight: 42, marginBottom: sp(3), paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, backgroundColor: dark ? '#44231F' : '#FFF1E8', borderWidth: 1, borderColor: dark ? '#74443B' : '#F0C8B5' },
+  offlineNoticeText: { flex: 1, color: dark ? '#FFC0A8' : '#81351F', fontFamily: 'InterBody', fontSize: 13, lineHeight: 19, fontWeight: '700' },
   searchBarFocused: { borderColor: C.primaryMid },
   searchInput: {
     flex: 1,

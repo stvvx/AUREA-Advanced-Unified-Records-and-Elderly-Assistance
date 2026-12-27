@@ -13,7 +13,7 @@ import { ServiceFeedbackSheet, ServiceHero, ServiceReceiptCard } from './Service
 import { useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
 import { useOfflineStatus } from '../context/OfflineStatusContext';
-import { isNetworkUnavailable, subscribeToOfflineSubmissionSync } from '../services/offlineSubmissions';
+import { getQueuedSubmission, isNetworkUnavailable, subscribeToOfflineSubmissionSync } from '../services/offlineSubmissions';
 
 /* ───────────────────────── Types & data ───────────────────────── */
 
@@ -201,6 +201,7 @@ export default function PhilHealthApplication() {
   }), [user?.id]);
 
   useFocusEffect(useCallback(() => {
+    void refresh;
     if (!token) return;
     let active = true;
     if (offline) {
@@ -218,7 +219,29 @@ export default function PhilHealthApplication() {
     setLoading(true);
     setError('');
     oscaDocumentRequest<Checklist>(token, 'philhealth')
-      .then(v => {
+      .then(async v => {
+        // Keep a locally queued request visible until the server confirms it.
+        if (!v.application && user?.id) {
+          try {
+            const queued = await getQueuedSubmission<{ philhealthForm?: Form }>(
+              `${API_BASE_URL}/api/philhealth`,
+              user.id,
+            );
+            if (queued) {
+              v.application = {
+                id: `offline-${queued.id}`,
+                request_type: 'coverage',
+                status: 'Pending',
+                offline_queued: true,
+                created_at: queued.createdAt,
+                review_note: queued.lastSyncError,
+                applicant: { philhealthForm: queued.body.philhealthForm },
+              };
+            }
+          } catch (queueError) {
+            console.warn('[OFFLINE SYNC] Could not restore the saved PhilHealth application:', queueError);
+          }
+        }
         if (!active) return;
         setChecklist(v);
         setFeedbackRating(v.feedback?.rating ?? 0);
@@ -255,7 +278,7 @@ export default function PhilHealthApplication() {
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [token, refresh, offline, offlineProfile]));
+  }, [token, refresh, offline, offlineProfile, user?.id]));
 
   const requirements = checklist?.requirements;
   const docs = (requirements?.documents ?? []).map(d => ({ ...d, previouslyAttached: d.previouslyAttached }));
@@ -403,7 +426,8 @@ export default function PhilHealthApplication() {
               </View>
             </View>
           ))}
-          <PhysicalIdButton label="Add dependent" secondary disabled={dependentCount >= 50} onPress={() => setDependentCount(count => Math.min(50, count + 1))} />
+          <Text style={t.sectionHint}>Hanggang 4 na dependent ang maaaring idagdag.</Text>
+          <PhysicalIdButton label="Add dependent" secondary disabled={dependentCount >= 4} onPress={() => setDependentCount(count => Math.min(4, count + 1))} />
         </View>
       );
 
@@ -463,6 +487,17 @@ export default function PhilHealthApplication() {
             <Text style={t.errorText}>{error}</Text>
           </View>
         )}
+        {!!requirements?.eligibilityMessage && (
+          <View accessibilityRole="alert" style={t.errorBox}>
+            <Text style={t.errorText}>{requirements.eligibilityMessage}</Text>
+          </View>
+        )}
+        {!!requirements?.missingProfile.length && (
+          <View style={t.notice}>
+            <Text style={t.noticeText}>Kumpletuhin muna ang profile mo para makapag-submit. Kulang: {requirements.missingProfile.join(', ')}.</Text>
+            <PhysicalIdButton label="Kumpletuhin ang profile" onPress={() => router.push('/profile')} secondary />
+          </View>
+        )}
 
         {/* Application receipt */}
         {app && !hasSubmittedFeedback && <ServiceReceiptCard
@@ -471,7 +506,7 @@ export default function PhilHealthApplication() {
           statusLabel={app.offline_queued ? 'Naka-save sa device · Isi-sync kapag online' : app.status === 'Endorsed' ? 'Na-endorse na sa PhilHealth' : undefined}
           reference={app.id}
           date={app.created_at}
-          note={app.offline_queued ? 'Naka-save ang application sa device. Hindi pa ito natatanggap ng OSCA.' : app.review_note}
+          note={app.offline_queued ? (app.review_note ? `${app.review_note} Naka-save pa rin ito sa device.` : 'Naka-save ang application sa device. Hindi pa ito natatanggap ng OSCA.') : app.review_note}
         />}
 
         {/* Feedback */}
