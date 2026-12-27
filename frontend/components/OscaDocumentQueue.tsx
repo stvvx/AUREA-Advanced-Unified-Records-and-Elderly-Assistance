@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from './AppText';
 import CenteredLoading from './CenteredLoading';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from './StaffSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { PhysicalIdButton } from './PhysicalIdControls';
@@ -193,7 +193,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
     : [];
 
   return (
-    <SafeAreaView style={q.screen}>
+    <StaffSafeAreaView style={q.screen}>
       <ScrollView contentContainerStyle={q.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View style={q.hero}>
           <View style={q.heroDecor} />
@@ -402,7 +402,7 @@ export default function OscaDocumentQueue({ service, title }: { service: OscaDoc
           </View>
         </>}
       </ScrollView>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 

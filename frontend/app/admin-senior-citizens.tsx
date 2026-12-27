@@ -5,6 +5,7 @@ import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { API_BASE_URL } from '../services/loloApi';
 import { useAuth } from '../context/AuthContext';
@@ -764,7 +765,7 @@ export default function AdminSeniorCitizens() {
   const exportBusy = loading || !!exporting || importing || !filtered.length;
 
   return (
-    <SafeAreaView style={s.page}>
+    <StaffSafeAreaView style={s.page}>
       <ScrollView style={s.pageScroll} contentContainerStyle={s.pageContent} nestedScrollEnabled keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
       <View style={[s.hero, compact && s.heroCompact]}>
         {!compact && <View style={s.heroBadge}><Ionicons name="people" size={22} color={C.gold} /></View>}
@@ -970,7 +971,7 @@ export default function AdminSeniorCitizens() {
           </View>
         </SafeAreaView>
       </Modal>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 

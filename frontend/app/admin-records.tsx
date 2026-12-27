@@ -3,7 +3,7 @@ import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, 
 import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { downloadSeniorTable, type ExportCell } from '../services/seniorTableExport';
@@ -379,7 +379,7 @@ export default function AdminRecords() {
     })),
   ];
 
-  return <SafeAreaView style={s.page} edges={['top']}>
+  return <StaffSafeAreaView style={s.page} edges={['top']}>
     <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={[s.content, compact && { padding: 16 }]}>
       <View style={[s.hero, compact && s.heroCompact]}>
         {!compact && <View style={s.heroBadge}><Ionicons name="documents" size={22} color={C.goldBright} /></View>}
@@ -520,7 +520,7 @@ export default function AdminRecords() {
         </View>
       </View>
     </Modal>
-  </SafeAreaView>;
+  </StaffSafeAreaView>;
 }
 
 const shadow = Platform.select({

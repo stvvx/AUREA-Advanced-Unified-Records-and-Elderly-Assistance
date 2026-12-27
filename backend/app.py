@@ -22,6 +22,7 @@ from services.email_notifications import ACTIVITY_LABELS, PROFILE_CHECKLIST, is_
 from flask import Flask, jsonify, request, send_file
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from services.registration_id import scan_registration_id
+from services.address_interpreter import interpret_delivery_address
 from services.text_moderation import mask_bad_words
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -2884,7 +2885,13 @@ def review_osca_document_application(service, application_id):
             offset = request.args.get("offset", default=0, type=int)
             if offset < 0:
                 return jsonify({"message": "Invalid request queue page."}), 400
-            queue_statuses = ("Pending", "Endorsed", "Returned") if service == "philhealth" else tuple(transitions)
+            queue_statuses = (
+                ("Pending", "Endorsed", "Returned")
+                if service == "philhealth"
+                else tuple(dict.fromkeys(
+                    [*transitions, *(status for next_statuses in transitions.values() for status in next_statuses)]
+                ))
+            )
             summary_fields = f"{physical_ids.SUMMARY},first_name:applicant->>firstName,last_name:applicant->>lastName"
             if service == "philhealth":
                 summary_fields += ",middle_name:applicant->>middleName,osca_id_number:applicant->>oscaIdNumber,representative:applicant->>representative,purpose"
@@ -3061,6 +3068,27 @@ def admin_service_records():
         return jsonify({"records": records}), 200
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500
+
+
+@app.route("/api/admin/service-delivery/interpret-address", methods=["POST", "OPTIONS"])
+def interpret_service_delivery_address():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, error = require_admin_session({"osca admin", "super admin", "med admin"})
+    if error:
+        return error
+    data = request.get_json(silent=True) or {}
+    address = data.get("address")
+    specification = data.get("addressSpecification", "")
+    if not isinstance(address, str) or not address.strip() or len(address) > 500:
+        return jsonify({"message": "Enter a delivery address of 1 to 500 characters."}), 400
+    if not isinstance(specification, str) or len(specification) > 500:
+        return jsonify({"message": "The place note must be 500 characters or fewer."}), 400
+    try:
+        queries = interpret_delivery_address(address.strip(), specification.strip())
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 503
+    return jsonify({"queries": queries, "source": "gemini"}), 200
 
 
 @app.route("/api/admin/blockchain/overview", methods=["GET", "OPTIONS"])

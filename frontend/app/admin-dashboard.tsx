@@ -21,7 +21,7 @@ import {
 } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import { WebView } from 'react-native-webview';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle } from 'react-native-svg';
@@ -1112,10 +1112,7 @@ export default function AdminDashboard() {
     setToast({ visible: true, message, type }), []);
 
   useEffect(() => {
-    if (isSuperAdmin || !sessionToken) {
-      setChatUnreadCount(0);
-      return;
-    }
+    if (role !== 'user' || !sessionToken) return;
     let active = true;
     const refreshUnread = () => {
       void fetchUnreadCount(sessionToken).then((count) => {
@@ -1125,7 +1122,7 @@ export default function AdminDashboard() {
     refreshUnread();
     const timer = setInterval(refreshUnread, 15000);
     return () => { active = false; clearInterval(timer); };
-  }, [isSuperAdmin, sessionToken]);
+  }, [role, sessionToken]);
 
   const refreshEmergencyAlerts = useCallback(async (signal: AbortSignal) => {
     if (!['osca admin', 'med admin', 'health center'].includes(user?.role?.trim().toLowerCase() || '') || !user?.token) return;
@@ -1492,7 +1489,7 @@ export default function AdminDashboard() {
   });
 
   return (
-    <SafeAreaView style={s.safe} edges={['top']}>
+    <StaffSafeAreaView style={s.safe} edges={['top']}>
       <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
       <Toast
         visible={toast.visible}
@@ -1525,8 +1522,8 @@ export default function AdminDashboard() {
               <Text style={s.brandSub}>Municipality of Pateros</Text>
             </View>
           </View>
-          <View style={[s.headerActions, width < 600 && s.headerActionsMobile]}>
-            {role === 'user' && (
+          {role === 'user' && (
+            <View style={[s.headerActions, width < 600 && s.headerActionsMobile]}>
               <Pressable
                 style={({ pressed }) => [s.iconBtn, pressed && s.pressed]}
                 onPress={() => setFeedbackOpen(true)}
@@ -1535,8 +1532,6 @@ export default function AdminDashboard() {
               >
                 <Ionicons name="star-outline" size={19} color={C.white} />
               </Pressable>
-            )}
-            {!isSuperAdmin && (
               <Pressable
                 style={({ pressed }) => [s.iconBtn, pressed && s.pressed]}
                 onPress={() => router.push('/chat')}
@@ -1550,16 +1545,16 @@ export default function AdminDashboard() {
                   </View>}
                 </View>
               </Pressable>
-            )}
-            <Pressable
-              style={({ pressed }) => [s.iconBtn, pressed && s.pressed]}
-              onPress={handleLogout}
-              accessibilityRole="button"
-              accessibilityLabel="Log out"
-            >
-              <Ionicons name="log-out-outline" size={19} color={C.white} />
-            </Pressable>
-          </View>
+              <Pressable
+                style={({ pressed }) => [s.iconBtn, pressed && s.pressed]}
+                onPress={handleLogout}
+                accessibilityRole="button"
+                accessibilityLabel="Log out"
+              >
+                <Ionicons name="log-out-outline" size={19} color={C.white} />
+              </Pressable>
+            </View>
+          )}
         </View>
 
         {isSuperAdmin && (
@@ -1615,13 +1610,13 @@ export default function AdminDashboard() {
                     </Text>
                   </View>
                 )}
-                <View style={s.bannerDatePill}>
+                <View style={[s.bannerDatePill, width < 600 && s.bannerDatePillMobile]}>
                   <Ionicons name="calendar-outline" size={14} color={C.primaryBright} />
-                  <Text style={s.bannerDate} numberOfLines={1}>{getTodayLabel()}</Text>
+                  <Text style={[s.bannerDate, width < 600 && s.bannerDateMobile]} numberOfLines={1}>{getTodayLabel()}</Text>
                 </View>
               </View>
-              <View style={s.bannerArt}>
-                <CartoonPair size={78} animated />
+              <View style={[s.bannerArt, width < 600 && s.bannerArtMobile]}>
+                <CartoonPair size={width < 380 ? 48 : width < 600 ? 56 : 78} animated />
               </View>
             </View>
 
@@ -2522,7 +2517,7 @@ export default function AdminDashboard() {
         </View>
       </View>
     </Modal>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 
@@ -2700,6 +2695,7 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   bannerTop: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
   bannerLeft: { flex: 1, paddingRight: sp(2), paddingBottom: sp(1) },
   bannerArt: { paddingTop: sp(3) },
+  bannerArtMobile: { paddingTop: 0 },
   rolePill: {
     alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6,
     backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: R.pill,
@@ -2718,7 +2714,9 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)',
     paddingHorizontal: 11, paddingVertical: 7, marginTop: 12,
   },
+  bannerDatePillMobile: { maxWidth: '100%' },
   bannerDate:  { fontFamily: 'InterBody', fontWeight: '600', fontSize: 12, color: C.primaryBright },
+  bannerDateMobile: { flexShrink: 1 },
   bannerStats: { flexDirection: 'row', gap: sp(2), marginTop: sp(5) },
   bannerStat: {
     flex: 1, borderRadius: R.card, padding: sp(3),

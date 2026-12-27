@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -552,7 +552,7 @@ export default function AdminMovieCenter() {
   const activeMovies = movies.filter((movie) => movie.is_active !== false);
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <StaffSafeAreaView style={styles.safe}>
       <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
 
       <ScrollView
@@ -1233,7 +1233,7 @@ export default function AdminMovieCenter() {
           </Text>
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 

@@ -26,6 +26,7 @@ import { API_BASE_URL } from '../services/loloApi';
 import { OfflineStatusProvider } from '../context/OfflineStatusContext';
 import { fetchUnreadCount } from '../services/chatApi';
 import { setOfflineSubmissionNetworkState, syncOfflineSubmissions } from '../services/offlineSubmissions';
+import { clearSessionApiCache, installApiCache } from '../services/apiCache';
 
 void SplashScreen.preventAutoHideAsync().catch((error: unknown) => {
   console.error('[APP] Could not keep the splash screen visible:', error);
@@ -57,6 +58,7 @@ export const unstable_settings = {
 };
 
 export default function RootLayout() {
+  if (Platform.OS !== 'web' || typeof window !== 'undefined') installApiCache();
   const [fontsLoaded] = useFonts({
     InterBody: Poppins_400Regular,
     FraunTitle: Poppins_600SemiBold,
@@ -134,6 +136,7 @@ function AppNavigator() {
   const [offline, setOffline] = useState(false);
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  useEffect(() => { clearSessionApiCache(); }, [user?.token]);
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const showSubscription = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
@@ -287,6 +290,7 @@ function AppNavigator() {
     '/admin-announcements': 'announcements',
     '/account-verification': 'verification',
     '/admin-senior-citizens': 'seniors',
+    '/osca-scan-id': 'scan-id',
     '/osca-birthday-benefits': 'birthday',
     '/osca-physical-id': 'physical',
     '/osca-philhealth': 'philhealth',
@@ -400,6 +404,7 @@ function AppNavigator() {
             <Stack.Screen name="admin-management" options={{ headerShown: false }} />
             <Stack.Screen name="admin-senior-citizens" options={{ headerShown: false }} />
             <Stack.Screen name="osca-feedback" options={{ headerShown: false }} />
+            <Stack.Screen name="osca-scan-id" options={{ headerShown: false }} />
             <Stack.Screen name="admin-records" options={{ headerShown: false }} />
             <Stack.Screen name="admin-service-delivery" options={{ headerShown: false }} />
             <Stack.Screen name="admin-medicine-requests" options={{ headerShown: false }} />

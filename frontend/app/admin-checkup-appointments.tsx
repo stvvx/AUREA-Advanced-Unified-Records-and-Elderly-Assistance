@@ -4,7 +4,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { useFocusEffect } from 'expo-router';
 import { PhysicalIdButton, usePhysicalIdStyles } from '../components/PhysicalIdControls';
 import { useAuth } from '../context/AuthContext';
@@ -184,7 +184,7 @@ function CheckupQueue({ token, readOnly = false }: { token?: string; readOnly?: 
   const canUpdate = !readOnly && selected && (selected.status === 'Pending' || selected.status === 'Confirmed');
 
   return (
-    <SafeAreaView style={s.screen}>
+    <StaffSafeAreaView style={s.screen}>
       <View style={ui.hero}>
         <View style={ui.heroGlow} pointerEvents="none" />
         <View style={ui.heroIcon}><Ionicons name="calendar" size={24} color="#F2C879" /></View>
@@ -466,7 +466,7 @@ function CheckupQueue({ token, readOnly = false }: { token?: string; readOnly?: 
           </>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 

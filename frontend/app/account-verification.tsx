@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
@@ -193,10 +193,10 @@ export default function AccountVerificationScreen() {
     }
   };
 
-  if (authLoading || role !== 'osca admin') return <SafeAreaView style={s.page}><CenteredLoading fullScreen message="Loading account verification…" color={C.brand} /></SafeAreaView>;
+  if (authLoading || role !== 'osca admin') return <StaffSafeAreaView style={s.page}><CenteredLoading fullScreen message="Loading account verification…" color={C.brand} /></StaffSafeAreaView>;
 
   return (
-    <SafeAreaView style={s.page}>
+    <StaffSafeAreaView style={s.page}>
       <ScrollView contentContainerStyle={s.content}>
         <View style={s.header}>
           <View style={s.headerIcon}><Ionicons name="shield-checkmark" size={22} color="#F2C879" /></View>
@@ -386,7 +386,7 @@ export default function AccountVerificationScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 

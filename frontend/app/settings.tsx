@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { Platform, ScrollView, StatusBar, StyleSheet, Text as PreviewText, TouchableOpacity, View } from 'react-native';
 import { Text } from '../components/AppText';
 import { FONT_SCALES, useSettings, type FontSizePreference, type LanguagePreference, type ThemePreference } from '../context/SettingsContext';
@@ -58,7 +58,7 @@ export default function SettingsScreen() {
   }
 
   return (
-    <SafeAreaView style={[s.safe, { backgroundColor: colors.bg }]}>
+    <StaffSafeAreaView style={[s.safe, { backgroundColor: colors.bg }]}>
       <StatusBar barStyle={colorScheme === 'dark' ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={s.container}>
         <View style={s.header}>
@@ -152,7 +152,7 @@ export default function SettingsScreen() {
           </TouchableOpacity>
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text, TextInput } from '../components/AppText';
@@ -110,7 +110,7 @@ export default function AdminCheckupRecords() {
   }, [records, query, status, dateKind, dateFrom, dateUntil]);
 
   return (
-    <SafeAreaView style={s.page} edges={['top']}>
+    <StaffSafeAreaView style={s.page} edges={['top']}>
       <ScrollView contentContainerStyle={[s.content, compact && s.contentCompact]} keyboardShouldPersistTaps="handled">
         <View style={[s.hero, compact && s.heroCompact]}>
           <View style={s.heroIcon}><Ionicons name="medkit" size={22} color="#F2C879" /></View>
@@ -224,7 +224,7 @@ export default function AdminCheckupRecords() {
               })}
         </>}
       </ScrollView>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 

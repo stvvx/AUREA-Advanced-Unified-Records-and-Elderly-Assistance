@@ -12,6 +12,7 @@ import { API_BASE_URL } from '../services/loloApi';
 
 type ServiceRecord = { id: string; firstName: string; middleName?: string; lastName: string; service: string; details: string; date: string | null; status: string; validation: string | null; serviceDate: string | null; amount: number | string | null; category?: string; address?: string; addressSpecification?: string };
 type Coordinates = { latitude: number; longitude: number };
+type AddressSearchCandidate = { query: string; matchType: 'street' | 'landmark' | 'barangay' };
 
 const C = {
   bg: '#F2F5EF', card: '#FFFFFF', ink: '#13201A', muted: '#5B6E62', line: '#E1E9DD',
@@ -54,28 +55,114 @@ function hasDeliveryLocation(record: ServiceRecord): boolean {
   return Boolean(record.address?.trim());
 }
 
+function buildAddressSearchCandidates(address: string, addressSpecification: string): AddressSearchCandidate[] {
+  const normalizedAddress = address
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b(?:brgy|bgy)\.?\s*/gi, 'Barangay ')
+    .replace(/\bsta\.?\s+ana\b/gi, 'Santa Ana')
+    .replace(/\bsto\.?\s+rosario\b/gi, 'Santo Rosario')
+    .replace(/\bsubd\.?(?=\s|,|;|$)/gi, 'Subdivision')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const normalizedLower = normalizedAddress.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const barangays = [
+    ['Aguho', /\baguho\b/i],
+    ['Magtanggol', /\bmagtanggol\b/i],
+    ['Martires del 96', /\bmartires\s+(?:del\s+)?96\b/i],
+    ['Poblacion', /\bpoblacion\b/i],
+    ['San Pedro', /\bsan\s+pedro\b/i],
+    ['San Roque', /\bsan\s+roque\b/i],
+    ['Santa Ana', /\bsanta\s+ana\b/i],
+    ['Santo Rosario-Kanluran', /\bsanto\s+rosario[\s-]+kanluran\b/i],
+    ['Santo Rosario-Silangan', /\bsanto\s+rosario[\s-]+silangan\b/i],
+    ['Santo Rosario', /\bsanto\s+rosario\b/i],
+    ['Tabacalera', /\btabacalera\b/i],
+  ] as const;
+  const labeledBarangay = normalizedAddress.match(/\b(?:barangay|brgy|bgy)\.?\s+([^,;]+?)(?=\s+(?:pateros|metro\s+manila|ncr|philippines)\b|[,;]|$)/i)?.[1]?.trim();
+  const barangay = barangays.find(([, pattern]) => pattern.test(normalizedAddress))?.[0] || labeledBarangay;
+  const streetType = /(?:\b(?:street|road|avenue|drive|lane|boulevard|highway)\b|\b(?:rd|ave|dr|ln|blvd|hwy|st)\.?(?=\s*(?:,|barangay\b|brgy\b|bgy\b|pateros\b|metro\b|$)))/i;
+  const streetTypeMatch = streetType.exec(normalizedAddress);
+  const candidates: AddressSearchCandidate[] = [];
+
+  if (streetTypeMatch?.index !== undefined) {
+    const prefix = normalizedAddress.slice(0, streetTypeMatch.index)
+      .replace(/\b(?:barangay|brgy|bgy)\b.*$/i, '')
+      .replace(/\b(?:pateros|metro\s+manila|manila|philippines)\b.*$/i, '')
+      .replace(/[,;]+/g, ' ')
+      .trim();
+    const prefixWords = prefix.split(/\s+/).filter(Boolean);
+    const streetPrefix = prefixWords.slice(-5).join(' ');
+    const houseNumberMatch = streetPrefix.match(/^(?:#|no\.?\s*)?(\d+[a-z]?)\s+(.+)$/i);
+    const houseNumber = houseNumberMatch?.[1];
+    const streetName = houseNumberMatch?.[2] || streetPrefix;
+    const street = [streetName, streetTypeMatch[0]].filter(Boolean).join(' ');
+    if (houseNumber && streetName) candidates.push({
+      query: `${houseNumber} ${street}, ${barangay ? `Barangay ${barangay}, ` : ''}Pateros, Metro Manila, Philippines`,
+      matchType: 'street',
+    });
+    if (street) candidates.push({
+      query: `${street}, ${barangay ? `Barangay ${barangay}, ` : ''}Pateros, Metro Manila, Philippines`,
+      matchType: 'street',
+    });
+  }
+
+  const specification = addressSpecification
+    .replace(/^\s*(?:landmark|near|beside|in front of)\s*[:,-]?\s*/i, '')
+    .trim();
+  if (specification && normalizedLower.indexOf(specification.toLowerCase()) === -1) {
+    candidates.push({
+      query: `${specification}, ${barangay ? `Barangay ${barangay}, ` : ''}Pateros, Metro Manila, Philippines`,
+      matchType: 'landmark',
+    });
+  }
+
+  const neighborhood = normalizedAddress.split(/[;,]/).map(part => part.trim()).find(part =>
+    /\b(?:subdivision|village|homes|compound|residences|estate|complex|phase)\b/i.test(part),
+  );
+  if (neighborhood) candidates.push({
+    query: `${neighborhood}, ${barangay ? `Barangay ${barangay}, ` : ''}Pateros, Metro Manila, Philippines`,
+    matchType: 'landmark',
+  });
+
+  if (barangay) candidates.push({
+    query: `Barangay ${barangay}, Pateros, Metro Manila, Philippines`,
+    matchType: 'barangay',
+  });
+
+  const seen = new Set<string>();
+  return candidates.filter(candidate => {
+    const key = candidate.query.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function buildDeliveryMapHtml(
   address: string,
   addressSpecification: string,
   staffLocation?: Coordinates | null,
   safeAreaTop = 0,
+  aiSearchQueries: string[] = [],
 ): string {
   const safeAddress = JSON.stringify(address.trim()).replace(/</g, '\\u003c');
   const safeSpecification = JSON.stringify(addressSpecification.trim()).replace(/</g, '\\u003c');
   const startLocation = JSON.stringify(staffLocation ? [staffLocation.latitude, staffLocation.longitude] : null);
+  const safeAiSearchQueries = JSON.stringify(aiSearchQueries).replace(/</g, '\\u003c');
   const navigationCardTop = Math.max(76, safeAreaTop + 68);
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><style>
 html,body,#map{height:100%;width:100%;margin:0}#map{background:#e7eee8}.leaflet-control-attribution{font-size:9px}
-.nav-card{position:absolute;z-index:1000;top:${navigationCardTop}px;left:12px;right:auto;width:calc(100% - 24px);max-width:190px;display:flex;align-items:center;gap:8px;margin:0;padding:9px 10px;border-radius:14px;background:#fff;color:#15251c;font:600 12px system-ui;box-shadow:0 3px 14px #102b1d30}
-.turn-icon{width:32px;height:32px;flex-shrink:0;display:grid;place-items:center;border-radius:10px;background:#1689ef;color:#fff;font-size:20px;font-weight:800}
-.nav-copy{min-width:0}.nav-instruction{font-size:12px;line-height:15px;font-weight:800}.nav-subtitle{margin-top:3px;color:#627369;font-size:9px;line-height:12px;font-weight:500}
+.nav-card{position:absolute;z-index:1000;top:${navigationCardTop}px;left:12px;right:12px;width:auto;max-width:480px;display:flex;align-items:center;gap:11px;margin:0 auto;padding:12px 14px;border-radius:18px;background:#0f3323;color:#fff;font:600 13px system-ui;box-shadow:0 4px 18px #102b1d45}
+.turn-icon{width:40px;height:40px;flex-shrink:0;display:grid;place-items:center;border-radius:13px;background:#1689ef;color:#fff;font-size:22px;font-weight:800}
+.nav-copy{min-width:0}.nav-instruction{font-size:14px;line-height:18px;font-weight:800}.nav-subtitle{margin-top:3px;color:#c9ddd0;font-size:11px;line-height:14px;font-weight:500}
 .staff-dot{width:32px;height:32px;border:4px solid #fff;border-radius:50%;display:grid;place-items:center;background:#1678e8;color:white;font:900 19px system-ui;box-shadow:0 2px 9px #0005}
 .destination-pin{width:31px;height:31px;border:3px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#e84646;box-shadow:0 2px 9px #0005}.destination-pin:after{content:'';display:block;width:8px;height:8px;border-radius:50%;background:#fff;margin:8px}
-.trip-card{position:absolute;z-index:1000;bottom:24px;left:12px;right:12px;max-width:480px;margin:auto;padding:15px 17px;border-radius:18px;background:#fff;color:#15251c;font:600 13px system-ui;box-shadow:0 3px 14px #102b1d30}
-.trip-heading{font-size:12px;color:#607167;margin-bottom:10px}.trip-stats{display:flex;align-items:baseline;gap:7px}.trip-time{font-size:27px;font-weight:900;color:#1689ef}.trip-unit{font-size:12px;color:#607167}.trip-distance{margin-left:auto;font-size:14px;font-weight:800}.trip-address{margin-top:9px;padding-top:9px;border-top:1px solid #e8eee9;color:#33453a;font-size:12px;line-height:18px}.trip-note{margin-top:5px;color:#607167;font-size:11px}
-.map-only-note{margin-top:8px;color:#607167;font-size:10px;line-height:14px}
-.map-action{display:none;width:100%;margin-top:10px;border:0;border-radius:10px;padding:12px;font-size:13px;font-weight:800}
+.trip-card{position:absolute;z-index:1000;bottom:14px;left:12px;right:12px;max-width:480px;max-height:min(32vh,250px);overflow-y:auto;margin:auto;padding:15px 17px;border:1px solid #e3ebe4;border-radius:22px;background:#fff;color:#15251c;font:600 13px system-ui;box-shadow:0 5px 22px #102b1d35}
+.trip-heading{font-size:11px;letter-spacing:.08em;color:#607167;margin-bottom:5px}.trip-stats{display:flex;align-items:baseline;gap:7px}.trip-time{font-size:34px;font-weight:900;color:#1689ef;line-height:1.1}.trip-unit{font-size:13px;color:#607167}.trip-distance{margin-left:auto;font-size:16px;font-weight:800}.trip-address{margin-top:9px;padding-top:9px;border-top:1px solid #e8eee9;color:#33453a;font-size:12px;line-height:17px}.trip-note{margin-top:5px;color:#607167;font-size:10px;line-height:14px}
+.map-only-note{margin-top:6px;color:#607167;font-size:9px;line-height:13px}
+.map-action{display:none;width:100%;margin-top:8px;border:0;border-radius:12px;padding:11px;font-size:13px;font-weight:800}
 .adjust-location{background:#e8f2eb;color:#174c35}
 .confirm-location{background:#1689ef;color:#fff}
 .cancel-adjustment{background:#f1f4f1;color:#33453a}
@@ -84,6 +171,7 @@ html,body,#map{height:100%;width:100%;margin:0}#map{background:#e7eee8}.leaflet-
 <div class="trip-card"><div class="trip-heading" id="tripHeading">ROUTE PREVIEW</div><div class="trip-stats"><span class="trip-time" id="tripTime">--</span><span class="trip-unit">min</span><span class="trip-distance" id="tripDistance">-- km</span></div><div class="trip-address" id="tripAddress"></div><div class="map-only-note">Map pin adjustments affect directions only. The senior's registered address will not change.</div><button id="adjustLocation" class="map-action adjust-location" type="button">Adjust map location</button><button id="manualRoute" class="map-action confirm-location" type="button">Use this map location and recalculate route</button><button id="cancelAdjustment" class="map-action cancel-adjustment" type="button">Cancel adjustment</button></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script><script>
 const address=${safeAddress};const addressSpecification=${safeSpecification};const startLocation=${startLocation};
+const aiSearchQueries=${safeAiSearchQueries};
 const defaultCenter=[14.5448,121.0727];const map=L.map('map',{zoomControl:false}).setView(startLocation||defaultCenter,startLocation?16:14);L.control.zoom({position:'bottomright'}).addTo(map);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
 const instruction=document.getElementById('instruction'),navStatus=document.getElementById('navStatus'),tripHeading=document.getElementById('tripHeading'),tripTime=document.getElementById('tripTime'),tripDistance=document.getElementById('tripDistance'),tripAddress=document.getElementById('tripAddress'),adjustLocation=document.getElementById('adjustLocation'),manualRoute=document.getElementById('manualRoute'),cancelAdjustment=document.getElementById('cancelAdjustment');
@@ -91,11 +179,12 @@ tripAddress.textContent=address;
 if(addressSpecification){const note=document.createElement('div');note.className='trip-note';note.textContent='Place note: '+addressSpecification;tripAddress.appendChild(note);}
 let destination=null,originMarker=null,destinationMarker=null,routeCasing=null,routeLayer=null;
 function setStatus(title,message){instruction.textContent=title;navStatus.textContent=message;}
-function showDestination(point,draggable=false,matchType='address'){destination=Array.isArray(point)?point:[point.lat,point.lng];if(destinationMarker)map.removeLayer(destinationMarker);const label=matchType==='street'?'Approximate street/subdivision match — verify against the saved address':'Map result — verify against the saved address';destinationMarker=L.marker(destination,{icon:L.divIcon({className:'',html:'<div class="destination-pin"></div>',iconSize:[31,37],iconAnchor:[15,35]}),draggable}).addTo(map).bindPopup(label);if(draggable)destinationMarker.on('dragend',()=>{const point=destinationMarker.getLatLng();destination=[point.lat,point.lng];manualRoute.style.display='block';setStatus('Confirm delivery point','Check the pin against the saved address, then recalculate the route.');});}
+function showDestination(point,draggable=false,matchType='address'){destination=Array.isArray(point)?point:[point.lat,point.lng];if(destinationMarker)map.removeLayer(destinationMarker);const label=matchType==='address'?'House-number address match — verify before delivery':matchType==='landmark'?'Approximate landmark match — verify against the saved address':matchType==='barangay'?'Approximate barangay match — place the pin at the exact address':matchType==='street'?'Approximate street match — verify against the saved address':'Map result — verify against the saved address';destinationMarker=L.marker(destination,{icon:L.divIcon({className:'',html:'<div class="destination-pin"></div>',iconSize:[31,37],iconAnchor:[15,35]}),draggable}).addTo(map).bindPopup(label);if(draggable)destinationMarker.on('dragend',()=>{const point=destinationMarker.getLatLng();destination=[point.lat,point.lng];manualRoute.style.display='block';setStatus('Confirm delivery point','Check the pin against the saved address, then recalculate the route.');});}
 function nextInstruction(route){const steps=route.legs&&route.legs[0]&&route.legs[0].steps||[];const step=steps.find(item=>item.distance>0)||steps[0];if(!step)return['Continue along the route','➤'];const maneuver=step.maneuver||{};const type=maneuver.type||'continue';const modifier=maneuver.modifier?(' '+maneuver.modifier):'';const road=step.name?' onto '+step.name:'';let icon='➤';if(modifier.includes('left'))icon='↰';else if(modifier.includes('right'))icon='↱';else if(type==='arrive')icon='⚑';return[(type==='depart'?'Head':type==='arrive'?'Arrive':type.replace(/_/g,' ')+modifier)+road,icon];}
-function addressFallbackQueries(){const parts=address.split(',').map(part=>part.trim()).filter(Boolean);const subdivision=parts.find(part=>/\\b(homes|subdivision|village|residences|estate|compound|gardens|phase)\\b/i.test(part));const street=parts.find(part=>part!==subdivision&&(/\\b(street|road|rd\\.?|avenue|ave\\.?|drive|dr\\.?|lane|ln\\.?|boulevard|blvd\\.?|highway|hwy\\.?)\\b/i.test(part)||/\\bst\\.?$/i.test(part)));const barangay=parts.find(part=>/\\b(brgy\\.?|barangay|bgy\\.?)\\b/i.test(part));const locality=barangay||'Pateros';const candidates=[street&&street+', '+locality,subdivision&&subdivision+', '+locality,street&&street+', Pateros',subdivision&&subdivision+', Pateros'];return[...new Set(candidates.filter(Boolean).map(value=>value+', Pateros, Metro Manila, Philippines'))];}
-async function geocode(query){const params=new URLSearchParams({format:'jsonv2',limit:'5',countrycodes:'ph',viewbox:'121.040,14.570,121.100,14.520',bounded:'1',q:query});const response=await fetch('https://nominatim.openstreetmap.org/search?'+params.toString(),{headers:{'Accept-Language':'en'}});if(!response.ok)throw new Error('The address lookup service is unavailable. Check your connection and try again.');const results=await response.json();for(const result of results){const lat=Number(result.lat),lon=Number(result.lon);if(Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=14.52&&lat<=14.57&&lon>=121.04&&lon<=121.10)return[lat,lon];}return null;}
-async function findDestination(){if(!address.trim())throw new Error('Add a complete beneficiary address before requesting directions.');const exact=await geocode(address.trim()+', Pateros, Metro Manila, Philippines');if(exact)return{point:exact,matchType:'address'};for(const query of addressFallbackQueries()){await new Promise(resolve=>setTimeout(resolve,1100));const point=await geocode(query);if(point)return{point,matchType:'street'};}return null;}
+async function geocode(query,requestedType='street'){const params=new URLSearchParams({format:'jsonv2',addressdetails:'1',limit:'10',countrycodes:'ph',viewbox:'121.040,14.570,121.100,14.520',bounded:'1',q:query});const response=await fetch('https://nominatim.openstreetmap.org/search?'+params.toString(),{headers:{'Accept-Language':'en'}});if(!response.ok)throw new Error('The address lookup service is unavailable. Check your connection and try again.');const results=await response.json();if(!Array.isArray(results))return null;const ignoredTerms=new Set(['barangay','brgy','bgy','pateros','metro','manila','philippines','street','st','road','rd','avenue','ave','drive','dr','lane','ln','boulevard','blvd','highway','hwy','subdivision','village','phase','near','beside','front']);const terms=[...new Set((query.toLowerCase().match(/[a-z0-9]+/g)||[]).filter(term=>term.length>2&&!ignoredTerms.has(term)&&!/^[0-9]+$/.test(term)))];const requestedNumber=query.match(/(?:^|[\\s,])(?:no\\.?\\s*|#\\s*)?(\\d+[a-z]?)\\b/i)?.[1]?.toLowerCase();let best=null,bestScore=-Infinity;for(const result of results){const lat=Number(result.lat),lon=Number(result.lon);if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat<14.52||lat>14.57||lon<121.04||lon>121.10)continue;const details=result.address||{};const road=details.road||details.pedestrian||details.residential||details.footway||details.path||details.cycleway||'';const resultText=[road,result.name,result.display_name].filter(Boolean).join(' ').toLowerCase();const matchingTerms=terms.filter(term=>resultText.includes(term));const administrative=result.class==='boundary'||['administrative','suburb','city','town','village','county','municipality','state'].includes(String(result.type||'').toLowerCase())||['suburb','city','town','village','county','municipality'].includes(String(result.addresstype||'').toLowerCase());if(requestedType==='barangay'){if(!administrative||matchingTerms.length===0)continue;}else if(requestedType==='landmark'){if(administrative||matchingTerms.length===0)continue;}else{if(!road||matchingTerms.length===0)continue;}const resultNumber=String(details.house_number||'').toLowerCase();if(requestedNumber&&resultNumber&&requestedNumber!==resultNumber)continue;const exactHouse=Boolean(requestedNumber&&resultNumber===requestedNumber&&road);const score=matchingTerms.length*20+(Number(result.importance)||0)+(road?20:0)+(exactHouse?1000:0);if(score>bestScore){bestScore=score;best={point:[lat,lon],matchType:exactHouse?'address':requestedType==='landmark'?'landmark':requestedType==='barangay'?'barangay':'street'};}}return best;}
+async function photonGeocode(query,requestedType='street'){const params=new URLSearchParams({q:query,lat:'14.5448',lon:'121.0727',zoom:'17',limit:'5',lang:'en',bbox:'121.040,14.520,121.100,14.570'});const response=await fetch('https://photon.komoot.io/api/?'+params.toString(),{headers:{'Accept':'application/geo+json'}});if(!response.ok)throw new Error('The alternate address lookup service is unavailable.');const data=await response.json();if(!Array.isArray(data.features))return null;const ignored=new Set(['barangay','brgy','bgy','pateros','metro','manila','philippines','street','st','road','rd','avenue','ave','drive','dr','lane','ln','boulevard','blvd','highway','hwy','subdivision','village','phase','near','beside','front']);const terms=[...new Set((query.toLowerCase().match(/[a-z0-9]+/g)||[]).filter(term=>term.length>2&&!ignored.has(term)&&!/^[0-9]+$/.test(term)))];const requestedNumber=(query.match(/^(?:no[.]? *|# *)?([0-9]+[a-z]?)(?: +|,)/i)||[])[1]?.toLowerCase();let best=null,bestScore=-Infinity;for(const feature of data.features){const properties=feature.properties||{},type=String(properties.type||properties.osm_value||'').toLowerCase(),coordinates=feature.geometry&&feature.geometry.coordinates||[],lon=Number(coordinates[0]),lat=Number(coordinates[1]);if(!Number.isFinite(lat)||!Number.isFinite(lon)||lat<14.52||lat>14.57||lon<121.04||lon>121.10)continue;const streetLike=type==='street'||properties.osm_key==='highway'||Boolean(properties.street)||Boolean(properties.housenumber);if(requestedType==='street'&&!streetLike)continue;if(['city','municipality','state','country','county','locality','district','suburb'].includes(type))continue;const text=[properties.name,properties.street,properties.district,properties.city,properties.state].filter(Boolean).join(' ').toLowerCase(),matchingTerms=terms.filter(term=>text.includes(term));if(matchingTerms.length===0)continue;const number=String(properties.housenumber||'').toLowerCase();if(requestedNumber&&number&&requestedNumber!==number)continue;const exactHouse=Boolean(requestedNumber&&number===requestedNumber&&streetLike),score=matchingTerms.length*20+(streetLike?20:0)+(exactHouse?1000:0);if(score>bestScore){bestScore=score;best={point:[lat,lon],matchType:exactHouse?'address':requestedType==='landmark'?'landmark':'street'};}}return best;}
+const fallbackCandidates=${JSON.stringify(buildAddressSearchCandidates(address, addressSpecification))};
+async function findDestination(){if(!address.trim())throw new Error('Add a complete beneficiary address before requesting directions.');let lastLookupError=null,streetMatch=null,landmarkMatch=null,barangayMatch=null,photonAttempts=0;try{const exact=await geocode(address.trim()+', Pateros, Metro Manila, Philippines','address');if(exact&&exact.matchType==='address')return exact;if(exact)streetMatch=exact;}catch(error){lastLookupError=error;}const candidates=[...aiSearchQueries.filter(query=>typeof query==='string'&&query.trim()).map(query=>({query:query.trim(),matchType:'street'})),...fallbackCandidates];const seen=new Set();for(const candidate of candidates){const key=candidate.query.toLowerCase();if(seen.has(key))continue;seen.add(key);await new Promise(resolve=>setTimeout(resolve,1100));let match=null;try{match=await geocode(candidate.query,candidate.matchType);}catch(error){lastLookupError=error;}if(!match&&candidate.matchType!=='barangay'&&photonAttempts<3){photonAttempts++;try{match=await photonGeocode(candidate.query,candidate.matchType);}catch(error){lastLookupError=error;}}if(!match)continue;if(match.matchType==='address')return match;if(match.matchType==='street'&&!streetMatch)streetMatch=match;else if(match.matchType==='landmark'&&!landmarkMatch)landmarkMatch=match;else if(match.matchType==='barangay'&&!barangayMatch)barangayMatch=match;}if(streetMatch)return streetMatch;if(landmarkMatch)return landmarkMatch;if(barangayMatch)return barangayMatch;if(lastLookupError)throw lastLookupError;return null;}
 let manualSelectionEnabled=false,previousDestination=null;function beginAdjustment(){previousDestination=destination?[...destination]:null;manualSelectionEnabled=true;adjustLocation.style.display='none';manualRoute.style.display='none';cancelAdjustment.style.display='block';if(destination)showDestination(destination,true);setStatus('Adjust map location','Drag the pin or tap the correct location, then confirm the new route.');}
 function cancelMapAdjustment(){manualSelectionEnabled=false;manualRoute.style.display='none';cancelAdjustment.style.display='none';adjustLocation.style.display='block';if(previousDestination){showDestination(previousDestination);setStatus('Route preview','The original map location is still selected.');}else{if(destinationMarker)map.removeLayer(destinationMarker);destinationMarker=null;destination=null;setStatus('No exact map match','Select Adjust map location to place a pin manually.');}previousDestination=null;}
 async function routeFrom(start){if(!destination)return;if(originMarker)map.removeLayer(originMarker);if(routeCasing)map.removeLayer(routeCasing);if(routeLayer)map.removeLayer(routeLayer);originMarker=L.marker(start,{icon:L.divIcon({className:'',html:'<div class="staff-dot">➤</div>',iconSize:[32,32],iconAnchor:[16,16]})}).addTo(map).bindPopup('Your current location');const url='https://router.project-osrm.org/route/v1/driving/'+start[1]+','+start[0]+';'+destination[1]+','+destination[0]+'?overview=full&geometries=geojson&steps=true';const response=await fetch(url);if(!response.ok)throw new Error('The routing service is unavailable. Check your connection and try again.');const data=await response.json();if(!data.routes||!data.routes.length)throw new Error('No driving route was found for this address.');const route=data.routes[0];routeCasing=L.geoJSON(route.geometry,{style:{color:'#fff',weight:15,opacity:.96,lineCap:'round',lineJoin:'round'}}).addTo(map);routeLayer=L.geoJSON(route.geometry,{style:{color:'#1689ef',weight:9,opacity:1,lineCap:'round',lineJoin:'round'}}).addTo(map);map.fitBounds(routeLayer.getBounds(),{paddingTopLeft:[32,92],paddingBottomRight:[32,138]});const stats=nextInstruction(route);document.getElementById('turnIcon').textContent=stats[1];setStatus(stats[0],'Follow the route and verify the destination pin against the saved address');const km=(route.distance/1000).toFixed(1);const mins=Math.max(1,Math.round(route.duration/60));tripHeading.textContent='ROUTE PREVIEW';tripTime.textContent=String(mins);tripDistance.textContent=km+' km';adjustLocation.style.display='block';cancelAdjustment.style.display='none';previousDestination=null;}
@@ -103,7 +192,7 @@ adjustLocation.addEventListener('click',beginAdjustment);
 cancelAdjustment.addEventListener('click',cancelMapAdjustment);
 map.on('click',event=>{if(!manualSelectionEnabled)return;showDestination(event.latlng,true);manualRoute.style.display='block';cancelAdjustment.style.display='block';setStatus('Confirm delivery point','Check the pin against the saved address, then recalculate the route.');});
 manualRoute.addEventListener('click',async()=>{if(!destination)return;manualSelectionEnabled=false;manualRoute.style.display='none';cancelAdjustment.style.display='none';adjustLocation.style.display='block';try{setStatus('Building route','Calculating the route to the selected map point…');await routeFrom(startLocation);}catch(error){tripHeading.textContent='ROUTE UNAVAILABLE';setStatus('Could not build route',error instanceof Error?error.message:'Check the selected point and connection.');}});
-async function startNavigation(){if(!startLocation){setStatus('Location required','Press Start after allowing location access.');return;}try{tripHeading.textContent='FINDING ADDRESS';tripTime.textContent='--';tripDistance.textContent='-- km';setStatus('Finding destination','Looking up the beneficiary address…');const match=await findDestination();if(match){showDestination(match.point,false,match.matchType);if(match.matchType==='street')setStatus('Approximate street/subdivision match','The exact address was not found. Verify this pin against the saved address.');else setStatus('Building route','Calculating the route from your current location…');await routeFrom(startLocation);if(match.matchType==='street')setStatus('Approximate street/subdivision route','Verify the destination pin against the saved address before delivery.');return;}tripHeading.textContent='PIN DELIVERY LOCATION';map.setView(defaultCenter,15);beginAdjustment();}catch(error){tripHeading.textContent='ROUTE UNAVAILABLE';setStatus('Could not build route',error instanceof Error?error.message:'Check the address and connection.');adjustLocation.style.display='block';if(destination)map.setView(destination,16);}}
+async function startNavigation(){if(!startLocation){setStatus('Location required','Press Start after allowing location access.');return;}try{tripHeading.textContent='FINDING ADDRESS';tripTime.textContent='--';tripDistance.textContent='-- km';setStatus('Finding destination','Checking the address, abbreviations, street, and nearby place note…');const match=await findDestination();if(match){if(match.matchType==='barangay'){map.setView(match.point,17);beginAdjustment();showDestination(match.point,true,match.matchType);try{await routeFrom(startLocation);tripHeading.textContent='APPROXIMATE ROUTE';adjustLocation.style.display='none';cancelAdjustment.style.display='block';setStatus('Approximate barangay directions','Route is to the barangay area. Move the pin to the exact address, then recalculate.');}catch{tripHeading.textContent='PIN DELIVERY LOCATION';setStatus('Barangay located','Move the pin to the exact address and confirm to try directions.');}return;}showDestination(match.point,false,match.matchType);if(match.matchType!=='address')setStatus('Approximate '+match.matchType+' match','The exact address was not found. Verify this pin against the saved address.');else setStatus('Building route','Calculating the route from your current location…');await routeFrom(startLocation);if(match.matchType!=='address')setStatus('Approximate '+match.matchType+' route','Verify the destination pin against the saved address before delivery.');return;}tripHeading.textContent='PIN DELIVERY LOCATION';map.setView(defaultCenter,15);beginAdjustment();}catch(error){tripHeading.textContent=destination?'ROUTE UNAVAILABLE':'PIN DELIVERY LOCATION';if(!destination){map.setView(defaultCenter,15);beginAdjustment();setStatus('Address lookup unavailable','Place the pin at the saved address, then confirm the route.');}else{setStatus('Could not build route',error instanceof Error?error.message:'Check the address and connection.');adjustLocation.style.display='block';map.setView(destination,16);}}}
 if(startLocation)void startNavigation();
 else if(!address.trim())setStatus('Address needed','Add a complete beneficiary address to preview a route.');
 else setStatus('Ready when you are','Press Start to locate this address and preview the route.');
@@ -134,6 +223,7 @@ export default function AdminServiceDelivery() {
   const [updating, setUpdating] = useState(false);
   const [releaseError, setReleaseError] = useState('');
   const [staffLocation, setStaffLocation] = useState<Coordinates | null>(null);
+  const [aiAddressQueries, setAiAddressQueries] = useState<string[]>([]);
   const [mapDetailsCollapsed, setMapDetailsCollapsed] = useState(false);
   const [startingNavigation, setStartingNavigation] = useState(false);
   const [navigationError, setNavigationError] = useState('');
@@ -180,8 +270,9 @@ export default function AdminServiceDelivery() {
       selectedApplication?.addressSpecification || '',
       staffLocation,
       insets.top,
+      aiAddressQueries,
     ),
-    [selectedApplication?.address, selectedApplication?.addressSpecification, staffLocation, insets.top],
+    [selectedApplication?.address, selectedApplication?.addressSpecification, staffLocation, insets.top, aiAddressQueries],
   );
   const canRelease = (record: ServiceRecord) => record.service === 'Birthday Benefits'
     ? statusOf(record) === 'approved' && Number(record.amount) > 0
@@ -266,6 +357,26 @@ export default function AdminServiceDelivery() {
       ) {
         throw new Error('Your current location could not be determined. Check that location services are enabled and try again.');
       }
+      let interpretedQueries: string[] = [];
+      if (user?.token && selectedApplication?.address?.trim()) {
+        try {
+          const response = await fetch(`${API_BASE_URL}/api/admin/service-delivery/interpret-address`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+            body: JSON.stringify({
+              address: selectedApplication.address.trim(),
+              addressSpecification: selectedApplication.addressSpecification || '',
+            }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (response.ok && Array.isArray(data.queries)) {
+            interpretedQueries = data.queries.filter((query: unknown): query is string => typeof query === 'string' && query.trim().length > 0);
+          }
+        } catch {
+          // The local address and landmark searches remain available if Gemini cannot be reached.
+        }
+      }
+      setAiAddressQueries(interpretedQueries);
       setStaffLocation({ latitude, longitude });
       setMapDetailsCollapsed(true);
     } catch (error) {
@@ -281,6 +392,7 @@ export default function AdminServiceDelivery() {
   const closeNavigation = () => {
     setSelectedApplication(null);
     setStaffLocation(null);
+    setAiAddressQueries([]);
     setMapDetailsCollapsed(false);
     setNavigationError('');
   };
@@ -290,8 +402,9 @@ export default function AdminServiceDelivery() {
 
   return (
     <View style={s.page}>
-      {/* ---------- Hero ---------- */}
-      <View style={s.hero}>
+      <ScrollView style={s.pageScroll} contentContainerStyle={s.pageScrollContent} showsVerticalScrollIndicator={false}>
+        {/* ---------- Hero ---------- */}
+        <View style={s.hero}>
         <View style={s.heroGlow} pointerEvents="none" />
         <View style={s.heroTop}>
           <View style={s.heroBadge}><Ionicons name="people" size={15} color={C.gold} /><Text style={s.heroBadgeText}>OSCA Pateros</Text></View>
@@ -346,9 +459,9 @@ export default function AdminServiceDelivery() {
               }) : <Text style={s.dropdownMessage}>No pending services or benefits.</Text>}
           </View>}
         </View>
-      </View>
+        </View>
 
-      <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <View style={s.content}>
         {loading ? <CenteredLoading message="Loading service delivery…" color={C.green} /> : error ? (
           <View style={s.state}>
             <View style={s.stateIcon}><Ionicons name="alert-circle-outline" size={30} color={C.amber} /></View>
@@ -407,7 +520,7 @@ export default function AdminServiceDelivery() {
               const name = fullName(record);
               return <Pressable
                 key={record.id}
-                onPress={() => { setSelectedApplication(record); setStaffLocation(null); setMapDetailsCollapsed(false); setNavigationError(''); }}
+                onPress={() => { setSelectedApplication(record); setStaffLocation(null); setAiAddressQueries([]); setMapDetailsCollapsed(true); setNavigationError(''); }}
                 style={({ pressed }) => [s.requestCard, priority && s.priorityCard, pressed && s.cardPressed]}
                 accessibilityRole="button"
                 accessibilityLabel={`View ${name}'s ${selected.label} application`}
@@ -532,6 +645,7 @@ export default function AdminServiceDelivery() {
             ))}
           </View>
         </>}
+      </View>
       </ScrollView>
 
       {/* ---------- Map modal ---------- */}
@@ -656,6 +770,8 @@ const cardShadow = { shadowColor: '#0F3323', shadowOpacity: 0.07, shadowRadius: 
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.bg },
+  pageScroll: { flex: 1 },
+  pageScrollContent: { flexGrow: 1 },
   flex: { flex: 1 },
   centerText: { textAlign: 'center' },
   pressed: { opacity: 0.78 },
@@ -785,14 +901,14 @@ const s = StyleSheet.create({
   mapCanvas: { flex: 1, minHeight: 220, position: 'relative' },
   webMap: { flex: 1, backgroundColor: '#E7EEE8' },
   mapTopBar: { position: 'absolute', left: 18, right: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 2, elevation: 2 },
-  mapBackButton: { width: 46, height: 46, borderRadius: 23, backgroundColor: C.dark, alignItems: 'center', justifyContent: 'center', elevation: 4, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } },
-  mapBrand: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 22, backgroundColor: C.dark, paddingHorizontal: 14, paddingVertical: 12, elevation: 4, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } },
+  mapBackButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: C.dark, alignItems: 'center', justifyContent: 'center', elevation: 5, shadowColor: '#000', shadowOpacity: 0.28, shadowRadius: 7, shadowOffset: { width: 0, height: 3 } },
+  mapBrand: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 24, backgroundColor: C.dark, paddingHorizontal: 16, paddingVertical: 13, elevation: 5, shadowColor: '#000', shadowOpacity: 0.28, shadowRadius: 7, shadowOffset: { width: 0, height: 3 } },
   mapBrandText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
   noMap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
 
   // Bottom sheet
-  mapSheet: { maxHeight: '65%', flexGrow: 0, flexShrink: 1, backgroundColor: '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, marginTop: -20, elevation: 12, shadowColor: '#13201A', shadowOpacity: 0.14, shadowRadius: 12, shadowOffset: { width: 0, height: -3 } },
-  mapSheetCollapsed: { height: 124, maxHeight: 124, flexShrink: 0 },
+  mapSheet: { maxHeight: '55%', flexGrow: 0, flexShrink: 1, backgroundColor: '#FFFFFF', borderTopLeftRadius: 26, borderTopRightRadius: 26, marginTop: -18, elevation: 12, shadowColor: '#13201A', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: -4 } },
+  mapSheetCollapsed: { height: 108, maxHeight: 108, flexShrink: 0 },
   sheetTopRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, borderBottomWidth: 1, borderBottomColor: '#F0F3EF' },
   sheetDragArea: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center', gap: 4 },
   sheetHandle: { width: 48, height: 5, borderRadius: 3, backgroundColor: '#CDD7CF' },

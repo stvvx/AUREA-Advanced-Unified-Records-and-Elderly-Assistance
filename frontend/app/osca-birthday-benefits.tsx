@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { API_BASE_URL } from '../services/loloApi';
@@ -283,7 +283,7 @@ export default function AdminBenefitsScreen() {
   const toggle = (id: string) => setExpanded((current) => ({ ...current, [id]: !current[id] }));
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <StaffSafeAreaView style={styles.safe} edges={['top']}>
       <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
@@ -497,7 +497,7 @@ export default function AdminBenefitsScreen() {
 
         <Text style={styles.footer}>AUREA · Municipality of Pateros · {user?.firstName || 'Admin'}</Text>
       </ScrollView>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 

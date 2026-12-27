@@ -15,7 +15,8 @@ import {
   View,
 } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
@@ -398,32 +399,8 @@ export default function ChatScreen() {
   // ── Render Admin Thread List ──────────────────────────────────────────────
   if (isAdmin && !selectedUser) {
     return (
-      <SafeAreaView style={s.safe} edges={['top']}>
+      <StaffSafeAreaView style={s.safe} edges={['top']}>
         <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
-
-        {/* Top Header */}
-        <View style={s.header}>
-          <TouchableOpacity
-            style={[s.backBtn, webPointer]}
-            onPress={() => router.back()}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="arrow-back" size={22} color={palette.primaryDark} />
-          </TouchableOpacity>
-
-          <View style={{ flex: 1, marginLeft: 10 }}>
-            <Text style={s.headerTitle}>OSCA Live Help Desk</Text>
-            <Text style={s.headerSubtitle}>Senior Citizen Inquiries</Text>
-          </View>
-
-          <TouchableOpacity
-            style={[s.refreshBtn, webPointer]}
-            onPress={loadThreads}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="refresh-outline" size={20} color={palette.primaryDark} />
-          </TouchableOpacity>
-        </View>
 
         {/* Search Bar */}
         <View style={s.searchWrap}>
@@ -466,7 +443,7 @@ export default function ChatScreen() {
             </Text>
           </View>
         ) : (
-          <ScrollView contentContainerStyle={s.threadList}>
+          <ScrollView style={s.threadListScroll} contentContainerStyle={s.threadList}>
             {filteredThreads.map((thread) => (
               <TouchableOpacity
                 key={thread.userId}
@@ -509,13 +486,13 @@ export default function ChatScreen() {
             ))}
           </ScrollView>
         )}
-      </SafeAreaView>
+      </StaffSafeAreaView>
     );
   }
 
   // ── Conversation Screen (Senior Citizen OR Admin viewing a specific Senior) ──
   return (
-    <SafeAreaView style={s.safe} edges={['top']}>
+    <StaffSafeAreaView style={s.safe} edges={['top']}>
       <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
 
       {/* Header + Banner wrapped together and measured, so the
@@ -712,7 +689,7 @@ export default function ChatScreen() {
         </View>
       </KeyboardAvoidingView>
       </View>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 
@@ -870,6 +847,7 @@ return StyleSheet.create({
   },
 
   /* Thread List (Admin) */
+  threadListScroll: { flex: 1, minHeight: 0 },
   threadList: {
     paddingHorizontal: sp(3),
     paddingBottom: sp(6),

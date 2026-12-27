@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
@@ -123,7 +123,7 @@ export default function AdminCommunityReportsScreen() {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, dark && styles.darkPage]}>
+    <StaffSafeAreaView style={[styles.safe, dark && styles.darkPage]}>
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.header}>
           <View style={styles.headerIcon}><Ionicons name="flag" size={23} color="#F2C879" /></View>
@@ -189,15 +189,22 @@ export default function AdminCommunityReportsScreen() {
                 multiline
               />
               <View style={styles.actions}>
+                {report.status === 'reviewed' ? (
+                  <View style={[styles.acknowledgedButton, dark && styles.darkAcknowledgedButton]} accessibilityRole="text">
+                    <Ionicons name="checkmark-circle" size={17} color={dark ? '#A8D9B9' : '#1F5C3E'} />
+                    <Text style={[styles.acknowledgedText, dark && styles.darkAcknowledgedText]}>Acknowledged</Text>
+                  </View>
+                ) : null}
                 {(['reviewed', 'resolved', 'dismissed'] as ReportStatus[]).filter(status => status !== report.status).map(status => (
                   <Pressable
                     key={status}
                     onPress={() => void updateStatus(report, status)}
                     disabled={busy}
-                    style={[styles.actionButton, dark && styles.darkSurface, status === 'resolved' && styles.resolveButton, status === 'dismissed' && styles.dismissButton, busy && styles.disabled]}
+                    style={[styles.actionButton, dark && styles.darkSurface, status === 'reviewed' && styles.acknowledgeButton, status === 'resolved' && styles.resolveButton, status === 'dismissed' && styles.dismissButton, busy && styles.disabled]}
                     accessibilityRole="button"
+                    accessibilityLabel={status === 'reviewed' ? 'Acknowledge report' : status === 'resolved' ? 'Resolve report' : 'Dismiss report'}
                   >
-                    {busy ? <ActivityIndicator size="small" color={status === 'resolved' ? '#FFFFFF' : '#1F5C3E'} /> : <Text style={[styles.actionText, status === 'resolved' && styles.resolveText, status === 'dismissed' && styles.dismissText]}>{status === 'reviewed' ? 'Mark reviewed' : status === 'resolved' ? 'Resolve' : 'Dismiss'}</Text>}
+                    {busy ? <ActivityIndicator size="small" color={status === 'resolved' || status === 'reviewed' ? '#FFFFFF' : '#1F5C3E'} /> : <Text style={[styles.actionText, (status === 'resolved' || status === 'reviewed') && styles.resolveText, status === 'dismissed' && styles.dismissText]}>{status === 'reviewed' ? 'Acknowledge' : status === 'resolved' ? 'Resolve' : 'Dismiss'}</Text>}
                   </Pressable>
                 ))}
               </View>
@@ -205,7 +212,7 @@ export default function AdminCommunityReportsScreen() {
           );
         })}
       </ScrollView>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 
@@ -257,6 +264,11 @@ const styles = StyleSheet.create({
   noteInput: { minHeight: 64, borderWidth: 1, borderColor: '#DCE7D8', borderRadius: 10, padding: 10, color: '#132018', textAlignVertical: 'top', fontSize: 14 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', marginTop: 12 },
   actionButton: { minHeight: 42, borderRadius: 10, borderWidth: 1, borderColor: '#C9D9CC', backgroundColor: '#FFFFFF', paddingHorizontal: 13, alignItems: 'center', justifyContent: 'center' },
+  acknowledgeButton: { backgroundColor: '#1F5C3E', borderColor: '#1F5C3E' },
+  acknowledgedButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 10, borderWidth: 1, borderColor: '#C9D9CC', backgroundColor: '#DDEFE4', paddingHorizontal: 13, justifyContent: 'center' },
+  acknowledgedText: { color: '#1F5C3E', fontSize: 13, fontWeight: '800' },
+  darkAcknowledgedButton: { backgroundColor: '#243229', borderColor: '#45634E' },
+  darkAcknowledgedText: { color: '#A8D9B9' },
   resolveButton: { backgroundColor: '#1F5C3E', borderColor: '#1F5C3E' },
   dismissButton: { borderColor: '#F1CCC3' },
   actionText: { color: '#1F5C3E', fontSize: 13, fontWeight: '800' },

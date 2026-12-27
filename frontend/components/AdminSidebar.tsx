@@ -5,7 +5,6 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../services/loloApi';
 import { fetchUnreadCount } from '../services/chatApi';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
 import { Text as NativeText } from './AppText';
@@ -72,7 +71,6 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         faint: '#71857A', primary: '#1F5C3E', primarySoft: '#E7F1EB',
         danger: '#A32F26', dangerSoft: '#FFF1F0' };
   const { width } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
   const compact = width < 900 && !mobileDrawer;
   const superAdmin = role === 'super admin';
   const medicalAdmin = role === 'med admin';
@@ -259,6 +257,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
         { key: 'announcements', label: 'Announcements', icon: 'megaphone', route: '/admin-announcements' },
         { key: 'verification', label: 'Account Verification', icon: 'shield-checkmark', route: '/account-verification' },
         { key: 'seniors', label: 'Senior citizens', icon: 'people', route: '/admin-senior-citizens' },
+        { key: 'scan-id', label: 'Scan Senior ID', icon: 'qr-code-outline', route: '/osca-scan-id' },
         { key: 'reports', label: 'Reports', icon: 'flag', route: '/admin-issues' },
         { key: 'feedback', label: 'Feedback', icon: 'chatbox-ellipses', route: '/osca-feedback' },
         { key: 'service-delivery', label: 'Service Delivery', icon: 'briefcase', route: '/admin-service-delivery' },
@@ -336,7 +335,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
       styles.sidebar,
       compact && styles.sidebarCompact,
       dark && { backgroundColor: theme.bg, borderRightColor: theme.line },
-      mobileDrawer && [styles.sidebarMobile, { width: Math.min(width * 0.86, 320), paddingTop: Math.max(insets.top, 24) }],
+      mobileDrawer && [styles.sidebarMobile, { width: Math.min(width * 0.86, 320), paddingTop: 12, paddingBottom: 8 }],
     ]}>
       <View style={styles.brandRow}>
         <View style={styles.brandMark}>
@@ -359,7 +358,7 @@ export default function AdminSidebar({ role, userName, active, mobileDrawer = fa
           </Pressable>
         )}
       </View>
-      <ScrollView contentContainerStyle={styles.nav} showsVerticalScrollIndicator={false}>
+      <ScrollView style={mobileDrawer && styles.navScroll} contentContainerStyle={styles.nav} showsVerticalScrollIndicator={false}>
         {items.map((item) => {
           const selected = active === item.key || (!active && item.key === 'Home');
           const pendingCount = item.key === 'chat' ? displayedChatUnreadCount : item.key === 'reports'
@@ -477,6 +476,7 @@ const styles = StyleSheet.create({
   },
   sidebarCompact: { width: 68, alignItems: 'center', paddingHorizontal: 8 },
   sidebarMobile: { maxWidth: '86%', flexShrink: 0, borderRightWidth: 0, elevation: 18 },
+  navScroll: { flex: 1, minHeight: 0 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 },
   drawerClose: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0F4EF' },
   brandMark: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1F5C3E' },

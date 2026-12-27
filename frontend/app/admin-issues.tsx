@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../components/AppText';
@@ -31,6 +31,7 @@ export default function AdminIssuesScreen() {
   const [toDate, setToDate] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Issue | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token) {
@@ -77,8 +78,28 @@ export default function AdminIssuesScreen() {
     } finally { setDeleting(false); }
   };
 
+  const handleIssue = async (issue: Issue) => {
+    if (!token || acknowledgingId) return;
+    setAcknowledgingId(issue.id);
+    setError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/issues/${encodeURIComponent(issue.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ status: 'resolved' }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Could not mark this report handled.');
+      setIssues(current => current.map(item => item.id === issue.id ? { ...item, status: 'resolved' } : item));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not mark this report handled.');
+    } finally {
+      setAcknowledgingId(null);
+    }
+  };
+
   return (
-    <SafeAreaView style={[styles.safe, dark && styles.darkPage]}>
+    <StaffSafeAreaView style={[styles.safe, dark && styles.darkPage]}>
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.header}>
           <View style={styles.headerIcon}><Ionicons name="flag" size={22} color="#F2C879" /></View>
@@ -114,9 +135,27 @@ export default function AdminIssuesScreen() {
                 <Text style={styles.meta}>Reported by {[issue.users?.first_name, issue.users?.last_name].filter(Boolean).join(' ') || issue.users?.email || 'AUREA user'}</Text>
                 <Text style={styles.meta}>{issue.created_at ? new Date(issue.created_at).toLocaleString('en-PH') : 'Date unavailable'}</Text>
               </View>
-              <Pressable onPress={() => setDeleteTarget(issue)} accessibilityRole="button" accessibilityLabel={`Delete report: ${issue.subject}`} style={[styles.deleteIconButton, dark && styles.deleteIconButtonDark]}>
-                <Ionicons name="trash-outline" size={18} color={dark ? '#FFAB9C' : '#A43F32'} />
-              </Pressable>
+              <View style={styles.cardActions}>
+                {issue.status === 'open' ? (
+                  <Pressable
+                    onPress={() => void handleIssue(issue)}
+                    disabled={acknowledgingId !== null}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Mark report handled: ${issue.subject}`}
+                    style={[styles.acknowledgeButton, dark && styles.acknowledgeButtonDark, acknowledgingId !== null && { opacity: 0.65 }]}
+                  >
+                    {acknowledgingId === issue.id ? <ActivityIndicator size="small" color="#FFFFFF" /> : <><Ionicons name="checkmark-circle-outline" size={16} color="#FFFFFF" /><Text style={styles.acknowledgeText}>Mark handled</Text></>}
+                  </Pressable>
+                ) : (
+                  <View style={[styles.acknowledgedBadge, dark && styles.acknowledgedBadgeDark]}>
+                    <Ionicons name="checkmark-circle" size={16} color={dark ? '#A8D9B9' : '#1F5C3E'} />
+                    <Text style={[styles.acknowledgedText, dark && styles.acknowledgedTextDark]}>{issue.status === 'in_progress' ? 'Acknowledged' : 'Handled'}</Text>
+                  </View>
+                )}
+                <Pressable onPress={() => setDeleteTarget(issue)} accessibilityRole="button" accessibilityLabel={`Delete report: ${issue.subject}`} style={[styles.deleteIconButton, dark && styles.deleteIconButtonDark]}>
+                  <Ionicons name="trash-outline" size={18} color={dark ? '#FFAB9C' : '#A43F32'} />
+                </Pressable>
+              </View>
             </View>
             <Text selectable style={styles.description}>{issue.description}</Text>
           </View>
@@ -137,7 +176,7 @@ export default function AdminIssuesScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 
@@ -185,6 +224,14 @@ const styles = StyleSheet.create({
   confirmDeleteButton: { flex: 1.15, minHeight: 46, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 7, borderRadius: 12, backgroundColor: '#B3432E' },
   confirmDeleteText: { color: '#FFFFFF', fontWeight: '800' },
   cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  cardActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' },
+  acknowledgeButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 13, borderRadius: 12, backgroundColor: '#1F5C3E' },
+  acknowledgeButtonDark: { backgroundColor: '#26734D' },
+  acknowledgeText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+  acknowledgedBadge: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 12, backgroundColor: '#DDEFE4' },
+  acknowledgedBadgeDark: { backgroundColor: '#243229' },
+  acknowledgedText: { color: '#1F5C3E', fontSize: 13, fontWeight: '800' },
+  acknowledgedTextDark: { color: '#A8D9B9' },
   subject: { color: '#132018', fontSize: 17, fontWeight: '800' },
   meta: { color: '#71857A', fontSize: 12, marginTop: 3 },
   status: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },

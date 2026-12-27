@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Text } from '../components/AppText';
@@ -102,8 +102,11 @@ function sentimentStyle(sentiment: Sentiment) {
 export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnly?: boolean }) {
   const { user } = useAuth();
   const { colorScheme, language } = useSettings();
+  const { width } = useWindowDimensions();
+  const hasMobileStaffHeader = width < 900;
   const dark = colorScheme === 'dark';
-  const medicalFeedback = medicalOnly || ['med admin', 'health center'].includes(String(user?.role || '').trim().toLowerCase());
+  const role = String(user?.role || '').trim().toLowerCase();
+  const medicalFeedback = medicalOnly || ['med admin', 'health center'].includes(role);
   const [feedback, setFeedback] = useState<Feedback[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -146,21 +149,20 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
     : '—';
 
   return (
-    <SafeAreaView style={[s.screen, dark && { backgroundColor: '#101713' }]}>
+    <StaffSafeAreaView style={[s.screen, dark && { backgroundColor: '#101713' }]} edges={['top', 'bottom']}>
       <View style={s.main}>
-        <View style={s.topbar}>
-          <View style={s.headingIcon}><Ionicons name={medicalFeedback ? 'medkit-outline' : 'chatbox-ellipses-outline'} size={21} color="#F6D17A" /></View>
-          <View style={s.headingText}>
-            <Text style={s.eyebrow}>{medicalFeedback ? 'MEDICAL SERVICES' : 'OSCA SERVICES'}</Text>
-            <Text style={s.title}>Feedback</Text>
-            <Text style={s.subtitle}>{medicalFeedback ? 'Resident feedback para sa check-up appointments' : 'Feedback mula sa mga application at serbisyo'}</Text>
+        <ScrollView contentContainerStyle={[s.content, hasMobileStaffHeader && s.mobileContent]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <View style={[s.topbar, hasMobileStaffHeader && s.mobileTopbar]}>
+            <View style={s.headingIcon}><Ionicons name={medicalFeedback ? 'medkit-outline' : 'chatbox-ellipses-outline'} size={21} color="#F6D17A" /></View>
+            <View style={s.headingText}>
+              <Text style={s.eyebrow}>{medicalFeedback ? 'MEDICAL SERVICES' : 'OSCA SERVICES'}</Text>
+              <Text style={s.title}>Feedback</Text>
+              <Text style={s.subtitle}>{medicalFeedback ? 'Resident feedback para sa check-up appointments' : 'Feedback mula sa mga application at serbisyo'}</Text>
+            </View>
+            <Pressable onPress={() => setRefresh((value) => value + 1)} style={s.iconButton} accessibilityRole="button" accessibilityLabel="Refresh feedback">
+              <Ionicons name="refresh" size={20} color="#FFFFFF" />
+            </Pressable>
           </View>
-          <Pressable onPress={() => setRefresh((value) => value + 1)} style={s.iconButton} accessibilityRole="button" accessibilityLabel="Refresh feedback">
-            <Ionicons name="refresh" size={20} color="#FFFFFF" />
-          </Pressable>
-        </View>
-
-        <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.metrics}>
             <View style={[s.metricCard, dark && s.darkCard]}><Text style={s.metricValue}>{feedback.length}</Text><Text style={s.metricLabel}>Feedback entries</Text></View>
             <View style={[s.metricCard, dark && s.darkCard]}><Text style={s.metricValue}>{averageRating}<Text style={s.metricSuffix}> / 5</Text></Text><Text style={s.metricLabel}>Average rating</Text></View>
@@ -277,14 +279,15 @@ export default function OscaFeedbackScreen({ medicalOnly = false }: { medicalOnl
           </View>;
         })()}
       </Modal>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 
 const s = StyleSheet.create({
   screen: { flex: 1, flexDirection: 'row', backgroundColor: '#F2F5EF' },
   main: { flex: 1, minWidth: 0 },
-  topbar: { minHeight: 126, marginHorizontal: 18, marginTop: 18, marginBottom: 2, borderRadius: 24, backgroundColor: '#0F3323', paddingHorizontal: 22, paddingVertical: 20, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  topbar: { width: '100%', alignSelf: 'stretch', minHeight: 126, marginTop: 18, marginBottom: 2, borderRadius: 24, backgroundColor: '#0F3323', paddingHorizontal: 22, paddingVertical: 20, flexDirection: 'row', alignItems: 'center', gap: 14 },
+  mobileTopbar: { marginTop: 0 },
   iconButton: { width: 40, height: 40, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
   headingIcon: { width: 50, height: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(242,200,121,0.16)' },
   headingText: { flex: 1 },
@@ -292,6 +295,7 @@ const s = StyleSheet.create({
   title: { color: '#FFFFFF', fontSize: 27, fontWeight: '800', marginTop: 3 },
   subtitle: { color: '#D5E6DA', fontSize: 13, marginTop: 3 },
   content: { width: '100%', maxWidth: 1480, alignSelf: 'center', padding: 22, gap: 16 },
+  mobileContent: { paddingTop: 10 },
   metrics: { flexDirection: 'row', gap: 12 },
   metricCard: { flex: 1, minHeight: 112, justifyContent: 'center', paddingHorizontal: 20, backgroundColor: '#FFFFFF', borderRadius: 18, borderWidth: 1, borderColor: '#E1E9DD' },
   darkCard: { backgroundColor: '#19231D', borderColor: '#33483A' },
@@ -310,10 +314,10 @@ const s = StyleSheet.create({
   filterTextActive: { color: '#FFFFFF' },
   list: { gap: 12 },
   feedbackCard: { backgroundColor: '#FFFFFF', borderColor: '#D3DDD6', borderWidth: 1, borderRadius: 16, padding: 18, gap: 10 },
-  sentimentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  sentimentLabel: { color: '#566A5E', fontSize: 12, fontWeight: '700' },
-  sentimentPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
-  sentimentText: { fontSize: 11, lineHeight: 15, fontWeight: '700' },
+  sentimentRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
+  sentimentLabel: { color: '#566A5E', fontSize: 12, fontWeight: '700', flexShrink: 1 },
+  sentimentPill: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, maxWidth: '100%', flexShrink: 1 },
+  sentimentText: { fontSize: 11, lineHeight: 15, fontWeight: '700', flexShrink: 1 },
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   personIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#DCEFE3', alignItems: 'center', justifyContent: 'center' },
   personInfo: { flex: 1, gap: 3 },

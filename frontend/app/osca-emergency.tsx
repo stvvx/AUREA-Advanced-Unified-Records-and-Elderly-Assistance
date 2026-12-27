@@ -3,7 +3,7 @@ import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Touchabl
 import { Ionicons } from '@expo/vector-icons';
 import { Text, TextInput } from '../components/AppText';
 import CenteredLoading from '../components/CenteredLoading';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from '../components/StaffSafeAreaView';
 import { useFocusEffect } from 'expo-router';
 import { PhysicalIdButton, usePhysicalIdStyles } from '../components/PhysicalIdControls';
 import { useAuth } from '../context/AuthContext';
@@ -178,7 +178,7 @@ function EmergencyQueue({ token }: { token?: string }) {
   }
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <StaffSafeAreaView style={styles.screen}>
       <View style={styles.main}>
         <View style={styles.topbar}>
           <View style={styles.headingIcon}><Ionicons name="warning" size={21} color="#F6D17A" /></View>
@@ -274,7 +274,7 @@ function EmergencyQueue({ token }: { token?: string }) {
           </View>}
         </ScrollView>
       </View>
-    </SafeAreaView>
+    </StaffSafeAreaView>
   );
 }
 
@@ -293,12 +293,12 @@ const styles = StyleSheet.create({
   alertBannerText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700', flex: 1 },
   reportCard: { backgroundColor: '#FFFFFF', borderColor: '#D3DDD6', borderWidth: 1, borderRadius: 16, padding: 18, gap: 12 },
   newAlertCard: { borderWidth: 1.5, borderColor: '#B42318' },
-  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  cardTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 11 },
   categoryIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#DCEFE3', alignItems: 'center', justifyContent: 'center' },
-  reportHeading: { flex: 1, gap: 3 },
+  reportHeading: { flexGrow: 1, flexShrink: 1, flexBasis: 150, minWidth: 130, gap: 3 },
   cardTitle: { color: '#17261E', fontSize: 16, lineHeight: 22, fontWeight: '700' },
-  detailHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: '#E4EAE0' },
-  detailTitleGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  detailHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: '#E4EAE0' },
+  detailTitleGroup: { flexGrow: 1, flexShrink: 1, flexBasis: 190, minWidth: 160, flexDirection: 'row', alignItems: 'center', gap: 11 },
   eyebrowDark: { color: '#71857A', fontSize: 10, fontWeight: '700', letterSpacing: 1 },
   detailSection: { gap: 10, paddingTop: 4 },
   detailGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
@@ -308,9 +308,9 @@ const styles = StyleSheet.create({
   descriptionBox: { padding: 13, borderRadius: 11, backgroundColor: '#F5F8F4' },
   reporter: { color: '#17261E', fontSize: 14, fontWeight: '600' },
   cardBody: { color: '#41564A', fontSize: 14, lineHeight: 21 },
-  statusPill: { alignSelf: 'flex-start', backgroundColor: '#E7F1EB', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
+  statusPill: { alignSelf: 'flex-start', maxWidth: '100%', backgroundColor: '#E7F1EB', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
   statusPillNew: { backgroundColor: '#FCE9E6' },
-  statusText: { color: '#1F5C3E', fontSize: 11, fontWeight: '700' },
+  statusText: { color: '#1F5C3E', fontSize: 11, fontWeight: '700', flexShrink: 1, textAlign: 'center' },
   statusTextNew: { color: '#B42318' },
   newAlertLabel: { color: '#B42318', fontSize: 11, fontWeight: '800', letterSpacing: 0.6 },
   cardFooter: { borderTopWidth: 1, borderTopColor: '#E4EAE0', paddingTop: 9, flexDirection: 'row', alignItems: 'center', gap: 6 },

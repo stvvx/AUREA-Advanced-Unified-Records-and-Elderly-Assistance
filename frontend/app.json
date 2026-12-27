@@ -69,6 +69,13 @@
         }
       ],
       "expo-notifications",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow AUREA to scan senior citizen ID QR codes.",
+          "recordAudioAndroid": false
+        }
+      ],
       "expo-image",
       "expo-status-bar",
       "expo-web-browser"

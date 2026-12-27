@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Platform, ScrollView, StatusBar, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import StaffSafeAreaView from './StaffSafeAreaView';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Text, TextInput } from './AppText';
 import CenteredLoading from './CenteredLoading';
@@ -119,7 +119,7 @@ export default function PhilHealthManagement() {
   const needsDecision = counts.Pending;
   const endorsed = counts.Endorsed;
 
-  return <SafeAreaView style={styles.safe} edges={['top']}>
+  return <StaffSafeAreaView style={styles.safe} edges={['top']}>
     <StatusBar barStyle="dark-content" />
     <ScrollView contentContainerStyle={styles.container} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
@@ -172,7 +172,7 @@ export default function PhilHealthManagement() {
       <View style={styles.pagination}>{offset>0&&<TouchableOpacity style={styles.pageButton} onPress={()=>void load(Math.max(0,offset-50))}><Text style={styles.pageText}>Previous</Text></TouchableOpacity>}{hasMore&&<TouchableOpacity style={styles.pageButton} onPress={()=>void load(offset+50)}><Text style={styles.pageText}>Next page</Text></TouchableOpacity>}</View>
       <Text style={styles.footer}>AUREA · Municipality of Pateros · {user?.firstName||'Admin'}</Text>
     </ScrollView>
-  </SafeAreaView>;
+  </StaffSafeAreaView>;
 }
 
 function formLabel(key:string){
