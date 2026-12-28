@@ -31,6 +31,10 @@ import { useAuth } from '../context/AuthContext';
 import { getUser, saveSignature } from '../lib/authApi';
 import { FontScaleOverrideProvider, useSettings } from '../context/SettingsContext';
 import { DARK_SURFACES } from '../lib/appTheme';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const offlineSignatureKey = (userId: number) => `aurea:digital-id-signature:${userId}`;
+const pendingOfflineSignatureKey = (userId: number) => `aurea:digital-id-signature-pending:${userId}`;
 
 // Color palette
 const C = {
@@ -214,8 +218,33 @@ function DigitalIdContent() {
       setLoading(false);
       return;
     }
-    getUser(user.id, user.token)
-      .then(({ user: p }) => {
+
+    const userId = user.id;
+    const token = user.token;
+    let active = true;
+
+    const loadProfile = async () => {
+      const [cachedSignature, pendingSignature] = await Promise.all([
+        AsyncStorage.getItem(offlineSignatureKey(userId)),
+        AsyncStorage.getItem(pendingOfflineSignatureKey(userId)),
+      ]);
+
+      if (pendingSignature) {
+        saveSignature(userId, token, pendingSignature)
+          .then(async () => {
+            await AsyncStorage.removeItem(pendingOfflineSignatureKey(userId));
+            await AsyncStorage.setItem(offlineSignatureKey(userId), pendingSignature);
+            if (active) {
+              setProfile((current) => (current ? { ...current, signature: pendingSignature } : current));
+            }
+          })
+          .catch(() => undefined);
+      }
+
+      try {
+        const { user: p } = await getUser(userId, token);
+        if (!active) return;
+        const signature = p.signature ?? p.digitalSignature ?? cachedSignature ?? null;
         setProfile({
           firstName: p.firstName,
           middleName: p.middleName ?? '',
@@ -226,32 +255,39 @@ function DigitalIdContent() {
           contact: p.contact ?? '',
           address: p.address ?? 'Pateros, Metro Manila',
           avatarUrl: p.avatarUrl ?? p.profilePhoto ?? null,
-          signature: p.signature ?? p.digitalSignature ?? null,
+          signature,
           id: p.id,
           oscaIdNumber: p.oscaIdNumber,
           createdAt: p.createdAt,
         });
-      })
-      .catch(() => {
-        if (user) {
-          setProfile({
-            firstName: user.firstName,
-            middleName: user.middleName ?? '',
-            lastName: user.lastName,
-            dob: user.dob ?? '',
-            gender: user.gender ?? 'Female',
-            civilStatus: user.civilStatus ?? 'Married',
-            contact: user.contact ?? '',
-            address: user.address ?? 'Pateros, Metro Manila',
-            avatarUrl: user.avatarUrl ?? user.profilePhoto ?? null,
-            signature: (user as any).signature ?? (user as any).digitalSignature ?? null,
-            id: user.id,
-            oscaIdNumber: user.oscaIdNumber,
-          });
+        if (signature) {
+          await AsyncStorage.setItem(offlineSignatureKey(userId), signature);
         }
-      })
-      .finally(() => setLoading(false));
-  }, [user?.id, user?.token]);
+      } catch {
+        if (!active) return;
+        const signature = (user as any).signature ?? (user as any).digitalSignature ?? cachedSignature ?? pendingSignature;
+        setProfile({
+          firstName: user.firstName,
+          middleName: user.middleName ?? '',
+          lastName: user.lastName,
+          dob: user.dob ?? '',
+          gender: user.gender ?? 'Female',
+          civilStatus: user.civilStatus ?? 'Married',
+          contact: user.contact ?? '',
+          address: user.address ?? 'Pateros, Metro Manila',
+          avatarUrl: user.avatarUrl ?? user.profilePhoto ?? null,
+          signature: signature ?? null,
+          id: user.id,
+          oscaIdNumber: user.oscaIdNumber,
+        });
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    void loadProfile();
+    return () => { active = false; };
+  }, [user]);
 
   if (!user) {
     return (
@@ -340,6 +376,9 @@ function DigitalIdContent() {
 
   const handleSignatureSaved = (newSig: string) => {
     setProfile((prev) => (prev ? { ...prev, signature: newSig } : prev));
+    if (user?.id) {
+      void AsyncStorage.setItem(offlineSignatureKey(user.id), newSig);
+    }
   };
 
   return (
@@ -1097,13 +1136,23 @@ function DigitalSignatureModal({
         savedAt: new Date().toISOString(),
       });
 
-      const res = await saveSignature(userId, token, signaturePayload);
-      if (res.success) {
+      try {
+        const res = await saveSignature(userId, token, signaturePayload);
+        if (res.success) {
+          await AsyncStorage.setItem(offlineSignatureKey(userId), signaturePayload);
+          await AsyncStorage.removeItem(pendingOfflineSignatureKey(userId));
+          onSaved(signaturePayload);
+          Alert.alert('Success', 'Your digital signature has been saved to your ID.');
+          onClose();
+        } else {
+          Alert.alert('Save Issue', res.message || 'Could not save signature. Please try again.');
+        }
+      } catch {
+        await AsyncStorage.setItem(offlineSignatureKey(userId), signaturePayload);
+        await AsyncStorage.setItem(pendingOfflineSignatureKey(userId), signaturePayload);
         onSaved(signaturePayload);
-        Alert.alert('Success', 'Your digital signature has been saved to your ID.');
+        Alert.alert('Saved Offline', 'Your signature is available offline and will sync when the server is reachable.');
         onClose();
-      } else {
-        Alert.alert('Save Issue', res.message || 'Could not save signature. Please try again.');
       }
     } catch (err: any) {
       Alert.alert('Error', err?.message || 'Failed to save digital signature to the server.');

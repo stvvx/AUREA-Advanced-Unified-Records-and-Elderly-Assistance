@@ -141,6 +141,71 @@ describe('offline service submissions', () => {
     await expect(getQueuedSubmissions(`${BASE}/philhealth`, USER_ID)).resolves.toEqual([]);
   });
 
+  it('preserves full PhilHealth and certificate of transfer forms while offline, then posts both on reconnect', async () => {
+    const philhealthForm = {
+      purpose: 'Registration',
+      firstName: 'Maria',
+      middleName: 'Santos',
+      lastName: 'Dela Cruz',
+      dateOfBirth: '01/02/1940',
+      sex: 'Female',
+      civilStatus: 'Widow/er',
+      citizenship: 'Filipino',
+      permanentAddress: 'Pateros',
+      mobileNumber: '09170000000',
+      memberType: 'Indirect Contributor',
+      dependent0_firstName: 'Juan',
+      dependent0_relationship: 'Child',
+    };
+    const philhealthAttachments = { government_id: 'aWQtcGhvdG8=' };
+    const transferBody = {
+      requestType: 'transfer',
+      representative: '',
+      destination: 'Barangay San Roque, Pateros',
+      attachments: { transfer_residency: 'cmVzaWRlbmN5LWNlcnRpZmljYXRl' },
+    };
+
+    setOfflineSubmissionNetworkState(true);
+    const philhealthResult = await oscaDocumentRequest<{
+      application: { id: string };
+      offlineQueued?: boolean;
+    }>(TOKEN, 'philhealth', '', 'POST', {
+      philhealthForm,
+      attachments: philhealthAttachments,
+    }, USER_ID, id => ({ application: { id }, offlineQueued: true }));
+    const transferResult = await oscaDocumentRequest<{
+      application: { id: string };
+      offlineQueued?: boolean;
+    }>(TOKEN, 'osca-transfer', '', 'POST', transferBody, USER_ID, id => ({
+      application: { id }, offlineQueued: true,
+    }));
+
+    expect(philhealthResult.offlineQueued).toBe(true);
+    expect(transferResult.offlineQueued).toBe(true);
+    await expect(getQueuedSubmissions(`${BASE}/philhealth`, USER_ID)).resolves.toMatchObject([
+      { body: { philhealthForm, attachments: philhealthAttachments } },
+    ]);
+    await expect(getQueuedSubmissions(`${BASE}/osca-transfer`, USER_ID)).resolves.toMatchObject([
+      { body: transferBody },
+    ]);
+
+    setOfflineSubmissionNetworkState(false);
+    await syncOfflineSubmissions(USER_ID, TOKEN);
+
+    const fetchMock = globalThis.fetch as jest.MockedFunction<typeof fetch>;
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${BASE}/philhealth`,
+      `${BASE}/osca-transfer`,
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      philhealthForm,
+      attachments: philhealthAttachments,
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual(transferBody);
+    await expect(getQueuedSubmissions(`${BASE}/philhealth`, USER_ID)).resolves.toEqual([]);
+    await expect(getQueuedSubmissions(`${BASE}/osca-transfer`, USER_ID)).resolves.toEqual([]);
+  });
+
   it('queues a request when the connection drops before the offline monitor updates', async () => {
     globalThis.fetch = jest.fn<FetchMock>().mockRejectedValue(new TypeError('Failed to fetch'));
 
