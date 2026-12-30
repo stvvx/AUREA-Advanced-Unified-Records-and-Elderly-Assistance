@@ -552,6 +552,14 @@ export default function AdminSeniorCitizens() {
   const [loadingRequests, setLoadingRequests] = useState(false);
   const [requestFilter, setRequestFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
   const [reviewingRequestId, setReviewingRequestId] = useState<number | null>(null);
+  const [bulkBusyRecordId, setBulkBusyRecordId] = useState<number | null>(null);
+  const [expandedRecordIds, setExpandedRecordIds] = useState<Record<number, boolean>>({});
+  const [bulkConfirm, setBulkConfirm] = useState<{
+    seniorRecordId: number;
+    seniorName: string;
+    pendingCount: number;
+    action: 'approve-all' | 'reject-all';
+  } | null>(null);
   const [requestError, setRequestError] = useState('');
   const [addressEditor, setAddressEditor] = useState<Senior | null>(null);
   const [addressDraft, setAddressDraft] = useState('');
@@ -682,8 +690,58 @@ export default function AdminSeniorCitizens() {
     [updateRequests, requestFilter],
   );
 
+  const groupedUpdateRequests = useMemo(() => {
+    const groups = new Map<number, {
+      seniorRecordId: number;
+      seniorName: string;
+      seniorDob: string;
+      userEmail: string;
+      requests: UpdateRequestItem[];
+      pendingCount: number;
+      approvedCount: number;
+      rejectedCount: number;
+      latestCreatedAt: string;
+      groupStatus: 'Pending' | 'Approved' | 'Rejected' | 'Reviewed';
+    }>();
+    for (const req of filteredUpdateRequests) {
+      const existing = groups.get(req.seniorRecordId);
+      if (!existing) {
+        groups.set(req.seniorRecordId, {
+          seniorRecordId: req.seniorRecordId,
+          seniorName: req.seniorName,
+          seniorDob: req.seniorDob,
+          userEmail: req.userEmail,
+          requests: [req],
+          pendingCount: req.status === 'pending' ? 1 : 0,
+          approvedCount: req.status === 'approved' ? 1 : 0,
+          rejectedCount: req.status === 'rejected' ? 1 : 0,
+          latestCreatedAt: req.createdAt,
+          groupStatus: 'Pending',
+        });
+      } else {
+        existing.requests.push(req);
+        if (req.status === 'pending') existing.pendingCount += 1;
+        else if (req.status === 'approved') existing.approvedCount += 1;
+        else if (req.status === 'rejected') existing.rejectedCount += 1;
+        if (req.createdAt > existing.latestCreatedAt) existing.latestCreatedAt = req.createdAt;
+      }
+    }
+    return Array.from(groups.values()).map(group => {
+      const groupStatus: 'Pending' | 'Approved' | 'Rejected' | 'Reviewed' =
+        group.pendingCount > 0 ? 'Pending'
+          : group.approvedCount > 0 && group.rejectedCount === 0 ? 'Approved'
+            : group.rejectedCount > 0 && group.approvedCount === 0 ? 'Rejected'
+              : 'Reviewed';
+      return { ...group, groupStatus };
+    });
+  }, [filteredUpdateRequests]);
+
+  const toggleExpandedRecord = (seniorRecordId: number) => {
+    setExpandedRecordIds(prev => ({ ...prev, [seniorRecordId]: !prev[seniorRecordId] }));
+  };
+
   const reviewUpdateRequest = async (requestId: number, action: 'approve' | 'reject') => {
-    if (!sessionToken || reviewingRequestId !== null) return;
+    if (!sessionToken || reviewingRequestId !== null || bulkBusyRecordId !== null) return;
     setReviewingRequestId(requestId);
     setRequestError('');
     try {
@@ -702,6 +760,32 @@ export default function AdminSeniorCitizens() {
       setRequestError(cause instanceof Error ? cause.message : `Could not ${action} update request.`);
     } finally {
       setReviewingRequestId(null);
+    }
+  };
+
+  const executeBulkReview = async () => {
+    if (!sessionToken || !bulkConfirm || bulkBusyRecordId !== null || reviewingRequestId !== null) return;
+    const { seniorRecordId, action } = bulkConfirm;
+    setBulkBusyRecordId(seniorRecordId);
+    setRequestError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records/${seniorRecordId}/update-requests/${action}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not process update requests.');
+      setBulkConfirm(null);
+      setActionBanner(data.message || 'Update requests processed.');
+      await loadUpdateRequests();
+      if (action === 'approve-all') {
+        await load();
+      }
+    } catch (cause) {
+      setRequestError(cause instanceof Error ? cause.message : 'Could not process update requests.');
+      setBulkConfirm(null);
+    } finally {
+      setBulkBusyRecordId(null);
     }
   };
 
@@ -1082,7 +1166,7 @@ export default function AdminSeniorCitizens() {
           </Pressable>
           <View style={s.exportRow}>
             <Pressable onPress={() => { setUpdateRequestsOpen(true); void loadUpdateRequests(); }} disabled={loading} accessibilityRole="button" accessibilityLabel="View Update Requests" style={({ pressed }) => [s.exportButton, s.exportButtonSecondary, (pressed || loading) && s.pressed]}>
-              <Ionicons name="git-pull-request-outline" size={17} color={C.brand} />
+              <Ionicons name="git-pull-request-outline" size={15} color={C.brand} />
               <Text style={[s.exportButtonText, { color: C.brand }]}>Update Requests{pendingRequestsCount > 0 ? ` (${pendingRequestsCount})` : ''}</Text>
             </Pressable>
             <Pressable onPress={() => { resetAddForm(); setAddModalOpen(true); }} disabled={loading || importing} accessibilityRole="button" accessibilityLabel="Add Senior Citizen" style={({ pressed }) => [s.exportButton, (pressed || loading || importing) && s.pressed]}>
@@ -1171,17 +1255,17 @@ export default function AdminSeniorCitizens() {
         </View>
       </Modal>
 
-      <Modal visible={updateRequestsOpen} transparent animationType="fade" onRequestClose={() => { if (reviewingRequestId === null) setUpdateRequestsOpen(false); }}>
+      <Modal visible={updateRequestsOpen} transparent animationType="fade" onRequestClose={() => { if (reviewingRequestId === null && bulkBusyRecordId === null) setUpdateRequestsOpen(false); }}>
         <View style={s.confirmBackdrop}>
           <View style={s.previewImportDialog}>
             <View style={s.formDialogHeader}>
-              <View style={s.confirmIcon}><Ionicons name="git-pull-request" size={24} color={C.brand} /></View>
+              <View style={s.requestHeaderIcon}><Ionicons name="git-pull-request-outline" size={16} color={C.brand} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={s.formDialogTitle}>Senior Record Update Requests</Text>
-                <Text style={s.formDialogSubtitle}>Review proposed changes before updating the OSCA master record</Text>
+                <Text style={s.formDialogSubtitle}>Grouped by senior citizen · Review changes before updating OSCA records</Text>
               </View>
-              <Pressable onPress={() => { if (reviewingRequestId === null) setUpdateRequestsOpen(false); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close update requests">
-                <Ionicons name="close" size={22} color={C.muted} />
+              <Pressable onPress={() => { if (reviewingRequestId === null && bulkBusyRecordId === null) setUpdateRequestsOpen(false); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close update requests">
+                <Ionicons name="close" size={16} color={C.muted} />
               </Pressable>
             </View>
 
@@ -1201,42 +1285,127 @@ export default function AdminSeniorCitizens() {
 
             {loadingRequests ? (
               <CenteredLoading message="Loading update requests…" color={C.brand} />
-            ) : filteredUpdateRequests.length === 0 ? (
+            ) : groupedUpdateRequests.length === 0 ? (
               <View style={s.requestEmptyBox}>
-                <Ionicons name="checkmark-done-circle-outline" size={32} color={C.muted} />
+                <Ionicons name="checkmark-done-circle-outline" size={16} color={C.muted} />
                 <Text style={s.formDialogSubtitle}>No {requestFilter === 'all' ? '' : `${requestFilter} `}update requests.</Text>
               </View>
             ) : (
-              <ScrollView style={{ maxHeight: 400, width: '100%' }} contentContainerStyle={{ gap: 10 }}>
-                {filteredUpdateRequests.map(req => {
-                  const busy = reviewingRequestId === req.id;
-                  const statusTone = req.status === 'approved' ? 'good' : req.status === 'pending' ? 'warn' : 'neutral';
+              <ScrollView style={{ maxHeight: 440, width: '100%' }} contentContainerStyle={{ gap: 10 }}>
+                {groupedUpdateRequests.map(group => {
+                  const isExpanded = !!expandedRecordIds[group.seniorRecordId];
+                  const bulkBusy = bulkBusyRecordId === group.seniorRecordId;
+                  const anyBusy = reviewingRequestId !== null || bulkBusyRecordId !== null;
+                  const statusTone = group.groupStatus === 'Pending' ? 'warn' : group.groupStatus === 'Approved' ? 'good' : 'neutral';
+                  const submittedLabel = group.latestCreatedAt && Number.isFinite(Date.parse(group.latestCreatedAt))
+                    ? new Date(group.latestCreatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                    : '—';
+                  const pendingLabel = group.pendingCount > 0
+                    ? `${group.pendingCount} pending change${group.pendingCount === 1 ? '' : 's'}`
+                    : `${group.requests.length} historical request${group.requests.length === 1 ? '' : 's'}`;
+
                   return (
-                    <View key={req.id} style={s.previewRowCard}>
-                      <View style={s.previewRowTop}>
-                        <Text style={s.previewRowName}>{req.seniorName} · {FIELD_LABELS[req.fieldName] || req.fieldName}</Text>
-                        <Pill text={req.status.charAt(0).toUpperCase() + req.status.slice(1)} tone={statusTone} />
-                      </View>
-                      <Text style={s.previewRowMeta}>Current OSCA value: {req.oldValue || '—'}</Text>
-                      <Text style={[s.previewRowMeta, { color: C.ink, fontWeight: '600' }]}>Proposed value: {req.proposedValue || '—'}</Text>
-                      {req.status === 'pending' && (
-                        <View style={s.requestActionRow}>
-                          <Pressable
-                            onPress={() => void reviewUpdateRequest(req.id, 'reject')}
-                            disabled={reviewingRequestId !== null}
-                            accessibilityRole="button"
-                            style={({ pressed }) => [s.requestRejectBtn, pressed && s.pressed, reviewingRequestId !== null && { opacity: 0.6 }]}
-                          >
-                            <Text style={s.requestRejectText}>Reject</Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => void reviewUpdateRequest(req.id, 'approve')}
-                            disabled={reviewingRequestId !== null}
-                            accessibilityRole="button"
-                            style={({ pressed }) => [s.requestApproveBtn, pressed && s.pressed, reviewingRequestId !== null && { opacity: 0.6 }]}
-                          >
-                            {busy ? <ActivityIndicator size="small" color="#FFF" /> : <Text style={s.requestApproveText}>Approve &amp; Update</Text>}
-                          </Pressable>
+                    <View key={group.seniorRecordId} style={s.groupCard}>
+                      <Pressable
+                        onPress={() => toggleExpandedRecord(group.seniorRecordId)}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: isExpanded }}
+                        style={({ pressed }) => [s.groupHeader, pressed && s.pressed]}
+                      >
+                        <View style={{ flex: 1, gap: 3 }}>
+                          <Text style={s.groupName}>{group.seniorName}</Text>
+                          <Text style={s.groupMeta}>{pendingLabel} · Submitted {submittedLabel}</Text>
+                        </View>
+                        <View style={s.groupHeaderRight}>
+                          <Pill text={group.groupStatus} tone={statusTone} />
+                          <Ionicons name={isExpanded ? 'chevron-up' : 'chevron-down'} size={15} color={C.muted} />
+                        </View>
+                      </Pressable>
+
+                      {isExpanded && (
+                        <View style={s.groupBody}>
+                          {group.pendingCount > 0 && (
+                            <View style={s.bulkActionBar}>
+                              <Text style={s.bulkActionHint}>{group.pendingCount} pending change{group.pendingCount === 1 ? '' : 's'}</Text>
+                              <View style={s.bulkButtonsRow}>
+                                <Pressable
+                                  onPress={() => setBulkConfirm({
+                                    seniorRecordId: group.seniorRecordId,
+                                    seniorName: group.seniorName,
+                                    pendingCount: group.pendingCount,
+                                    action: 'reject-all',
+                                  })}
+                                  disabled={anyBusy}
+                                  accessibilityRole="button"
+                                  style={({ pressed }) => [s.requestRejectBtn, pressed && s.pressed, anyBusy && { opacity: 0.6 }]}
+                                >
+                                  <Ionicons name="close-circle-outline" size={14} color={C.danger} />
+                                  <Text style={s.requestRejectText}>Reject All</Text>
+                                </Pressable>
+                                <Pressable
+                                  onPress={() => setBulkConfirm({
+                                    seniorRecordId: group.seniorRecordId,
+                                    seniorName: group.seniorName,
+                                    pendingCount: group.pendingCount,
+                                    action: 'approve-all',
+                                  })}
+                                  disabled={anyBusy}
+                                  accessibilityRole="button"
+                                  style={({ pressed }) => [s.requestApproveBtn, pressed && s.pressed, anyBusy && { opacity: 0.6 }]}
+                                >
+                                  {bulkBusy ? <ActivityIndicator size="small" color="#FFF" /> : (
+                                    <>
+                                      <Ionicons name="checkmark-done-outline" size={14} color="#FFF" />
+                                      <Text style={s.requestApproveText}>Approve All</Text>
+                                    </>
+                                  )}
+                                </Pressable>
+                              </View>
+                            </View>
+                          )}
+
+                          {group.requests.map(req => {
+                            const busy = reviewingRequestId === req.id;
+                            const itemTone = req.status === 'approved' ? 'good' : req.status === 'pending' ? 'warn' : 'neutral';
+                            return (
+                              <View key={req.id} style={s.fieldDiffCard}>
+                                <View style={s.previewRowTop}>
+                                  <Text style={s.fieldDiffTitle}>{FIELD_LABELS[req.fieldName] || req.fieldName}</Text>
+                                  <Pill text={req.status.charAt(0).toUpperCase() + req.status.slice(1)} tone={itemTone} />
+                                </View>
+                                <View style={s.diffValuesBox}>
+                                  <Text style={s.previewRowMeta}>Current: <Text style={s.diffCurrentVal}>{req.oldValue || '—'}</Text></Text>
+                                  <Text style={s.previewRowMeta}>Proposed: <Text style={s.diffProposedVal}>{req.proposedValue || '—'}</Text></Text>
+                                </View>
+                                {req.status === 'pending' && (
+                                  <View style={s.requestActionRow}>
+                                    <Pressable
+                                      onPress={() => void reviewUpdateRequest(req.id, 'reject')}
+                                      disabled={anyBusy}
+                                      accessibilityRole="button"
+                                      style={({ pressed }) => [s.requestRejectBtn, pressed && s.pressed, anyBusy && { opacity: 0.6 }]}
+                                    >
+                                      <Ionicons name="close-outline" size={14} color={C.danger} />
+                                      <Text style={s.requestRejectText}>Reject</Text>
+                                    </Pressable>
+                                    <Pressable
+                                      onPress={() => void reviewUpdateRequest(req.id, 'approve')}
+                                      disabled={anyBusy}
+                                      accessibilityRole="button"
+                                      style={({ pressed }) => [s.requestApproveBtn, pressed && s.pressed, anyBusy && { opacity: 0.6 }]}
+                                    >
+                                      {busy ? <ActivityIndicator size="small" color="#FFF" /> : (
+                                        <>
+                                          <Ionicons name="checkmark-outline" size={14} color="#FFF" />
+                                          <Text style={s.requestApproveText}>Approve</Text>
+                                        </>
+                                      )}
+                                    </Pressable>
+                                  </View>
+                                )}
+                              </View>
+                            );
+                          })}
                         </View>
                       )}
                     </View>
@@ -1244,6 +1413,54 @@ export default function AdminSeniorCitizens() {
                 })}
               </ScrollView>
             )}
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={bulkConfirm !== null} transparent animationType="fade" onRequestClose={() => { if (bulkBusyRecordId === null) setBulkConfirm(null); }}>
+        <View style={s.confirmBackdrop}>
+          <View style={s.confirmCard}>
+            <View style={[s.requestHeaderIcon, bulkConfirm?.action === 'reject-all' && { backgroundColor: C.dangerSoft }]}>
+              <Ionicons
+                name={bulkConfirm?.action === 'approve-all' ? 'checkmark-done-outline' : 'alert-circle-outline'}
+                size={16}
+                color={bulkConfirm?.action === 'approve-all' ? C.brand : C.danger}
+              />
+            </View>
+            <Text style={s.confirmTitle}>
+              {bulkConfirm?.action === 'approve-all' ? 'Approve all pending changes?' : 'Reject all pending changes?'}
+            </Text>
+            <Text style={s.confirmMessage}>
+              {bulkConfirm?.action === 'approve-all'
+                ? `This will update ${bulkConfirm?.pendingCount} pending field(s) on ${bulkConfirm?.seniorName}’s OSCA master record.`
+                : `This will reject ${bulkConfirm?.pendingCount} pending change(s) for ${bulkConfirm?.seniorName} and preserve the original OSCA information.`}
+            </Text>
+            <View style={s.addressDialogActions}>
+              <Pressable
+                onPress={() => setBulkConfirm(null)}
+                disabled={bulkBusyRecordId !== null}
+                accessibilityRole="button"
+                style={({ pressed }) => [s.addressCancelButton, pressed && s.pressed]}
+              >
+                <Text style={s.addressCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void executeBulkReview()}
+                disabled={bulkBusyRecordId !== null}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  s.importResultButton,
+                  { flex: 1 },
+                  bulkConfirm?.action === 'reject-all' && { backgroundColor: C.danger },
+                  pressed && s.pressed,
+                  bulkBusyRecordId !== null && { opacity: 0.65 },
+                ]}
+              >
+                {bulkBusyRecordId !== null ? <ActivityIndicator color="#FFF" /> : (
+                  <Text style={s.confirmVerifyText}>{bulkConfirm?.action === 'approve-all' ? 'Confirm Approve All' : 'Confirm Reject All'}</Text>
+                )}
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -1597,11 +1814,26 @@ const s = StyleSheet.create({
   previewRowName: { flex: 1, color: C.ink, fontSize: 14, fontWeight: '700' },
   previewRowMeta: { color: C.muted, fontSize: 12, lineHeight: 17 },
   previewRowIssue: { color: C.danger, fontSize: 12, fontWeight: '600', marginTop: 2 },
-  requestEmptyBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 28, gap: 8 },
-  requestActionRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 6 },
-  requestRejectBtn: { paddingVertical: 7, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: C.danger, backgroundColor: C.dangerSoft },
+  requestEmptyBox: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 24, gap: 8 },
+  requestHeaderIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: C.brandSoft },
+  groupCard: { borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.surface, overflow: 'hidden' },
+  groupHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: 14, backgroundColor: C.zebra },
+  groupHeaderRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  groupName: { color: C.ink, fontSize: 14, fontWeight: '700' },
+  groupMeta: { color: C.muted, fontSize: 12 },
+  groupBody: { padding: 12, gap: 10, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.surface },
+  bulkActionBar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: C.line },
+  bulkActionHint: { color: C.muted, fontSize: 12, fontWeight: '600' },
+  bulkButtonsRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  fieldDiffCard: { padding: 10, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: C.zebra, gap: 6 },
+  fieldDiffTitle: { flex: 1, color: C.ink, fontSize: 13, fontWeight: '700' },
+  diffValuesBox: { gap: 3 },
+  diffCurrentVal: { color: C.muted, fontWeight: '500' },
+  diffProposedVal: { color: C.ink, fontWeight: '700' },
+  requestActionRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 4 },
+  requestRejectBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 9, borderWidth: 1, borderColor: C.danger, backgroundColor: C.dangerSoft },
   requestRejectText: { color: C.danger, fontSize: 12, fontWeight: '700' },
-  requestApproveBtn: { paddingVertical: 7, paddingHorizontal: 14, borderRadius: 10, backgroundColor: C.brand },
+  requestApproveBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 9, backgroundColor: C.brand },
   requestApproveText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
 
   stateCard: { backgroundColor: C.surface, borderRadius: 20, borderWidth: 1, borderColor: C.line, paddingVertical: 36, paddingHorizontal: 28, alignItems: 'center', gap: 10, ...shadow },

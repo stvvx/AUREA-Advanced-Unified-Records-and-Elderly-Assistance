@@ -1108,3 +1108,72 @@ def reject_update_request(rest, request_id: int, actor_user_id: int) -> dict[str
     })
     updated_req = {**req_row, "status": "rejected", "reviewed_by": actor_user_id, "reviewed_at": now_iso}
     return serialize_update_request(updated_req)
+
+
+def approve_all_update_requests_for_senior(rest, senior_record_id: int, actor_user_id: int) -> dict[str, Any]:
+    """Approve all pending update requests belonging to a single senior_citizen_records row."""
+    pending_rows = rest("GET", UPDATE_REQUESTS_TABLE, params={
+        "select": "*",
+        "senior_record_id": f"eq.{senior_record_id}",
+        "status": "eq.pending",
+    }) or []
+    if not pending_rows:
+        raise LookupError("No pending update requests found for this senior citizen.")
+
+    senior_rows = rest("GET", TABLE, params={"select": "*", "id": f"eq.{senior_record_id}", "limit": "1"}) or []
+    if not senior_rows:
+        raise LookupError("Target senior citizen record not found.")
+
+    record_patch: dict[str, Any] = {}
+    for req_row in pending_rows:
+        field_name = req_row.get("field_name")
+        if field_name not in OSCA_UPDATABLE_FIELDS:
+            raise ValueError(f"Unsupported field '{field_name}'.")
+        proposed_val = _normalize_field_value(field_name, req_row.get("proposed_value"))
+        if field_name in ("first_name", "last_name", "dob", "address") and not proposed_val:
+            raise ValueError(f"{field_name} cannot be empty.")
+        if field_name == "civil_status" and proposed_val is not None:
+            proposed_val = normalize_civil_status(proposed_val)
+        record_patch[field_name] = proposed_val
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    record_patch["updated_at"] = now_iso
+    rest("PATCH", TABLE, params={"id": f"eq.{senior_record_id}"}, payload=record_patch)
+
+    for req_row in pending_rows:
+        rest("PATCH", UPDATE_REQUESTS_TABLE, params={"id": f"eq.{req_row['id']}"}, payload={
+            "status": "approved",
+            "reviewed_by": actor_user_id,
+            "reviewed_at": now_iso,
+        })
+
+    return {
+        "seniorRecordId": senior_record_id,
+        "processedCount": len(pending_rows),
+        "updatedFields": [r.get("field_name") for r in pending_rows],
+    }
+
+
+def reject_all_update_requests_for_senior(rest, senior_record_id: int, actor_user_id: int) -> dict[str, Any]:
+    """Reject all pending update requests belonging to a single senior_citizen_records row."""
+    pending_rows = rest("GET", UPDATE_REQUESTS_TABLE, params={
+        "select": "*",
+        "senior_record_id": f"eq.{senior_record_id}",
+        "status": "eq.pending",
+    }) or []
+    if not pending_rows:
+        raise LookupError("No pending update requests found for this senior citizen.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for req_row in pending_rows:
+        rest("PATCH", UPDATE_REQUESTS_TABLE, params={"id": f"eq.{req_row['id']}"}, payload={
+            "status": "rejected",
+            "reviewed_by": actor_user_id,
+            "reviewed_at": now_iso,
+        })
+
+    return {
+        "seniorRecordId": senior_record_id,
+        "processedCount": len(pending_rows),
+        "rejectedFields": [r.get("field_name") for r in pending_rows],
+    }

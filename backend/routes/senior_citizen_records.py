@@ -7,6 +7,7 @@ from flask import Blueprint, current_app, jsonify, request
 from services.memory_service import _supabase
 from services.senior_citizen_records import (
     DuplicateRecordError,
+    approve_all_update_requests_for_senior,
     approve_update_request,
     commit_senior_import,
     create_senior_record,
@@ -15,6 +16,7 @@ from services.senior_citizen_records import (
     list_senior_records,
     list_update_requests,
     preview_senior_import,
+    reject_all_update_requests_for_senior,
     reject_update_request,
     serialize_senior_record,
     update_senior_record,
@@ -322,5 +324,49 @@ def reject_senior_record_update_request(request_id: int):
         return jsonify({"message": str(exc)}), 404
     except DuplicateRecordError as exc:
         return jsonify({"message": str(exc)}), 409
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 500
+
+
+@senior_records_bp.route("/<int:record_id>/update-requests/approve-all", methods=["POST", "OPTIONS"])
+def approve_all_senior_record_update_requests(record_id: int):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    actor, error = _require_osca_admin()
+    if error:
+        return error
+
+    try:
+        result = approve_all_update_requests_for_senior(_supabase, record_id, int(actor["id"]))
+        _write_audit(actor, "approved all senior record update requests", record_id, result)
+        return jsonify({
+            "message": f"Approved {result['processedCount']} pending change(s) and updated the OSCA record.",
+            **result,
+        }), 200
+    except LookupError as exc:
+        return jsonify({"message": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"message": str(exc)}), 400
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 500
+
+
+@senior_records_bp.route("/<int:record_id>/update-requests/reject-all", methods=["POST", "OPTIONS"])
+def reject_all_senior_record_update_requests(record_id: int):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    actor, error = _require_osca_admin()
+    if error:
+        return error
+
+    try:
+        result = reject_all_update_requests_for_senior(_supabase, record_id, int(actor["id"]))
+        _write_audit(actor, "rejected all senior record update requests", record_id, result)
+        return jsonify({
+            "message": f"Rejected {result['processedCount']} pending change(s). Original OSCA information preserved.",
+            **result,
+        }), 200
+    except LookupError as exc:
+        return jsonify({"message": str(exc)}), 404
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500

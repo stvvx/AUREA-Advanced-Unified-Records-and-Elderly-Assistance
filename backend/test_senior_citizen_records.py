@@ -446,6 +446,78 @@ class SeniorCitizenRecordsTests(unittest.TestCase):
             self.assertEqual(reject_resp.status_code, 200)
             self.assertEqual(rec["spouse"], "Nena Cruz")
 
+    def test_12_bulk_approve_all_and_reject_all_scoped_to_senior_record(self):
+        from services.senior_citizen_records import queue_profile_update_requests
+        self.db.tables["senior_citizen_records"].extend([
+            {
+                "id": 9,
+                "first_name": "Nora",
+                "middle_name": None,
+                "last_name": "Diaz",
+                "dob": "08/08/1946",
+                "address": "1 Old Ave, Brgy. Aguho, Pateros",
+                "civil_status": "Single",
+                "spouse": None,
+                "user_id": 60,
+            },
+            {
+                "id": 10,
+                "first_name": "Ramon",
+                "middle_name": None,
+                "last_name": "Reyes",
+                "dob": "07/07/1944",
+                "address": "2 Old Ave, Brgy. Poblacion, Pateros",
+                "civil_status": "Married",
+                "spouse": "Lina Reyes",
+                "user_id": 61,
+            },
+        ])
+        queue_profile_update_requests(self.db.rest, 60, {"address": "99 New Ave, Brgy. Aguho, Pateros", "civil_status": "Married", "spouse": "Tomas Diaz"})
+        queue_profile_update_requests(self.db.rest, 61, {"address": "88 Other Ave, Brgy. Poblacion, Pateros"})
+
+        with patch("routes.senior_citizen_records._supabase", side_effect=self.db.rest), \
+             patch("routes.senior_citizen_records.authenticated_user_from_token", side_effect=self._auth_patch()):
+            # Unauthorized role blocked
+            self.assertEqual(
+                self.client.post("/api/admin/senior-records/9/update-requests/approve-all", headers={"Authorization": "Bearer med-token"}).status_code,
+                403,
+            )
+
+            # Approve All for senior_record_id=9 updates only record 9, leaves record 10 pending
+            bulk_approve = self.client.post(
+                "/api/admin/senior-records/9/update-requests/approve-all",
+                headers={"Authorization": "Bearer osca-token"},
+            )
+            self.assertEqual(bulk_approve.status_code, 200)
+            self.assertEqual(bulk_approve.get_json()["processedCount"], 3)
+
+            rec9 = next(r for r in self.db.tables["senior_citizen_records"] if r["id"] == 9)
+            rec10 = next(r for r in self.db.tables["senior_citizen_records"] if r["id"] == 10)
+            self.assertEqual(rec9["address"], "99 New Ave, Brgy. Aguho, Pateros")
+            self.assertEqual(rec9["civil_status"], "Married")
+            self.assertEqual(rec9["spouse"], "Tomas Diaz")
+            self.assertEqual(rec10["address"], "2 Old Ave, Brgy. Poblacion, Pateros")
+
+            for req in self.db.tables["senior_record_update_requests"]:
+                if req["senior_record_id"] == 9:
+                    self.assertEqual(req["status"], "approved")
+                    self.assertEqual(req["reviewed_by"], 99)
+                    self.assertIsNotNone(req["reviewed_at"])
+                elif req["senior_record_id"] == 10:
+                    self.assertEqual(req["status"], "pending")
+
+            # Reject All for senior_record_id=10 preserves record 10
+            bulk_reject = self.client.post(
+                "/api/admin/senior-records/10/update-requests/reject-all",
+                headers={"Authorization": "Bearer osca-token"},
+            )
+            self.assertEqual(bulk_reject.status_code, 200)
+            self.assertEqual(rec10["address"], "2 Old Ave, Brgy. Poblacion, Pateros")
+            req10 = next(r for r in self.db.tables["senior_record_update_requests"] if r["senior_record_id"] == 10)
+            self.assertEqual(req10["status"], "rejected")
+            self.assertEqual(req10["reviewed_by"], 99)
+            self.assertIsNotNone(req10["reviewed_at"])
+
 
 if __name__ == "__main__":
     unittest.main()
