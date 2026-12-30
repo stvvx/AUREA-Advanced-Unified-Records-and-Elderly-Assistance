@@ -7,12 +7,15 @@ from flask import Blueprint, current_app, jsonify, request
 from services.memory_service import _supabase
 from services.senior_citizen_records import (
     DuplicateRecordError,
+    approve_update_request,
     commit_senior_import,
     create_senior_record,
     find_matching_senior_records,
     link_user_to_senior_record,
     list_senior_records,
+    list_update_requests,
     preview_senior_import,
+    reject_update_request,
     serialize_senior_record,
     update_senior_record,
 )
@@ -243,6 +246,77 @@ def link_senior_record_to_user(record_id: int):
         return jsonify({
             "message": "Senior citizen record linked to user account.",
             "record": serialize_senior_record(updated),
+        }), 200
+    except LookupError as exc:
+        return jsonify({"message": str(exc)}), 404
+    except DuplicateRecordError as exc:
+        return jsonify({"message": str(exc)}), 409
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 500
+
+
+@senior_records_bp.route("/update-requests", methods=["GET", "OPTIONS"])
+def senior_record_update_requests():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, error = _require_osca_admin()
+    if error:
+        return error
+
+    status_filter = request.args.get("status")
+    try:
+        requests_list = list_update_requests(_supabase, status_filter=status_filter)
+        return jsonify({"requests": requests_list}), 200
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 500
+
+
+@senior_records_bp.route("/update-requests/<int:request_id>/approve", methods=["POST", "OPTIONS"])
+def approve_senior_record_update_request(request_id: int):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    actor, error = _require_osca_admin()
+    if error:
+        return error
+
+    try:
+        updated = approve_update_request(_supabase, request_id, int(actor["id"]))
+        _write_audit(actor, "approved senior record update request", updated.get("seniorRecordId"), {
+            "request_id": request_id,
+            "field_name": updated.get("fieldName"),
+            "proposed_value": updated.get("proposedValue"),
+        })
+        return jsonify({
+            "message": "Update request approved and OSCA record updated.",
+            "request": updated,
+        }), 200
+    except LookupError as exc:
+        return jsonify({"message": str(exc)}), 404
+    except DuplicateRecordError as exc:
+        return jsonify({"message": str(exc)}), 409
+    except ValueError as exc:
+        return jsonify({"message": str(exc)}), 400
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 500
+
+
+@senior_records_bp.route("/update-requests/<int:request_id>/reject", methods=["POST", "OPTIONS"])
+def reject_senior_record_update_request(request_id: int):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    actor, error = _require_osca_admin()
+    if error:
+        return error
+
+    try:
+        updated = reject_update_request(_supabase, request_id, int(actor["id"]))
+        _write_audit(actor, "rejected senior record update request", updated.get("seniorRecordId"), {
+            "request_id": request_id,
+            "field_name": updated.get("fieldName"),
+        })
+        return jsonify({
+            "message": "Update request rejected. Original OSCA information preserved.",
+            "request": updated,
         }), 200
     except LookupError as exc:
         return jsonify({"message": str(exc)}), 404

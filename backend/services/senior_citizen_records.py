@@ -12,6 +12,18 @@ import unicodedata
 from openpyxl import load_workbook
 
 TABLE = "senior_citizen_records"
+UPDATE_REQUESTS_TABLE = "senior_record_update_requests"
+OSCA_UPDATABLE_FIELDS = (
+    "first_name",
+    "middle_name",
+    "last_name",
+    "dob",
+    "address",
+    "address_specification",
+    "civil_status",
+    "spouse",
+    "category",
+)
 VALID_CIVIL_STATUSES = ("Single", "Married", "Widowed", "Separated", "Divorced")
 _CIVIL_STATUS_MAP = {status.casefold(): status for status in VALID_CIVIL_STATUSES}
 
@@ -506,15 +518,38 @@ def handle_registration_record_linking(
             if not verified or verified[0].get("user_id") != user_id:
                 raise RuntimeError(f"Failed to persist user_id={user_id} on senior_citizen_records id={match['id']}.")
             linked_record = verified[0]
+            req = request_data or {}
+            reg_candidates = {
+                "address": normalize_text(user_row.get("address")) or None,
+                "address_specification": normalize_text(user_row.get("address_specification") or req.get("addressSpecification")) or None,
+                "civil_status": user_row.get("civil_status") or None,
+                "spouse": normalize_text(req.get("spouse") or user_row.get("spouse")) or None,
+                "category": user_row.get("category") or None,
+            }
+            created_requests = upsert_pending_update_requests(
+                rest,
+                linked_record,
+                int(user_id),
+                reg_candidates,
+                ignore_empty_proposed=True,
+            )
             if write_audit:
                 write_audit(
                     {"id": user_id, "firstName": first_name, "lastName": last_name, "email": user_row.get("email")},
                     "linked registration to existing senior citizen record",
                     "senior_citizen_record",
                     match["id"],
-                    {"user_id": user_id, "record_id": match["id"]},
+                    {
+                        "user_id": user_id,
+                        "record_id": match["id"],
+                        "pending_update_requests": len(created_requests),
+                    },
                 )
-            return {"status": "linked_existing", "record": linked_record}
+            return {
+                "status": "linked_existing",
+                "record": linked_record,
+                "pendingUpdateRequests": created_requests,
+            }
 
         if write_audit:
             write_audit(
@@ -829,3 +864,247 @@ def commit_senior_import(rest, rows: list[dict[str, Any]]) -> dict[str, Any]:
             + (f" Skipped {skipped_invalid} invalid row(s)." if skipped_invalid else "")
         ),
     }
+
+
+# ---------------------------------------------------------------------------
+# Senior Record Update Requests (`public.senior_record_update_requests`)
+# ---------------------------------------------------------------------------
+
+def _normalize_field_value(field_name: str, value: Any) -> str | None:
+    if value is None:
+        return None
+    if field_name == "dob":
+        raw = normalize_text(value)
+        if not raw:
+            return None
+        try:
+            _, formatted = parse_dob(raw)
+            return formatted
+        except ValueError:
+            return raw
+    text = normalize_text(value)
+    return text or None
+
+
+def _values_differ(field_name: str, old_value: Any, new_value: Any) -> bool:
+    old_norm = _normalize_field_value(field_name, old_value)
+    new_norm = _normalize_field_value(field_name, new_value)
+    if old_norm is None and new_norm is None:
+        return False
+    if old_norm is None or new_norm is None:
+        return True
+    if field_name == "dob":
+        return old_norm != new_norm
+    return old_norm.casefold() != new_norm.casefold()
+
+
+def upsert_pending_update_requests(
+    rest,
+    senior_record: dict[str, Any],
+    user_id: int,
+    proposed_fields: dict[str, Any],
+    *,
+    ignore_empty_proposed: bool = False,
+) -> list[dict[str, Any]]:
+    """Create or update pending update requests for changed OSCA fields without duplicates."""
+    senior_record_id = senior_record.get("id")
+    if not senior_record_id or not user_id:
+        return []
+
+    candidate_fields: dict[str, tuple[str | None, str | None]] = {}
+    for field_name in OSCA_UPDATABLE_FIELDS:
+        if field_name not in proposed_fields:
+            continue
+        proposed_norm = _normalize_field_value(field_name, proposed_fields[field_name])
+        if ignore_empty_proposed and proposed_norm is None:
+            continue
+        old_norm = _normalize_field_value(field_name, senior_record.get(field_name))
+        if _values_differ(field_name, old_norm, proposed_norm):
+            candidate_fields[field_name] = (old_norm, proposed_norm)
+
+    if not candidate_fields:
+        return []
+
+    existing_pending = rest("GET", UPDATE_REQUESTS_TABLE, params={
+        "select": "*",
+        "senior_record_id": f"eq.{senior_record_id}",
+        "status": "eq.pending",
+    }) or []
+    pending_by_field = {
+        row.get("field_name"): row
+        for row in existing_pending
+        if row.get("field_name")
+    }
+
+    results: list[dict[str, Any]] = []
+    for field_name, (old_val, proposed_val) in candidate_fields.items():
+        existing = pending_by_field.get(field_name)
+        if existing:
+            if _values_differ(field_name, existing.get("proposed_value"), proposed_val):
+                rest("PATCH", UPDATE_REQUESTS_TABLE, params={"id": f"eq.{existing['id']}"}, payload={
+                    "proposed_value": proposed_val,
+                })
+                results.append({**existing, "proposed_value": proposed_val})
+            else:
+                results.append(existing)
+            continue
+
+        inserted = rest("POST", UPDATE_REQUESTS_TABLE, payload={
+            "senior_record_id": senior_record_id,
+            "user_id": user_id,
+            "field_name": field_name,
+            "old_value": old_val,
+            "proposed_value": proposed_val,
+            "status": "pending",
+        }) or []
+        if inserted:
+            results.append(inserted[0])
+
+    return results
+
+
+def queue_profile_update_requests(
+    rest,
+    user_id: int,
+    updated_fields: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Queue pending OSCA update requests when a linked senior edits OSCA fields in their profile."""
+    if not user_id or not isinstance(updated_fields, dict):
+        return []
+    linked = rest("GET", TABLE, params={
+        "select": "*",
+        "user_id": f"eq.{user_id}",
+        "limit": "1",
+    }) or []
+    if not linked:
+        return []
+    return upsert_pending_update_requests(
+        rest,
+        linked[0],
+        int(user_id),
+        updated_fields,
+        ignore_empty_proposed=False,
+    )
+
+
+def serialize_update_request(
+    row: dict[str, Any],
+    senior_record: dict[str, Any] | None = None,
+    user_row: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    senior_record = senior_record or {}
+    user_row = user_row or {}
+    full_name = " ".join(
+        filter(None, [senior_record.get("first_name"), senior_record.get("middle_name"), senior_record.get("last_name")])
+    )
+    return {
+        "id": row.get("id"),
+        "seniorRecordId": row.get("senior_record_id"),
+        "userId": row.get("user_id"),
+        "seniorName": full_name or f"Record #{row.get('senior_record_id')}",
+        "seniorDob": senior_record.get("dob") or "",
+        "userEmail": user_row.get("email") or "",
+        "fieldName": row.get("field_name") or "",
+        "oldValue": row.get("old_value") if row.get("old_value") is not None else "",
+        "proposedValue": row.get("proposed_value") if row.get("proposed_value") is not None else "",
+        "status": row.get("status") or "pending",
+        "reviewedBy": row.get("reviewed_by"),
+        "reviewedAt": row.get("reviewed_at"),
+        "createdAt": row.get("created_at") or "",
+    }
+
+
+def list_update_requests(rest, *, status_filter: str | None = None) -> list[dict[str, Any]]:
+    params: dict[str, str] = {
+        "select": "*",
+        "order": "created_at.desc,id.desc",
+        "limit": "500",
+    }
+    if status_filter and status_filter.lower() in {"pending", "approved", "rejected"}:
+        params["status"] = f"eq.{status_filter.lower()}"
+
+    rows = rest("GET", UPDATE_REQUESTS_TABLE, params=params) or []
+    if not rows:
+        return []
+
+    record_ids = sorted({str(r["senior_record_id"]) for r in rows if r.get("senior_record_id") is not None})
+    user_ids = sorted({str(r["user_id"]) for r in rows if r.get("user_id") is not None})
+
+    records_by_id: dict[str, dict[str, Any]] = {}
+    for offset in range(0, len(record_ids), 100):
+        batch = ",".join(record_ids[offset:offset + 100])
+        fetched = rest("GET", TABLE, params={"select": "id,first_name,middle_name,last_name,dob", "id": f"in.({batch})"}) or []
+        for rec in fetched:
+            records_by_id[str(rec["id"])] = rec
+
+    users_by_id: dict[str, dict[str, Any]] = {}
+    for offset in range(0, len(user_ids), 100):
+        batch = ",".join(user_ids[offset:offset + 100])
+        fetched = rest("GET", "users", params={"select": "id,email", "id": f"in.({batch})"}) or []
+        for usr in fetched:
+            users_by_id[str(usr["id"])] = usr
+
+    return [
+        serialize_update_request(
+            row,
+            records_by_id.get(str(row.get("senior_record_id"))),
+            users_by_id.get(str(row.get("user_id"))),
+        )
+        for row in rows
+    ]
+
+
+def approve_update_request(rest, request_id: int, actor_user_id: int) -> dict[str, Any]:
+    rows = rest("GET", UPDATE_REQUESTS_TABLE, params={"select": "*", "id": f"eq.{request_id}", "limit": "1"}) or []
+    if not rows:
+        raise LookupError("Update request not found.")
+    req_row = rows[0]
+    if str(req_row.get("status") or "").lower() != "pending":
+        raise DuplicateRecordError("This update request has already been reviewed.")
+
+    field_name = req_row.get("field_name")
+    if field_name not in OSCA_UPDATABLE_FIELDS:
+        raise ValueError(f"Unsupported field '{field_name}'.")
+
+    senior_record_id = req_row.get("senior_record_id")
+    senior_rows = rest("GET", TABLE, params={"select": "*", "id": f"eq.{senior_record_id}", "limit": "1"}) or []
+    if not senior_rows:
+        raise LookupError("Target senior citizen record not found.")
+
+    proposed_val = _normalize_field_value(field_name, req_row.get("proposed_value"))
+    if field_name in ("first_name", "last_name", "dob", "address") and not proposed_val:
+        raise ValueError(f"{field_name} cannot be empty.")
+    if field_name == "civil_status" and proposed_val is not None:
+        proposed_val = normalize_civil_status(proposed_val)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rest("PATCH", TABLE, params={"id": f"eq.{senior_record_id}"}, payload={
+        field_name: proposed_val,
+        "updated_at": now_iso,
+    })
+
+    rest("PATCH", UPDATE_REQUESTS_TABLE, params={"id": f"eq.{request_id}"}, payload={
+        "status": "approved",
+        "reviewed_by": actor_user_id,
+        "reviewed_at": now_iso,
+    })
+    updated_req = {**req_row, "status": "approved", "reviewed_by": actor_user_id, "reviewed_at": now_iso}
+    return serialize_update_request(updated_req, {**senior_rows[0], field_name: proposed_val})
+
+
+def reject_update_request(rest, request_id: int, actor_user_id: int) -> dict[str, Any]:
+    rows = rest("GET", UPDATE_REQUESTS_TABLE, params={"select": "*", "id": f"eq.{request_id}", "limit": "1"}) or []
+    if not rows:
+        raise LookupError("Update request not found.")
+    req_row = rows[0]
+    if str(req_row.get("status") or "").lower() != "pending":
+        raise DuplicateRecordError("This update request has already been reviewed.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rest("PATCH", UPDATE_REQUESTS_TABLE, params={"id": f"eq.{request_id}"}, payload={
+        "status": "rejected",
+        "reviewed_by": actor_user_id,
+        "reviewed_at": now_iso,
+    })
+    updated_req = {**req_row, "status": "rejected", "reviewed_by": actor_user_id, "reviewed_at": now_iso}
+    return serialize_update_request(updated_req)

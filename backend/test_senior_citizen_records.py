@@ -36,10 +36,11 @@ class InMemorySupabase:
                 {"id": 5, "first_name": "Jerome Steven", "middle_name": None, "last_name": "Rosario", "dob": "06/12/1938", "address": "Pateros", "civil_status": None, "spouse": None, "user_id": 31},
             ],
             "seniors": [],
+            "senior_record_update_requests": [],
             "audit_logs": [],
             "notifications": [],
         }
-        self._next_ids = {"users": 100, "senior_citizen_records": 6, "audit_logs": 1, "notifications": 1}
+        self._next_ids = {"users": 100, "senior_citizen_records": 6, "senior_record_update_requests": 1, "audit_logs": 1, "notifications": 1}
 
     def _matches(self, row, params):
         for key, expr in (params or {}).items():
@@ -357,6 +358,93 @@ class SeniorCitizenRecordsTests(unittest.TestCase):
             magz_ui = next(r for r in list_resp.get_json()["records"] if r["id"] == 6)
             self.assertEqual(magz_ui["accountStatus"], "Registered")
             self.assertTrue(magz_ui["hasAccount"])
+
+    def test_10_registration_with_conflicting_fields_creates_pending_requests_and_preserves_osca(self):
+        self.db.tables["senior_citizen_records"].append({
+            "id": 7,
+            "first_name": "Lola",
+            "middle_name": None,
+            "last_name": "Basyang",
+            "dob": "05/10/1948",
+            "address": "10 Old St, Brgy. Aguho, Pateros",
+            "civil_status": "Widowed",
+            "spouse": None,
+            "user_id": None,
+        })
+        with patch("app.supabase_rest", side_effect=self.db.rest), \
+             patch("app.ensure_users_table"), \
+             patch("app.notify_user"), \
+             patch("app.issue_face_enrollment_challenge", return_value="face-tok"):
+            resp = self.client.post("/api/auth/register", json={
+                "firstName": "Lola",
+                "lastName": "Basyang",
+                "dob": "05/10/1948",
+                "contact": "09171112222",
+                "barangay": "Poblacion",
+                "houseNo": "99",
+                "street": "New St",
+                "civilStatus": "Married",
+                "email": "lola.b@example.com",
+                "password": "Password123!",
+            })
+            self.assertEqual(resp.status_code, 201)
+            # Master OSCA record must still preserve old address & civil_status while linked
+            rec = next(r for r in self.db.tables["senior_citizen_records"] if r["id"] == 7)
+            self.assertEqual(rec["user_id"], resp.get_json()["userId"])
+            self.assertEqual(rec["address"], "10 Old St, Brgy. Aguho, Pateros")
+            self.assertEqual(rec["civil_status"], "Widowed")
+
+            reqs = self.db.tables["senior_record_update_requests"]
+            self.assertEqual(len(reqs), 2)
+            by_field = {r["field_name"]: r for r in reqs}
+            self.assertEqual(by_field["address"]["proposed_value"], "99, New St, Brgy. Poblacion, Pateros")
+            self.assertEqual(by_field["civil_status"]["proposed_value"], "Married")
+            self.assertEqual(by_field["address"]["status"], "pending")
+
+    def test_11_profile_edit_and_admin_approve_reject_and_no_duplicate_pending(self):
+        from services.senior_citizen_records import queue_profile_update_requests
+        self.db.tables["senior_citizen_records"].append({
+            "id": 8,
+            "first_name": "Karding",
+            "middle_name": None,
+            "last_name": "Cruz",
+            "dob": "03/15/1945",
+            "address": "12 Old St, Brgy. San Roque, Pateros",
+            "civil_status": "Married",
+            "spouse": "Nena Cruz",
+            "user_id": 55,
+        })
+        # Queue edit twice -> no duplicate pending row for same record + field
+        queue_profile_update_requests(self.db.rest, 55, {"address": "34 New St, Brgy. San Roque, Pateros", "spouse": "Maria Cruz"})
+        queue_profile_update_requests(self.db.rest, 55, {"address": "56 Newer St, Brgy. San Roque, Pateros"})
+        pending = [r for r in self.db.tables["senior_record_update_requests"] if r["senior_record_id"] == 8 and r["status"] == "pending"]
+        self.assertEqual(len(pending), 2)
+        addr_req = next(r for r in pending if r["field_name"] == "address")
+        spouse_req = next(r for r in pending if r["field_name"] == "spouse")
+        self.assertEqual(addr_req["proposed_value"], "56 Newer St, Brgy. San Roque, Pateros")
+
+        with patch("routes.senior_citizen_records._supabase", side_effect=self.db.rest), \
+             patch("routes.senior_citizen_records.authenticated_user_from_token", side_effect=self._auth_patch()):
+            # Med admin must be rejected (403)
+            forbidden = self.client.get("/api/admin/senior-records/update-requests", headers={"Authorization": "Bearer med-token"})
+            self.assertEqual(forbidden.status_code, 403)
+
+            # OSCA admin approves address update
+            approve_resp = self.client.post(
+                f"/api/admin/senior-records/update-requests/{addr_req['id']}/approve",
+                headers={"Authorization": "Bearer osca-token"},
+            )
+            self.assertEqual(approve_resp.status_code, 200)
+            rec = next(r for r in self.db.tables["senior_citizen_records"] if r["id"] == 8)
+            self.assertEqual(rec["address"], "56 Newer St, Brgy. San Roque, Pateros")
+
+            # OSCA admin rejects spouse update -> original preserved
+            reject_resp = self.client.post(
+                f"/api/admin/senior-records/update-requests/{spouse_req['id']}/reject",
+                headers={"Authorization": "Bearer osca-token"},
+            )
+            self.assertEqual(reject_resp.status_code, 200)
+            self.assertEqual(rec["spouse"], "Nena Cruz")
 
 
 if __name__ == "__main__":

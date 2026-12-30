@@ -27,6 +27,32 @@ const fields = [
   ['digitalSignature', 'Digital signature'], ['role', 'Role'], ['createdAt', 'Registered on'],
 ] as const;
 const CIVIL_STATUSES = ['Single', 'Married', 'Widowed', 'Separated', 'Divorced'] as const;
+const FIELD_LABELS: Record<string, string> = {
+  first_name: 'First Name',
+  middle_name: 'Middle Name',
+  last_name: 'Last Name',
+  dob: 'Birthday',
+  address: 'Residential Address',
+  address_specification: 'Place Note / Address Specification',
+  civil_status: 'Civil Status',
+  spouse: 'Spouse',
+  category: 'Category',
+};
+type UpdateRequestItem = {
+  id: number;
+  seniorRecordId: number;
+  userId: number;
+  seniorName: string;
+  seniorDob: string;
+  userEmail: string;
+  fieldName: string;
+  oldValue: string;
+  proposedValue: string;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  reviewedBy?: number | null;
+  reviewedAt?: string | null;
+  createdAt: string;
+};
 type SeniorField = typeof fields[number];
 const documents = new Set(['avatarUrl', 'birthCertificate', 'digitalSignature']);
 const superAdminOnlyFields = new Set<SortKey>(['role', 'createdAt']);
@@ -521,6 +547,12 @@ export default function AdminSeniorCitizens() {
   const [addError, setAddError] = useState('');
   const [savingAdd, setSavingAdd] = useState(false);
   const [actionBanner, setActionBanner] = useState('');
+  const [updateRequests, setUpdateRequests] = useState<UpdateRequestItem[]>([]);
+  const [updateRequestsOpen, setUpdateRequestsOpen] = useState(false);
+  const [loadingRequests, setLoadingRequests] = useState(false);
+  const [requestFilter, setRequestFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+  const [reviewingRequestId, setReviewingRequestId] = useState<number | null>(null);
+  const [requestError, setRequestError] = useState('');
   const [addressEditor, setAddressEditor] = useState<Senior | null>(null);
   const [addressDraft, setAddressDraft] = useState('');
   const [addressSaveError, setAddressSaveError] = useState('');
@@ -530,6 +562,24 @@ export default function AdminSeniorCitizens() {
     if (key === sortKey) setAscending(current => !current);
     else { setSortKey(key); setAscending(true); }
   };
+  const loadUpdateRequests = useCallback(async () => {
+    if (!sessionToken) return;
+    setLoadingRequests(true);
+    setRequestError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records/update-requests`, {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not load update requests.');
+      setUpdateRequests(Array.isArray(data.requests) ? data.requests : []);
+    } catch (cause) {
+      setRequestError(cause instanceof Error ? cause.message : 'Could not load update requests.');
+    } finally {
+      setLoadingRequests(false);
+    }
+  }, [sessionToken]);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -541,12 +591,13 @@ export default function AdminSeniorCitizens() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Could not load senior citizens.');
       setRecords(data.records ?? []);
+      void loadUpdateRequests();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load senior citizens.');
     } finally {
       setLoading(false);
     }
-  }, [sessionToken]);
+  }, [sessionToken, loadUpdateRequests]);
   useFocusEffect(useCallback(() => { if (!authLoading && allowed) void load(); }, [authLoading, allowed, load]));
   const seniors = useMemo(() => [...records].sort((a, b) => {
     for (const key of ['lastName', 'firstName', 'middleName']) {
@@ -619,6 +670,38 @@ export default function AdminSeniorCitizens() {
       setAddressSaveError(cause instanceof Error ? cause.message : 'Could not update residential address.');
     } finally {
       setSavingAddress(false);
+    }
+  };
+
+  const pendingRequestsCount = useMemo(
+    () => updateRequests.filter(r => r.status === 'pending').length,
+    [updateRequests],
+  );
+  const filteredUpdateRequests = useMemo(
+    () => requestFilter === 'all' ? updateRequests : updateRequests.filter(r => r.status === requestFilter),
+    [updateRequests, requestFilter],
+  );
+
+  const reviewUpdateRequest = async (requestId: number, action: 'approve' | 'reject') => {
+    if (!sessionToken || reviewingRequestId !== null) return;
+    setReviewingRequestId(requestId);
+    setRequestError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records/update-requests/${requestId}/${action}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || `Could not ${action} update request.`);
+      setActionBanner(data.message || `Update request ${action}d.`);
+      await loadUpdateRequests();
+      if (action === 'approve') {
+        await load();
+      }
+    } catch (cause) {
+      setRequestError(cause instanceof Error ? cause.message : `Could not ${action} update request.`);
+    } finally {
+      setReviewingRequestId(null);
     }
   };
 
@@ -998,6 +1081,10 @@ export default function AdminSeniorCitizens() {
             <Text style={s.sortText}>{ascending ? 'Ascending' : 'Descending'}</Text>
           </Pressable>
           <View style={s.exportRow}>
+            <Pressable onPress={() => { setUpdateRequestsOpen(true); void loadUpdateRequests(); }} disabled={loading} accessibilityRole="button" accessibilityLabel="View Update Requests" style={({ pressed }) => [s.exportButton, s.exportButtonSecondary, (pressed || loading) && s.pressed]}>
+              <Ionicons name="git-pull-request-outline" size={17} color={C.brand} />
+              <Text style={[s.exportButtonText, { color: C.brand }]}>Update Requests{pendingRequestsCount > 0 ? ` (${pendingRequestsCount})` : ''}</Text>
+            </Pressable>
             <Pressable onPress={() => { resetAddForm(); setAddModalOpen(true); }} disabled={loading || importing} accessibilityRole="button" accessibilityLabel="Add Senior Citizen" style={({ pressed }) => [s.exportButton, (pressed || loading || importing) && s.pressed]}>
               <Ionicons name="person-add-outline" size={17} color="#FFF" />
               <Text style={s.exportButtonText}>Add Senior Citizen</Text>
@@ -1080,6 +1167,83 @@ export default function AdminSeniorCitizens() {
                 {savingAddress ? <ActivityIndicator color="#FFF" /> : <Text style={s.confirmVerifyText}>Save address</Text>}
               </Pressable>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={updateRequestsOpen} transparent animationType="fade" onRequestClose={() => { if (reviewingRequestId === null) setUpdateRequestsOpen(false); }}>
+        <View style={s.confirmBackdrop}>
+          <View style={s.previewImportDialog}>
+            <View style={s.formDialogHeader}>
+              <View style={s.confirmIcon}><Ionicons name="git-pull-request" size={24} color={C.brand} /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.formDialogTitle}>Senior Record Update Requests</Text>
+                <Text style={s.formDialogSubtitle}>Review proposed changes before updating the OSCA master record</Text>
+              </View>
+              <Pressable onPress={() => { if (reviewingRequestId === null) setUpdateRequestsOpen(false); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close update requests">
+                <Ionicons name="close" size={22} color={C.muted} />
+              </Pressable>
+            </View>
+
+            <View style={s.choiceRow}>
+              {(['pending', 'approved', 'rejected', 'all'] as const).map(tab => {
+                const active = requestFilter === tab;
+                const label = tab.charAt(0).toUpperCase() + tab.slice(1);
+                return (
+                  <Pressable key={tab} onPress={() => setRequestFilter(tab)} style={[s.choiceChip, active && s.choiceChipActive]} accessibilityRole="button">
+                    <Text style={[s.choiceChipText, active && s.choiceChipTextActive]}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {!!requestError && <Text style={s.addressSaveError} accessibilityRole="alert">{requestError}</Text>}
+
+            {loadingRequests ? (
+              <CenteredLoading message="Loading update requests…" color={C.brand} />
+            ) : filteredUpdateRequests.length === 0 ? (
+              <View style={s.requestEmptyBox}>
+                <Ionicons name="checkmark-done-circle-outline" size={32} color={C.muted} />
+                <Text style={s.formDialogSubtitle}>No {requestFilter === 'all' ? '' : `${requestFilter} `}update requests.</Text>
+              </View>
+            ) : (
+              <ScrollView style={{ maxHeight: 400, width: '100%' }} contentContainerStyle={{ gap: 10 }}>
+                {filteredUpdateRequests.map(req => {
+                  const busy = reviewingRequestId === req.id;
+                  const statusTone = req.status === 'approved' ? 'good' : req.status === 'pending' ? 'warn' : 'neutral';
+                  return (
+                    <View key={req.id} style={s.previewRowCard}>
+                      <View style={s.previewRowTop}>
+                        <Text style={s.previewRowName}>{req.seniorName} · {FIELD_LABELS[req.fieldName] || req.fieldName}</Text>
+                        <Pill text={req.status.charAt(0).toUpperCase() + req.status.slice(1)} tone={statusTone} />
+                      </View>
+                      <Text style={s.previewRowMeta}>Current OSCA value: {req.oldValue || '—'}</Text>
+                      <Text style={[s.previewRowMeta, { color: C.ink, fontWeight: '600' }]}>Proposed value: {req.proposedValue || '—'}</Text>
+                      {req.status === 'pending' && (
+                        <View style={s.requestActionRow}>
+                          <Pressable
+                            onPress={() => void reviewUpdateRequest(req.id, 'reject')}
+                            disabled={reviewingRequestId !== null}
+                            accessibilityRole="button"
+                            style={({ pressed }) => [s.requestRejectBtn, pressed && s.pressed, reviewingRequestId !== null && { opacity: 0.6 }]}
+                          >
+                            <Text style={s.requestRejectText}>Reject</Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => void reviewUpdateRequest(req.id, 'approve')}
+                            disabled={reviewingRequestId !== null}
+                            accessibilityRole="button"
+                            style={({ pressed }) => [s.requestApproveBtn, pressed && s.pressed, reviewingRequestId !== null && { opacity: 0.6 }]}
+                          >
+                            {busy ? <ActivityIndicator size="small" color="#FFF" /> : <Text style={s.requestApproveText}>Approve &amp; Update</Text>}
+                          </Pressable>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+              </ScrollView>
+            )}
           </View>
         </View>
       </Modal>
@@ -1433,6 +1597,12 @@ const s = StyleSheet.create({
   previewRowName: { flex: 1, color: C.ink, fontSize: 14, fontWeight: '700' },
   previewRowMeta: { color: C.muted, fontSize: 12, lineHeight: 17 },
   previewRowIssue: { color: C.danger, fontSize: 12, fontWeight: '600', marginTop: 2 },
+  requestEmptyBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 28, gap: 8 },
+  requestActionRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 6 },
+  requestRejectBtn: { paddingVertical: 7, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: C.danger, backgroundColor: C.dangerSoft },
+  requestRejectText: { color: C.danger, fontSize: 12, fontWeight: '700' },
+  requestApproveBtn: { paddingVertical: 7, paddingHorizontal: 14, borderRadius: 10, backgroundColor: C.brand },
+  requestApproveText: { color: '#FFF', fontSize: 12, fontWeight: '700' },
 
   stateCard: { backgroundColor: C.surface, borderRadius: 20, borderWidth: 1, borderColor: C.line, paddingVertical: 36, paddingHorizontal: 28, alignItems: 'center', gap: 10, ...shadow },
   stateIcon: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },

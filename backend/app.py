@@ -30,7 +30,7 @@ import face_verifier
 import assistant_service
 from routes import register_lolo_routes
 from services.senior_categories import SENIOR_CATEGORIES, SENIOR_ILLNESSES
-from services.senior_citizen_records import handle_registration_record_linking
+from services.senior_citizen_records import handle_registration_record_linking, queue_profile_update_requests
 from services.senior_profiles import with_senior_fields, income_source_patch
 from services import checkup_appointments, emergency_reports, financial_assistance, osca_transfer_applications, philhealth_applications, philhealth_pmrf_pdf, physical_ids, purchase_booklet_applications
 from services.senior_eligibility import senior_service_eligibility_message
@@ -1472,9 +1472,18 @@ def user_profile(user_id):
             return jsonify({"message": str(exc)}), 500
     u = updated[0] if updated else {}
     u = with_senior_fields([u], supabase_rest)[0] if u else u
+    pending_requests = []
+    try:
+        pending_requests = queue_profile_update_requests(supabase_rest, user_id, payload)
+    except Exception:
+        app.logger.exception("Could not queue senior record update requests for user %s", user_id)
     if u:
         notify_profile(user_id, email=u.get("email"))
-    return jsonify({"message": "Profile updated.", "user": _serialize_user(u)}), 200
+    return jsonify({
+        "message": "Profile updated.",
+        "user": _serialize_user(u),
+        "pendingUpdateRequestsCount": len(pending_requests),
+    }), 200
 
 
 @app.route("/api/user/service-history", methods=["GET", "OPTIONS"])
