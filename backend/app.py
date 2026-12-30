@@ -30,6 +30,7 @@ import face_verifier
 import assistant_service
 from routes import register_lolo_routes
 from services.senior_categories import SENIOR_CATEGORIES, SENIOR_ILLNESSES
+from services.senior_citizen_records import handle_registration_record_linking
 from services.senior_profiles import with_senior_fields, income_source_patch
 from services import checkup_appointments, emergency_reports, financial_assistance, osca_transfer_applications, philhealth_applications, philhealth_pmrf_pdf, physical_ids, purchase_booklet_applications
 from services.senior_eligibility import senior_service_eligibility_message
@@ -581,12 +582,28 @@ def register():
             supabase_rest("DELETE", SUPABASE_USERS_TABLE, params={"id": f"eq.{user['id']}"})
             return jsonify({"message": "Could not attach your existing ID. Please contact OSCA or try again."}), 503
 
+    linking_result = {"status": "skipped"}
+    if user.get("id"):
+        try:
+            linking_result = handle_registration_record_linking(
+                supabase_rest,
+                user,
+                request_data=data,
+                write_audit=write_audit_log,
+                logger=app.logger,
+            )
+        except Exception:
+            app.logger.exception("Senior citizen record linking failed during registration for user %s", user.get("id"))
+            supabase_rest("DELETE", SUPABASE_USERS_TABLE, params={"id": f"eq.{user['id']}"})
+            return jsonify({"message": "Could not link your senior citizen record. Please try again or contact OSCA."}), 503
+
     notify_user(user.get("id"), "Welcome po sa AUREA!",
                 "Ready na ang AUREA account mo. Narito ang checklist para makapagsimula sa mga serbisyo ng Pateros.",
                 email=user.get("email"), requirements=PROFILE_CHECKLIST)
     return jsonify({
         "message": "Account created successfully.",
         "userId": user.get("id"),
+        "recordLinkStatus": linking_result.get("status"),
         "faceEnrollmentToken": issue_face_enrollment_challenge(user["id"]),
     }), 201
 

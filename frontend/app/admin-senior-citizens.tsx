@@ -14,7 +14,7 @@ import * as DocumentPicker from 'expo-document-picker';
 
 type Senior = Record<string, unknown>;
 const fields = [
-  ['id', 'Record ID'], ['oscaIdNumber', 'OSCA ID'],
+  ['id', 'Record ID'], ['accountStatus', 'Account status'], ['oscaIdNumber', 'OSCA ID'],
   ['lastName', 'Last name'], ['firstName', 'First name'], ['middleName', 'Middle name'],
   ['dob', 'Date of birth'], ['placeOfBirth', 'Place of birth'], ['age', 'Age'], ['gender', 'Gender'],
   ['civilStatus', 'Civil status'], ['contact', 'Contact number'],
@@ -26,6 +26,7 @@ const fields = [
   ['avatarUrl', 'Photo / face enrollment'], ['birthCertificate', 'Birth certificate'],
   ['digitalSignature', 'Digital signature'], ['role', 'Role'], ['createdAt', 'Registered on'],
 ] as const;
+const CIVIL_STATUSES = ['Single', 'Married', 'Widowed', 'Separated', 'Divorced'] as const;
 type SeniorField = typeof fields[number];
 const documents = new Set(['avatarUrl', 'birthCertificate', 'digitalSignature']);
 const superAdminOnlyFields = new Set<SortKey>(['role', 'createdAt']);
@@ -215,7 +216,7 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
 }
 
 const columnWidths: Record<SortKey, number> = {
-  id: 110, oscaIdNumber: 170, lastName: 160, firstName: 160, middleName: 160,
+  id: 110, accountStatus: 150, oscaIdNumber: 170, lastName: 160, firstName: 160, middleName: 160,
   dob: 180, placeOfBirth: 220, age: 85, gender: 120, civilStatus: 140, contact: 170, email: 260,
   address: 320, spouse: 200, children: 300, monthlyIncome: 170, sourceOfIncome: 190, transferMembership: 190,
   occupation: 200, category: 190, illness: 240, avatarUrl: 185, birthCertificate: 180,
@@ -485,6 +486,41 @@ export default function AdminSeniorCitizens() {
   const [exporting, setExporting] = useState<'pdf' | 'xlsx' | null>(null);
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<{ title: string; message: string; success: boolean } | null>(null);
+  const [importPreview, setImportPreview] = useState<{
+    filename: string;
+    records: Array<{
+      rowNumber: number;
+      lastName: string;
+      firstName: string;
+      middleName: string;
+      dob: string;
+      address: string;
+      civilStatus: string;
+      spouse: string;
+      status: 'valid' | 'duplicate' | 'invalid';
+      issues: string[];
+    }>;
+    summary: { total: number; valid: number; duplicate: number; invalid: number };
+  } | null>(null);
+  const [confirmingImport, setConfirmingImport] = useState(false);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [addForm, setAddForm] = useState({
+    lastName: '',
+    firstName: '',
+    middleName: '',
+    dob: '',
+    barangay: '',
+    houseNo: '',
+    street: '',
+    subdivision: '',
+    addressSpecification: '',
+    civilStatus: '',
+    spouse: '',
+  });
+  const [addBarangayOpen, setAddBarangayOpen] = useState(false);
+  const [addError, setAddError] = useState('');
+  const [savingAdd, setSavingAdd] = useState(false);
+  const [actionBanner, setActionBanner] = useState('');
   const [addressEditor, setAddressEditor] = useState<Senior | null>(null);
   const [addressDraft, setAddressDraft] = useState('');
   const [addressSaveError, setAddressSaveError] = useState('');
@@ -499,12 +535,12 @@ export default function AdminSeniorCitizens() {
     setError('');
     try {
       if (!sessionToken) throw new Error('Your session has expired. Please sign in again.');
-      const response = await fetch(`${API_BASE_URL}/api/admin/users`, {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records`, {
         headers: { Authorization: `Bearer ${sessionToken}` },
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Could not load senior citizens.');
-      setRecords(data.users ?? []);
+      setRecords(data.records ?? []);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load senior citizens.');
     } finally {
@@ -512,12 +548,7 @@ export default function AdminSeniorCitizens() {
     }
   }, [sessionToken]);
   useFocusEffect(useCallback(() => { if (!authLoading && allowed) void load(); }, [authLoading, allowed, load]));
-  const seniors = useMemo(() => records.filter((record) => {
-    const age = ageOf(record.dob);
-    const role = String(record.role ?? 'user').trim().toLowerCase();
-    return ['user', 'senior', 'senior citizen'].includes(role)
-      && age !== null && age >= 60;
-  }).sort((a, b) => {
+  const seniors = useMemo(() => [...records].sort((a, b) => {
     for (const key of ['lastName', 'firstName', 'middleName']) {
       const comparison = String(a[key] ?? '').trim().localeCompare(String(b[key] ?? '').trim(), 'en', { sensitivity: 'base' });
       if (comparison) return comparison;
@@ -575,7 +606,7 @@ export default function AdminSeniorCitizens() {
     setSavingAddress(true);
     setAddressSaveError('');
     try {
-      const response = await fetch(`${API_BASE_URL}/api/admin/seniors/${encodeURIComponent(String(addressEditor.id))}/address`, {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records/${encodeURIComponent(String(addressEditor.id))}`, {
         method: 'PATCH',
         headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ address }),
@@ -588,6 +619,78 @@ export default function AdminSeniorCitizens() {
       setAddressSaveError(cause instanceof Error ? cause.message : 'Could not update residential address.');
     } finally {
       setSavingAddress(false);
+    }
+  };
+
+  const resetAddForm = () => {
+    setAddForm({
+      lastName: '',
+      firstName: '',
+      middleName: '',
+      dob: '',
+      barangay: '',
+      houseNo: '',
+      street: '',
+      subdivision: '',
+      addressSpecification: '',
+      civilStatus: '',
+      spouse: '',
+    });
+    setAddBarangayOpen(false);
+    setAddError('');
+  };
+
+  const buildAddAddress = () => {
+    const parts = [
+      addForm.houseNo.trim(),
+      addForm.street.trim(),
+      addForm.subdivision.trim(),
+      addForm.barangay ? `Brgy. ${addForm.barangay}` : '',
+      'Pateros',
+    ].filter(Boolean);
+    return parts.join(', ');
+  };
+
+  const submitAddSenior = async () => {
+    if (!sessionToken || savingAdd) return;
+    if (!addForm.lastName.trim()) { setAddError('Last Name is required.'); return; }
+    if (!addForm.firstName.trim()) { setAddError('First Name is required.'); return; }
+    if (!addForm.dob.trim()) { setAddError('Birthday is required.'); return; }
+    if (!addForm.barangay) { setAddError('Please select a barangay.'); return; }
+    if (!addForm.houseNo.trim()) { setAddError('Please enter a house number.'); return; }
+    if (!addForm.street.trim()) { setAddError('Please enter a street.'); return; }
+
+    setSavingAdd(true);
+    setAddError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lastName: addForm.lastName.trim(),
+          firstName: addForm.firstName.trim(),
+          middleName: addForm.middleName.trim(),
+          dob: addForm.dob.trim(),
+          barangay: addForm.barangay,
+          houseNo: addForm.houseNo.trim(),
+          street: addForm.street.trim(),
+          subdivision: addForm.subdivision.trim(),
+          address: buildAddAddress(),
+          addressSpecification: addForm.addressSpecification.trim(),
+          civilStatus: addForm.civilStatus,
+          spouse: ['Single', 'Widowed'].includes(addForm.civilStatus) ? '' : addForm.spouse.trim(),
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Could not add senior citizen record.');
+      setAddModalOpen(false);
+      resetAddForm();
+      setActionBanner(`Added ${addForm.firstName.trim()} ${addForm.lastName.trim()} to Senior Citizen Records.`);
+      await load();
+    } catch (cause) {
+      setAddError(cause instanceof Error ? cause.message : 'Could not add senior citizen record.');
+    } finally {
+      setSavingAdd(false);
     }
   };
 
@@ -634,18 +737,26 @@ export default function AdminSeniorCitizens() {
     } finally { setExporting(null); }
   };
 
-  const importExcel = async () => {
+  const importRecords = async () => {
     if (importing || !sessionToken) return;
     try {
       const selection = await DocumentPicker.getDocumentAsync({
-        type: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx'],
+        type: [
+          'text/csv',
+          'application/csv',
+          'application/vnd.ms-excel',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          '.csv',
+          '.xlsx',
+        ],
         copyToCacheDirectory: true,
         multiple: false,
       });
       if (selection.canceled || !selection.assets?.[0]) return;
       const asset = selection.assets[0];
-      if (!asset.name.toLowerCase().endsWith('.xlsx')) {
-        setImportResult({ title: 'Excel file required', message: 'Choose an .xlsx workbook to import.', success: false });
+      const lowerName = asset.name.toLowerCase();
+      if (!lowerName.endsWith('.csv') && !lowerName.endsWith('.xlsx')) {
+        setImportResult({ title: 'Unsupported file', message: 'Choose a .csv or .xlsx file to import.', success: false });
         return;
       }
       setImporting(true);
@@ -655,34 +766,69 @@ export default function AdminSeniorCitizens() {
         const fileResponse = await fetch(asset.uri);
         form.append('file', await fileResponse.blob(), asset.name);
       } else {
-        form.append('file', { uri: asset.uri, name: asset.name, type: asset.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } as unknown as Blob);
+        form.append('file', {
+          uri: asset.uri,
+          name: asset.name,
+          type: asset.mimeType || (lowerName.endsWith('.csv') ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+        } as unknown as Blob);
       }
-      const response = await fetch(`${API_BASE_URL}/api/admin/seniors/import`, {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records/import/preview`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${sessionToken}` },
         body: form,
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.message || 'Could not import the Excel workbook.');
-      await load();
-      const errors = Array.isArray(result.errors) ? result.errors as { row: number; message: string }[] : [];
-      const matchedExisting = Number(result.matchedExisting || 0);
-      const errorSummary = errors.slice(0, 4).map(item => `Row ${item.row}: ${item.message}`).join('\n');
-      setImportResult({
-        title: matchedExisting ? 'Existing senior records detected' : errors.length ? 'Import completed with issues' : 'Import complete',
-        message: `${result.message || `Imported ${result.imported || 0} senior record(s).`}${result.aiHeaderAnalysis ? '\n\nAI analyzed the column headings. Personal data stayed in the secure import flow.' : ''}${errorSummary ? `\n\n${errorSummary}` : ''}${errors.length > 4 ? `\n…and ${errors.length - 4} more issue(s).` : ''}`,
-        success: true,
+      if (!response.ok) throw new Error(result.message || 'Could not read the uploaded file.');
+      setImportPreview({
+        filename: asset.name,
+        records: Array.isArray(result.records) ? result.records : [],
+        summary: result.summary || { total: 0, valid: 0, duplicate: 0, invalid: 0 },
       });
     } catch (cause) {
-      setImportResult({ title: 'Import failed', message: cause instanceof Error ? cause.message : 'Could not import the Excel workbook.', success: false });
+      setImportResult({ title: 'Import failed', message: cause instanceof Error ? cause.message : 'Could not read the uploaded file.', success: false });
     } finally {
       setImporting(false);
+    }
+  };
+
+  const confirmImportRecords = async () => {
+    if (!sessionToken || !importPreview || confirmingImport) return;
+    const validRows = importPreview.records.filter(r => r.status === 'valid');
+    if (!validRows.length) return;
+    setConfirmingImport(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records/import`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ records: validRows }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Could not import senior citizen records.');
+      const skippedInPreview = importPreview.summary.duplicate + importPreview.summary.invalid;
+      const importedCount = Number(result.imported || 0);
+      const totalSkipped = skippedInPreview + Number(result.skipped || 0);
+      setImportPreview(null);
+      await load();
+      setImportResult({
+        title: importedCount > 0 ? 'Import complete' : 'No new records imported',
+        message: `Successfully imported ${importedCount} senior citizen record(s).\nSkipped/invalid records: ${totalSkipped}.`,
+        success: importedCount > 0,
+      });
+    } catch (cause) {
+      setImportResult({ title: 'Import failed', message: cause instanceof Error ? cause.message : 'Could not import senior citizen records.', success: false });
+    } finally {
+      setConfirmingImport(false);
     }
   };
 
   const renderCell = (record: Senior, key: SortKey, label: string) => {
     const value = cellValue(record, key);
     const empty = value === null || value === undefined || value === '';
+
+    if (key === 'accountStatus') {
+      const registered = Boolean(record.hasAccount || record.userId || record.user_id);
+      return <Pill text={registered ? 'Registered' : 'No Account'} tone={registered ? 'good' : 'warn'} />;
+    }
 
     if (key === 'transferMembership') {
       const transferred = Boolean(record.transferMembership);
@@ -852,9 +998,13 @@ export default function AdminSeniorCitizens() {
             <Text style={s.sortText}>{ascending ? 'Ascending' : 'Descending'}</Text>
           </Pressable>
           <View style={s.exportRow}>
-            <Pressable onPress={() => void importExcel()} disabled={loading || !!exporting || importing} accessibilityRole="button" accessibilityLabel="Import Excel senior records" style={({ pressed }) => [s.exportButton, s.exportButtonSecondary, (pressed || loading || !!exporting || importing) && s.pressed]}>
+            <Pressable onPress={() => { resetAddForm(); setAddModalOpen(true); }} disabled={loading || importing} accessibilityRole="button" accessibilityLabel="Add Senior Citizen" style={({ pressed }) => [s.exportButton, (pressed || loading || importing) && s.pressed]}>
+              <Ionicons name="person-add-outline" size={17} color="#FFF" />
+              <Text style={s.exportButtonText}>Add Senior Citizen</Text>
+            </Pressable>
+            <Pressable onPress={() => void importRecords()} disabled={loading || !!exporting || importing} accessibilityRole="button" accessibilityLabel="Import senior citizen records" style={({ pressed }) => [s.exportButton, s.exportButtonSecondary, (pressed || loading || !!exporting || importing) && s.pressed]}>
               {importing ? <ActivityIndicator size="small" color={C.brand} /> : <Ionicons name="cloud-upload-outline" size={17} color={C.brand} />}
-              <Text style={[s.exportButtonText, { color: C.brand }]}>{importing ? 'Importing Excel...' : 'Import Excel'}</Text>
+              <Text style={[s.exportButtonText, { color: C.brand }]}>{importing ? 'Reading file...' : 'Import'}</Text>
             </Pressable>
             <Pressable onPress={() => void exportTable('pdf')} disabled={exportBusy} accessibilityRole="button" accessibilityLabel="Download A4 PDF table" style={({ pressed }) => [s.exportButton, (pressed || exportBusy) && s.pressed]}>
               {exporting === 'pdf' ? <ActivityIndicator size="small" color="#FFF" /> : <Ionicons name="document-text-outline" size={17} color="#FFF" />}
@@ -879,6 +1029,16 @@ export default function AdminSeniorCitizens() {
             </Pressable>
           )}
         </View>
+
+        {!!actionBanner && (
+          <View style={s.successBanner} accessibilityRole="alert">
+            <Ionicons name="checkmark-circle" size={19} color={C.brand} />
+            <Text style={s.successBannerText}>{actionBanner}</Text>
+            <Pressable onPress={() => setActionBanner('')} hitSlop={8} accessibilityRole="button" accessibilityLabel="Dismiss notification">
+              <Ionicons name="close" size={18} color={C.brand} />
+            </Pressable>
+          </View>
+        )}
 
         {!!error && (
           <View style={s.errorBanner} accessibilityRole="alert">
@@ -918,6 +1078,203 @@ export default function AdminSeniorCitizens() {
               <Pressable onPress={() => void saveAddress()} disabled={savingAddress} accessibilityRole="button"
                 style={({ pressed }) => [s.importResultButton, pressed && s.pressed, savingAddress && { opacity: 0.65 }]}>
                 {savingAddress ? <ActivityIndicator color="#FFF" /> : <Text style={s.confirmVerifyText}>Save address</Text>}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={addModalOpen} transparent animationType="fade" onRequestClose={() => { if (!savingAdd) setAddModalOpen(false); }}>
+        <View style={s.confirmBackdrop}>
+          <View style={s.formDialog}>
+            <View style={s.formDialogHeader}>
+              <View style={s.confirmIcon}><Ionicons name="person-add" size={24} color={C.brand} /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.formDialogTitle}>Add Senior Citizen</Text>
+                <Text style={s.formDialogSubtitle}>Create an OSCA record without requiring an AUREA account</Text>
+              </View>
+              <Pressable onPress={() => { if (!savingAdd) setAddModalOpen(false); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close modal">
+                <Ionicons name="close" size={22} color={C.muted} />
+              </Pressable>
+            </View>
+
+            <ScrollView style={{ maxHeight: 480, width: '100%' }} contentContainerStyle={s.formBody} keyboardShouldPersistTaps="handled">
+              <View style={s.formRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.formLabel}>Last Name <Text style={s.requiredStar}>*</Text></Text>
+                  <TextInput style={s.formInput} value={addForm.lastName} onChangeText={v => setAddForm(f => ({ ...f, lastName: v }))} placeholder="Dela Cruz" autoCapitalize="words" editable={!savingAdd} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.formLabel}>First Name <Text style={s.requiredStar}>*</Text></Text>
+                  <TextInput style={s.formInput} value={addForm.firstName} onChangeText={v => setAddForm(f => ({ ...f, firstName: v }))} placeholder="Juan" autoCapitalize="words" editable={!savingAdd} />
+                </View>
+              </View>
+
+              <View style={s.formRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.formLabel}>Middle Name</Text>
+                  <TextInput style={s.formInput} value={addForm.middleName} onChangeText={v => setAddForm(f => ({ ...f, middleName: v }))} placeholder="Santos (optional)" autoCapitalize="words" editable={!savingAdd} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.formLabel}>Birthday <Text style={s.requiredStar}>*</Text></Text>
+                  {Platform.OS === 'web' ? (
+                    React.createElement('input', {
+                      type: 'date',
+                      value: (() => {
+                        const m = addForm.dob.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+                        return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : '';
+                      })(),
+                      max: new Date().toISOString().split('T')[0],
+                      disabled: savingAdd,
+                      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+                        const val = e.target.value;
+                        if (!val) { setAddForm(f => ({ ...f, dob: '' })); return; }
+                        const [yyyy, mm, dd] = val.split('-');
+                        setAddForm(f => ({ ...f, dob: `${mm}/${dd}/${yyyy}` }));
+                      },
+                      style: {
+                        width: '100%', boxSizing: 'border-box', height: 44, padding: '0 12px',
+                        borderRadius: 12, border: `1.5px solid ${C.line}`, backgroundColor: '#FFF',
+                        color: C.ink, fontSize: 14, fontFamily: 'inherit',
+                      },
+                    })
+                  ) : (
+                    <TextInput style={s.formInput} value={addForm.dob} onChangeText={v => setAddForm(f => ({ ...f, dob: v }))} placeholder="MM/DD/YYYY" editable={!savingAdd} />
+                  )}
+                </View>
+              </View>
+
+              <Text style={s.formSectionTitle}>Address (Pateros)</Text>
+              <View style={{ zIndex: 20 }}>
+                <Text style={s.formLabel}>Barangay <Text style={s.requiredStar}>*</Text></Text>
+                <Pressable style={s.formSelect} onPress={() => setAddBarangayOpen(open => !open)} accessibilityRole="button">
+                  <Text style={addForm.barangay ? s.formSelectValue : s.formSelectPlaceholder}>{addForm.barangay || 'Select barangay'}</Text>
+                  <Ionicons name={addBarangayOpen ? 'chevron-up' : 'chevron-down'} size={16} color={C.muted} />
+                </Pressable>
+                {addBarangayOpen && (
+                  <ScrollView style={s.formDropdown} nestedScrollEnabled>
+                    {barangays.map(b => (
+                      <Pressable key={b} style={[s.barangayOption, addForm.barangay === b && s.barangaySelected]} onPress={() => { setAddForm(f => ({ ...f, barangay: b })); setAddBarangayOpen(false); }}>
+                        <Text style={[s.value, addForm.barangay === b && s.strong]}>{b}</Text>
+                        {addForm.barangay === b && <Ionicons name="checkmark" size={16} color={C.brand} />}
+                      </Pressable>
+                    ))}
+                  </ScrollView>
+                )}
+              </View>
+
+              <View style={s.formRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.formLabel}>House no. <Text style={s.requiredStar}>*</Text></Text>
+                  <TextInput style={s.formInput} value={addForm.houseNo} onChangeText={v => setAddForm(f => ({ ...f, houseNo: v }))} placeholder="123" editable={!savingAdd} />
+                </View>
+                <View style={{ flex: 2 }}>
+                  <Text style={s.formLabel}>Street <Text style={s.requiredStar}>*</Text></Text>
+                  <TextInput style={s.formInput} value={addForm.street} onChangeText={v => setAddForm(f => ({ ...f, street: v }))} placeholder="Rizal Street" autoCapitalize="words" editable={!savingAdd} />
+                </View>
+              </View>
+
+              <View style={s.formRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.formLabel}>Subdivision (optional)</Text>
+                  <TextInput style={s.formInput} value={addForm.subdivision} onChangeText={v => setAddForm(f => ({ ...f, subdivision: v }))} placeholder="e.g. Pateros Homes" autoCapitalize="words" editable={!savingAdd} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.formLabel}>Place note (optional)</Text>
+                  <TextInput style={s.formInput} value={addForm.addressSpecification} onChangeText={v => setAddForm(f => ({ ...f, addressSpecification: v }))} placeholder="Landmarks / house description" editable={!savingAdd} />
+                </View>
+              </View>
+
+              <View>
+                <Text style={s.formLabel}>Civil Status</Text>
+                <View style={s.choiceRow}>
+                  {CIVIL_STATUSES.map(statusOption => {
+                    const selected = addForm.civilStatus === statusOption;
+                    return (
+                      <Pressable key={statusOption} onPress={() => setAddForm(f => ({
+                        ...f,
+                        civilStatus: selected ? '' : statusOption,
+                        spouse: ['Single', 'Widowed'].includes(statusOption) ? '' : f.spouse,
+                      }))} style={[s.choiceChip, selected && s.choiceChipActive]} accessibilityRole="button">
+                        <Text style={[s.choiceChipText, selected && s.choiceChipTextActive]}>{statusOption}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {!['Single', 'Widowed'].includes(addForm.civilStatus) && (
+                <View>
+                  <Text style={s.formLabel}>Spouse</Text>
+                  <TextInput style={s.formInput} value={addForm.spouse} onChangeText={v => setAddForm(f => ({ ...f, spouse: v }))} placeholder="Spouse full name (if applicable)" autoCapitalize="words" editable={!savingAdd} />
+                </View>
+              )}
+            </ScrollView>
+
+            {!!addError && <Text style={s.addressSaveError} accessibilityRole="alert">{addError}</Text>}
+            <View style={s.addressDialogActions}>
+              <Pressable onPress={() => setAddModalOpen(false)} disabled={savingAdd} accessibilityRole="button" style={({ pressed }) => [s.addressCancelButton, pressed && s.pressed]}>
+                <Text style={s.addressCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable onPress={() => void submitAddSenior()} disabled={savingAdd} accessibilityRole="button" style={({ pressed }) => [s.importResultButton, { flex: 1 }, pressed && s.pressed, savingAdd && { opacity: 0.65 }]}>
+                {savingAdd ? <ActivityIndicator color="#FFF" /> : <Text style={s.confirmVerifyText}>Save Senior Citizen</Text>}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={importPreview !== null} transparent animationType="fade" onRequestClose={() => { if (!confirmingImport) setImportPreview(null); }}>
+        <View style={s.confirmBackdrop}>
+          <View style={s.previewImportDialog}>
+            <View style={s.formDialogHeader}>
+              <View style={s.confirmIcon}><Ionicons name="document-text" size={24} color={C.brand} /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.formDialogTitle}>Review Import</Text>
+                <Text style={s.formDialogSubtitle} numberOfLines={1}>{importPreview?.filename}</Text>
+              </View>
+              <Pressable onPress={() => { if (!confirmingImport) setImportPreview(null); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close import preview">
+                <Ionicons name="close" size={22} color={C.muted} />
+              </Pressable>
+            </View>
+
+            {importPreview && (
+              <View style={s.previewSummaryRow}>
+                <Pill text={`Total: ${importPreview.summary.total}`} tone="neutral" />
+                <Pill text={`Ready: ${importPreview.summary.valid}`} tone="good" />
+                <Pill text={`Duplicates: ${importPreview.summary.duplicate}`} tone="warn" />
+                {importPreview.summary.invalid > 0 && <Pill text={`Invalid: ${importPreview.summary.invalid}`} tone="warn" />}
+              </View>
+            )}
+
+            <ScrollView style={{ maxHeight: 360, width: '100%' }} contentContainerStyle={{ gap: 8 }}>
+              {importPreview?.records.map(row => (
+                <View key={`${row.rowNumber}-${row.lastName}-${row.firstName}`} style={s.previewRowCard}>
+                  <View style={s.previewRowTop}>
+                    <Text style={s.previewRowName}>Row {row.rowNumber}: {[row.lastName, row.firstName, row.middleName].filter(Boolean).join(', ') || 'Unnamed row'}</Text>
+                    <Pill
+                      text={row.status === 'valid' ? 'Valid' : row.status === 'duplicate' ? 'Duplicate' : 'Invalid'}
+                      tone={row.status === 'valid' ? 'good' : 'warn'}
+                    />
+                  </View>
+                  <Text style={s.previewRowMeta}>Birthday: {row.dob || '—'} · Civil Status: {row.civilStatus || '—'}{row.spouse ? ` · Spouse: ${row.spouse}` : ''}</Text>
+                  <Text style={s.previewRowMeta} numberOfLines={2}>Address: {row.address || '—'}</Text>
+                  {row.issues.length > 0 && <Text style={s.previewRowIssue}>{row.issues.join(' ')}</Text>}
+                </View>
+              ))}
+            </ScrollView>
+
+            <View style={s.addressDialogActions}>
+              <Pressable onPress={() => setImportPreview(null)} disabled={confirmingImport} accessibilityRole="button" style={({ pressed }) => [s.addressCancelButton, pressed && s.pressed]}>
+                <Text style={s.addressCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void confirmImportRecords()}
+                disabled={confirmingImport || !importPreview?.summary.valid}
+                accessibilityRole="button"
+                style={({ pressed }) => [s.importResultButton, { flex: 1 }, pressed && s.pressed, (confirmingImport || !importPreview?.summary.valid) && { opacity: 0.55 }]}
+              >
+                {confirmingImport ? <ActivityIndicator color="#FFF" /> : <Text style={s.confirmVerifyText}>Import {importPreview?.summary.valid || 0} Valid Record(s)</Text>}
               </Pressable>
             </View>
           </View>
@@ -1047,6 +1404,35 @@ const s = StyleSheet.create({
 
   errorBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.dangerSoft, borderRadius: 12, padding: 12, marginBottom: 14, borderLeftWidth: 4, borderLeftColor: C.danger },
   errorText: { flex: 1, color: C.danger, fontWeight: '600' },
+  successBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.brandSoft, borderRadius: 12, padding: 12, marginBottom: 14, borderLeftWidth: 4, borderLeftColor: C.brand },
+  successBannerText: { flex: 1, color: C.brandDark, fontWeight: '600' },
+
+  formDialog: { width: '100%', maxWidth: 640, padding: 22, borderRadius: 20, backgroundColor: C.surface, gap: 14 },
+  previewImportDialog: { width: '100%', maxWidth: 720, padding: 22, borderRadius: 20, backgroundColor: C.surface, gap: 14 },
+  formDialogHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, width: '100%' },
+  formDialogTitle: { color: C.ink, fontSize: 18, fontWeight: '700' },
+  formDialogSubtitle: { color: C.muted, fontSize: 13, marginTop: 2 },
+  formBody: { gap: 12, paddingBottom: 6 },
+  formRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  formSectionTitle: { color: C.brandDark, fontSize: 13, fontWeight: '700', marginTop: 4 },
+  formLabel: { color: C.ink, fontSize: 12, fontWeight: '700', marginBottom: 5 },
+  requiredStar: { color: C.danger },
+  formInput: { height: 44, paddingHorizontal: 12, borderWidth: 1.5, borderColor: C.line, borderRadius: 12, backgroundColor: '#FFF', color: C.ink, fontSize: 14 },
+  formSelect: { height: 44, paddingHorizontal: 12, borderWidth: 1.5, borderColor: C.line, borderRadius: 12, backgroundColor: '#FFF', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  formSelectValue: { color: C.ink, fontSize: 14, fontWeight: '600' },
+  formSelectPlaceholder: { color: '#8A9A90', fontSize: 14 },
+  formDropdown: { maxHeight: 180, marginTop: 4, borderWidth: 1, borderColor: C.line, borderRadius: 12, backgroundColor: C.surface },
+  choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  choiceChip: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1.5, borderColor: C.line, backgroundColor: C.surface },
+  choiceChipActive: { borderColor: C.brand, backgroundColor: C.brandSoft },
+  choiceChipText: { color: C.muted, fontSize: 13, fontWeight: '600' },
+  choiceChipTextActive: { color: C.brandDark, fontWeight: '700' },
+  previewSummaryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  previewRowCard: { padding: 12, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.zebra, gap: 4 },
+  previewRowTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  previewRowName: { flex: 1, color: C.ink, fontSize: 14, fontWeight: '700' },
+  previewRowMeta: { color: C.muted, fontSize: 12, lineHeight: 17 },
+  previewRowIssue: { color: C.danger, fontSize: 12, fontWeight: '600', marginTop: 2 },
 
   stateCard: { backgroundColor: C.surface, borderRadius: 20, borderWidth: 1, borderColor: C.line, paddingVertical: 36, paddingHorizontal: 28, alignItems: 'center', gap: 10, ...shadow },
   stateIcon: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
