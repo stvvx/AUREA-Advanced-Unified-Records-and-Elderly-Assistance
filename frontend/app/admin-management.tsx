@@ -943,8 +943,8 @@ export default function AdminManagement() {
       {/* Add New User modal (Super Admin only) */}
       <Modal visible={addUserOpen && isSuperAdmin} transparent animationType="fade" onRequestClose={() => { if (!creatingUser) setAddUserOpen(false); }}>
         <View style={s.backdrop}>
-          <ScrollView contentContainerStyle={s.modalScroll} keyboardShouldPersistTaps="handled">
-            <View style={s.modal}>
+          <ScrollView style={{ width: '100%' }} contentContainerStyle={s.modalScroll} keyboardShouldPersistTaps="handled">
+            <View style={s.addUserModal}>
               <ModalHeader title="Add New User" onClose={() => { if (!creatingUser) setAddUserOpen(false); }} />
               <Text style={s.cardMuted}>Creates an AUREA account using the existing sign-in system.</Text>
 
@@ -1303,6 +1303,7 @@ const s = StyleSheet.create({
 
   backdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: 'rgba(0,0,0,.45)' },
   modal: { width: '100%', maxWidth: 560, padding: 20, borderRadius: 22, backgroundColor: C.card, gap: 12 },
+  addUserModal: { width: '100%', maxWidth: 720, padding: 24, borderRadius: 22, backgroundColor: C.card, gap: 12 },
   confirmDialog: { width: '100%', maxWidth: 420, padding: 22, borderRadius: 20, backgroundColor: C.card, gap: 14 },
   modalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   modalTitle: { fontSize: 18, fontWeight: '700', color: C.ink },

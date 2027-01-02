@@ -11,8 +11,10 @@ import { API_BASE_URL } from '../services/loloApi';
 import { useAuth } from '../context/AuthContext';
 import { downloadSeniorTable, type ExportCell } from '../services/seniorTableExport';
 import * as DocumentPicker from 'expo-document-picker';
+import { SENIOR_CATEGORIES } from '../data/seniorCategories';
 
 type Senior = Record<string, unknown>;
+const ADMIN_CATEGORY_OPTIONS = [...SENIOR_CATEGORIES, 'Deceased'];
 const fields = [
   ['id', 'Record ID'], ['accountStatus', 'Account status'], ['oscaIdNumber', 'OSCA ID'],
   ['lastName', 'Last name'], ['firstName', 'First name'], ['middleName', 'Middle name'],
@@ -485,6 +487,62 @@ function SeniorTable({ records, columns, sort, ascending, onSort, renderCell }: 
   </View>;
 }
 
+function SeniorCards({ records, columns, renderCell }: {
+  columns: readonly SeniorField[];
+  records: Senior[];
+  renderCell: (record: Senior, key: SortKey, label: string) => React.ReactNode;
+}) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const detailColumns = columns.filter(([key]) => !['firstName', 'middleName', 'lastName'].includes(key));
+
+  return (
+    <View style={s.seniorCardList}>
+      {records.map(record => {
+        const id = String(record.id);
+        const expanded = expandedId === id;
+        const name = [record.firstName, record.middleName, record.lastName].filter(Boolean).join(' ') || 'Name not provided';
+        const age = ageOf(record.dob);
+        return (
+          <View key={id} style={s.seniorCard}>
+            <Pressable onPress={() => setExpandedId(expanded ? null : id)} accessibilityRole="button"
+              accessibilityState={{ expanded }} accessibilityLabel={`${expanded ? 'Collapse' : 'Expand'} record for ${name}`}
+              style={({ pressed }) => [s.seniorCardHeader, pressed && s.pressed]}>
+              <Avatar record={record} size={48} />
+              <View style={s.seniorCardIdentity}>
+                <Text style={s.seniorCardName}>{name}</Text>
+                <Text style={s.seniorCardId}>{String(record.oscaIdNumber || `Record #${record.id}`)}</Text>
+                <View style={s.seniorCardBadges}>
+                  {!!record.category && <View style={s.seniorCardBadge}><Text style={s.seniorCardBadgeText}>{String(record.category)}</Text></View>}
+                  {age !== null && <View style={s.seniorCardBadge}><Text style={s.seniorCardBadgeText}>{age} years old</Text></View>}
+                  {renderCell(record, 'accountStatus', 'Account status')}
+                </View>
+              </View>
+              <View style={s.seniorCardRight}>
+                <Text style={s.seniorCardRecord}>Record {String(record.id)}</Text>
+                <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color={C.muted} />
+              </View>
+            </Pressable>
+            {expanded && (
+              <View style={s.seniorCardDetails}>
+                {detailColumns.map(([key, label]) => (
+                  <View key={key} style={s.seniorCardField}>
+                    <Text style={s.seniorCardFieldLabel}>{label}</Text>
+                    <View style={s.seniorCardFieldValue}>{renderCell(record, key, label)}</View>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        );
+      })}
+      <View style={s.seniorCardFooter}>
+        <View style={t.footerDot} />
+        <Text style={t.footerText}>{records.length} {records.length === 1 ? 'record' : 'records'} · Open a card to view record details.</Text>
+      </View>
+    </View>
+  );
+}
+
 export default function AdminSeniorCitizens() {
   const { width: screenWidth } = useWindowDimensions();
   const compact = screenWidth < 600;
@@ -534,6 +592,7 @@ export default function AdminSeniorCitizens() {
     lastName: '',
     firstName: '',
     middleName: '',
+    oscaIdNumber: '',
     dob: '',
     barangay: '',
     houseNo: '',
@@ -565,6 +624,14 @@ export default function AdminSeniorCitizens() {
   const [addressDraft, setAddressDraft] = useState('');
   const [addressSaveError, setAddressSaveError] = useState('');
   const [savingAddress, setSavingAddress] = useState(false);
+  const [categoryEditor, setCategoryEditor] = useState<Senior | null>(null);
+  const [categoryDraft, setCategoryDraft] = useState('');
+  const [categorySaveError, setCategorySaveError] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [oscaIdEditor, setOscaIdEditor] = useState<Senior | null>(null);
+  const [oscaIdDraft, setOscaIdDraft] = useState('');
+  const [oscaIdSaveError, setOscaIdSaveError] = useState('');
+  const [savingOscaId, setSavingOscaId] = useState(false);
   const sessionToken = user?.token;
   const chooseSort = (key: SortKey) => {
     if (key === sortKey) setAscending(current => !current);
@@ -652,10 +719,38 @@ export default function AdminSeniorCitizens() {
     setPreview({ uri: url.startsWith('/') ? `${API_BASE_URL}${url}` : url, title, pdf: /\.pdf(?:[?#]|$)/i.test(url) });
   };
 
+  const openBirthCertificate = async (record: Senior) => {
+    if (!user?.token) { setError('Please sign in again before viewing documents.'); return; }
+    setError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records/${encodeURIComponent(String(record.id))}/birth-certificate`, {
+        headers: { Authorization: `Bearer ${user.token}` },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || typeof data.url !== 'string') throw new Error(data.message || 'Could not open birth certificate.');
+      openDocument(data.url, `Birth certificate — ${record.firstName ?? ''} ${record.lastName ?? ''}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not open birth certificate.');
+    }
+  };
+
   const editAddress = (record: Senior) => {
     setAddressSaveError('');
     setAddressDraft(String(record.address ?? ''));
     setAddressEditor(record);
+  };
+
+  const editCategory = (record: Senior) => {
+    const currentCategory = String(record.category ?? '');
+    setCategoryDraft(ADMIN_CATEGORY_OPTIONS.includes(currentCategory) ? currentCategory : 'Not Specified');
+    setCategorySaveError('');
+    setCategoryEditor(record);
+  };
+
+  const editOscaId = (record: Senior) => {
+    setOscaIdDraft(String(record.oscaIdNumber ?? ''));
+    setOscaIdSaveError('');
+    setOscaIdEditor(record);
   };
 
   const saveAddress = async () => {
@@ -678,6 +773,65 @@ export default function AdminSeniorCitizens() {
       setAddressSaveError(cause instanceof Error ? cause.message : 'Could not update residential address.');
     } finally {
       setSavingAddress(false);
+    }
+  };
+
+  const saveCategory = async () => {
+    if (!user?.token || !categoryEditor || savingCategory) return;
+    if (!ADMIN_CATEGORY_OPTIONS.includes(categoryDraft)) {
+      setCategorySaveError('Select a valid senior citizen category.');
+      return;
+    }
+    setSavingCategory(true);
+    setCategorySaveError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records/${encodeURIComponent(String(categoryEditor.id))}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category: categoryDraft }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Could not update senior citizen category.');
+      setRecords(current => current.map(record => String(record.id) === String(categoryEditor.id) ? {
+        ...record,
+        category: categoryDraft,
+        ...(categoryDraft === 'Deceased' && record.userId != null ? { accountStatus: 'Inactive' } : {}),
+      } : record));
+      setCategoryEditor(null);
+      setActionBanner(data.message || 'Senior citizen category updated.');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not update senior citizen category.';
+      setCategorySaveError(
+        /failed to fetch|network request failed/i.test(message)
+          ? `Cannot reach the AUREA backend at ${API_BASE_URL}. Check that it is running and reachable from this device, then try again.`
+          : message,
+      );
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const saveOscaId = async () => {
+    if (!user?.token || !oscaIdEditor || savingOscaId) return;
+    const oscaIdNumber = oscaIdDraft.trim().toUpperCase();
+    if (oscaIdNumber.length > 100) { setOscaIdSaveError('OSCA ID must be 100 characters or fewer.'); return; }
+    setSavingOscaId(true);
+    setOscaIdSaveError('');
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/admin/senior-records/${encodeURIComponent(String(oscaIdEditor.id))}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ oscaIdNumber }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || 'Could not update OSCA ID.');
+      setRecords(current => current.map(record => String(record.id) === String(oscaIdEditor.id) ? { ...record, oscaIdNumber } : record));
+      setOscaIdEditor(null);
+      setActionBanner(oscaIdNumber ? 'OSCA ID updated.' : 'OSCA ID cleared.');
+    } catch (cause) {
+      setOscaIdSaveError(cause instanceof Error ? cause.message : 'Could not update OSCA ID.');
+    } finally {
+      setSavingOscaId(false);
     }
   };
 
@@ -794,6 +948,7 @@ export default function AdminSeniorCitizens() {
       lastName: '',
       firstName: '',
       middleName: '',
+      oscaIdNumber: '',
       dob: '',
       barangay: '',
       houseNo: '',
@@ -837,6 +992,7 @@ export default function AdminSeniorCitizens() {
           lastName: addForm.lastName.trim(),
           firstName: addForm.firstName.trim(),
           middleName: addForm.middleName.trim(),
+          oscaIdNumber: addForm.oscaIdNumber.trim(),
           dob: addForm.dob.trim(),
           barangay: addForm.barangay,
           houseNo: addForm.houseNo.trim(),
@@ -1038,6 +1194,17 @@ export default function AdminSeniorCitizens() {
         </ScrollView>
       );
     }
+    if (key === 'birthCertificate') {
+      if (!value && !record.hasBirthCertificate) return <Pill text="Missing" tone="warn" />;
+      return (
+        <Pressable onPress={() => value ? openDocument(value, `Birth certificate — ${record.firstName ?? ''} ${record.lastName ?? ''}`) : void openBirthCertificate(record)}
+          accessibilityRole="button" accessibilityLabel={`View birth certificate for ${record.firstName ?? ''} ${record.lastName ?? ''}`}
+          style={({ pressed }) => [s.docButton, pressed && s.pressed]}>
+          <Ionicons name="document-text-outline" size={15} color={C.brand} />
+          <Text style={s.docButtonText}>View certificate</Text>
+        </Pressable>
+      );
+    }
     if (documents.has(key)) {
       if (!value) return <Pill text="Missing" tone="warn" />;
       return (
@@ -1055,13 +1222,36 @@ export default function AdminSeniorCitizens() {
     if (key === 'lastName') {
       return <Text selectable style={[s.value, s.strong]}>{display(value)}</Text>;
     }
-    if ((key === 'id' || key === 'oscaIdNumber') && !empty) {
+    if (key === 'oscaIdNumber') {
+      return <View style={s.addressCell}>
+        <Text selectable style={empty ? s.empty : s.mono}>{empty ? '—' : String(value)}</Text>
+        <Pressable onPress={() => editOscaId(record)} accessibilityRole="button"
+          accessibilityLabel={`${empty ? 'Add' : 'Edit'} OSCA ID for ${record.firstName ?? ''} ${record.lastName ?? ''}`}
+          style={({ pressed }) => [s.addressEdit, pressed && s.pressed]}>
+          <Ionicons name="create-outline" size={14} color={C.brand} />
+          <Text style={s.addressEditText}>{empty ? 'Add OSCA ID' : 'Edit OSCA ID'}</Text>
+        </Pressable>
+      </View>;
+    }
+    if (key === 'id' && !empty) {
       return <Text selectable style={s.mono}>{String(value)}</Text>;
     }
     if (key === 'age') {
       return empty ? <Text style={s.empty}>—</Text> : <View style={s.agePill}><Text selectable style={s.agePillText}>{String(value)}</Text></View>;
     }
-    if (key === 'category' && !empty) return <Pill text={String(value)} tone="good" />;
+    if (key === 'category') {
+      return (
+        <View style={s.addressCell}>
+          {!empty && <Pill text={String(value)} tone="good" />}
+          <Pressable onPress={() => editCategory(record)} accessibilityRole="button"
+            accessibilityLabel={`${empty ? 'Set' : 'Edit'} category for ${record.firstName ?? ''} ${record.lastName ?? ''}`}
+            style={({ pressed }) => [s.addressEdit, pressed && s.pressed]}>
+            <Ionicons name="create-outline" size={14} color={C.brand} />
+            <Text style={s.addressEditText}>{empty ? 'Set category' : 'Edit category'}</Text>
+          </Pressable>
+        </View>
+      );
+    }
     if (key === 'role' && !empty) return <Pill text={String(value)} tone="neutral" />;
     if (key === 'monthlyIncome' && !empty && Number.isFinite(Number(value))) {
       return <Text selectable style={[s.value, s.mono]}>₱{Number(value).toLocaleString('en-PH')}</Text>;
@@ -1225,7 +1415,7 @@ export default function AdminSeniorCitizens() {
               {hasFilters && <Pressable onPress={clearFilters} accessibilityRole="button" style={({ pressed }) => [s.primaryButton, pressed && s.pressed]}><Text style={s.primaryButtonText}>Clear filters</Text></Pressable>}
             </StateCard>
           ) : (
-          <SeniorTable records={filtered} columns={visibleFields} sort={sortKey} ascending={ascending} onSort={chooseSort} renderCell={renderCell} />
+          <SeniorCards records={filtered} columns={visibleFields} renderCell={renderCell} />
         )}
       </>}
       </ScrollView>
@@ -1249,6 +1439,68 @@ export default function AdminSeniorCitizens() {
               <Pressable onPress={() => void saveAddress()} disabled={savingAddress} accessibilityRole="button"
                 style={({ pressed }) => [s.importResultButton, pressed && s.pressed, savingAddress && { opacity: 0.65 }]}>
                 {savingAddress ? <ActivityIndicator color="#FFF" /> : <Text style={s.confirmVerifyText}>Save address</Text>}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={categoryEditor !== null} transparent animationType="fade"
+        onRequestClose={() => { if (!savingCategory) setCategoryEditor(null); }}>
+        <View style={s.confirmBackdrop}>
+          <View style={s.addressDialog}>
+            <View style={s.confirmIcon}><Ionicons name="people" size={25} color={C.brand} /></View>
+            <Text style={s.confirmTitle}>Edit senior citizen category</Text>
+            <Text style={s.confirmMessage}>{[categoryEditor?.firstName, categoryEditor?.middleName, categoryEditor?.lastName].filter(Boolean).join(' ')}</Text>
+            {categoryDraft === 'Deceased' && categoryEditor?.userId != null && (
+              <Text style={s.confirmMessage}>Saving will deactivate the linked AUREA account.</Text>
+            )}
+            <View style={[s.choiceRow, { justifyContent: 'center' }]}>
+              {ADMIN_CATEGORY_OPTIONS.map(category => {
+                const selected = categoryDraft === category;
+                return (
+                  <Pressable key={category} onPress={() => setCategoryDraft(category)} disabled={savingCategory}
+                    accessibilityRole="radio" accessibilityState={{ selected }}
+                    style={({ pressed }) => [s.choiceChip, selected && s.choiceChipActive, pressed && s.pressed]}>
+                    <Text style={[s.choiceChipText, selected && s.choiceChipTextActive]}>{category}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {!!categorySaveError && <Text style={s.addressSaveError} accessibilityRole="alert">{categorySaveError}</Text>}
+            <View style={s.addressDialogActions}>
+              <Pressable onPress={() => setCategoryEditor(null)} disabled={savingCategory} accessibilityRole="button"
+                style={({ pressed }) => [s.addressCancelButton, pressed && s.pressed]}>
+                <Text style={s.addressCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable onPress={() => void saveCategory()} disabled={savingCategory} accessibilityRole="button"
+                style={({ pressed }) => [s.importResultButton, pressed && s.pressed, savingCategory && { opacity: 0.65 }]}>
+                {savingCategory ? <ActivityIndicator color="#FFF" /> : <Text style={s.confirmVerifyText}>{categoryDraft === 'Deceased' ? 'Mark deceased & deactivate' : 'Save category'}</Text>}
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={oscaIdEditor !== null} transparent animationType="fade"
+        onRequestClose={() => { if (!savingOscaId) setOscaIdEditor(null); }}>
+        <View style={s.confirmBackdrop}>
+          <View style={s.addressDialog}>
+            <View style={s.confirmIcon}><Ionicons name="card-outline" size={25} color={C.brand} /></View>
+            <Text style={s.confirmTitle}>Edit OSCA ID</Text>
+            <Text style={s.confirmMessage}>{[oscaIdEditor?.firstName, oscaIdEditor?.middleName, oscaIdEditor?.lastName].filter(Boolean).join(' ')}</Text>
+            <TextInput value={oscaIdDraft} onChangeText={setOscaIdDraft} editable={!savingOscaId} maxLength={100}
+              autoCapitalize="characters" placeholder="e.g. PB-0051" placeholderTextColor="#8A9A90"
+              accessibilityLabel="OSCA ID" style={s.addressInput} />
+            {!!oscaIdSaveError && <Text style={s.addressSaveError} accessibilityRole="alert">{oscaIdSaveError}</Text>}
+            <View style={s.addressDialogActions}>
+              <Pressable onPress={() => setOscaIdEditor(null)} disabled={savingOscaId} accessibilityRole="button"
+                style={({ pressed }) => [s.addressCancelButton, pressed && s.pressed]}>
+                <Text style={s.addressCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable onPress={() => void saveOscaId()} disabled={savingOscaId} accessibilityRole="button"
+                style={({ pressed }) => [s.importResultButton, pressed && s.pressed, savingOscaId && { opacity: 0.65 }]}>
+                {savingOscaId ? <ActivityIndicator color="#FFF" /> : <Text style={s.confirmVerifyText}>Save OSCA ID</Text>}
               </Pressable>
             </View>
           </View>
@@ -1497,7 +1749,13 @@ export default function AdminSeniorCitizens() {
                   <TextInput style={s.formInput} value={addForm.middleName} onChangeText={v => setAddForm(f => ({ ...f, middleName: v }))} placeholder="Santos (optional)" autoCapitalize="words" editable={!savingAdd} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={s.formLabel}>Birthday <Text style={s.requiredStar}>*</Text></Text>
+                  <Text style={s.formLabel}>OSCA ID</Text>
+                  <TextInput style={s.formInput} value={addForm.oscaIdNumber} onChangeText={v => setAddForm(f => ({ ...f, oscaIdNumber: v }))} placeholder="e.g. PB-0051" autoCapitalize="characters" editable={!savingAdd} maxLength={100} />
+                </View>
+              </View>
+
+              <View>
+                <Text style={s.formLabel}>Birthday <Text style={s.requiredStar}>*</Text></Text>
                   {Platform.OS === 'web' ? (
                     React.createElement('input', {
                       type: 'date',
@@ -1522,7 +1780,6 @@ export default function AdminSeniorCitizens() {
                   ) : (
                     <TextInput style={s.formInput} value={addForm.dob} onChangeText={v => setAddForm(f => ({ ...f, dob: v }))} placeholder="MM/DD/YYYY" editable={!savingAdd} />
                   )}
-                </View>
               </View>
 
               <Text style={s.formSectionTitle}>Address (Pateros)</Text>
@@ -1787,6 +2044,23 @@ const s = StyleSheet.create({
   errorText: { flex: 1, color: C.danger, fontWeight: '600' },
   successBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.brandSoft, borderRadius: 12, padding: 12, marginBottom: 14, borderLeftWidth: 4, borderLeftColor: C.brand },
   successBannerText: { flex: 1, color: C.brandDark, fontWeight: '600' },
+
+  seniorCardList: { gap: 14, marginTop: 4 },
+  seniorCard: { overflow: 'hidden', borderRadius: 20, borderWidth: 1, borderColor: C.line, borderLeftWidth: 5, borderLeftColor: C.brandMid, backgroundColor: C.surface, ...shadow },
+  seniorCardHeader: { minHeight: 116, flexDirection: 'row', alignItems: 'flex-start', gap: 14, padding: 18 },
+  seniorCardIdentity: { flex: 1, minWidth: 0, gap: 5 },
+  seniorCardName: { color: C.ink, fontFamily: 'FraunTitle', fontSize: 18, fontWeight: '700' },
+  seniorCardId: { color: C.muted, fontSize: 13 },
+  seniorCardBadges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 },
+  seniorCardBadge: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 9, backgroundColor: C.brandSoft },
+  seniorCardBadgeText: { color: C.brandDark, fontSize: 12, fontWeight: '700' },
+  seniorCardRight: { alignItems: 'flex-end', justifyContent: 'space-between', alignSelf: 'stretch', gap: 12 },
+  seniorCardRecord: { color: C.muted, fontSize: 12, fontWeight: '600' },
+  seniorCardDetails: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, padding: 18, paddingTop: 16, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.zebra },
+  seniorCardField: { flexGrow: 1, flexBasis: 220, gap: 5, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.surface },
+  seniorCardFieldLabel: { color: C.muted, fontSize: 11, fontWeight: '700' },
+  seniorCardFieldValue: { minHeight: 22, justifyContent: 'center' },
+  seniorCardFooter: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 6, paddingTop: 2 },
 
   formDialog: { width: '100%', maxWidth: 640, padding: 22, borderRadius: 20, backgroundColor: C.surface, gap: 14 },
   previewImportDialog: { width: '100%', maxWidth: 720, padding: 22, borderRadius: 20, backgroundColor: C.surface, gap: 14 },

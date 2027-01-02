@@ -3045,19 +3045,19 @@ const createStyles = (C: typeof darkColors, dark: boolean) => StyleSheet.create(
   emptyHint:  { fontFamily: 'InterBody', fontSize: 13.5, color: C.inkSoft, textAlign: 'center', marginTop: 4 },
 
   // Footer
-  footer: { marginTop: sp(4), marginHorizontal: -sp(5), marginBottom: -sp(10), backgroundColor: dark ? C.card : '#FAFBFA', borderTopWidth: 2, borderTopColor: C.primaryDark },
-  footerColumns: { paddingHorizontal: sp(6), paddingVertical: sp(7), gap: sp(6) },
+  footer: { marginTop: sp(3), marginHorizontal: -sp(5), marginBottom: -sp(10), backgroundColor: dark ? C.card : '#FAFBFA', borderTopWidth: 2, borderTopColor: C.primaryDark },
+  footerColumns: { paddingHorizontal: sp(6), paddingVertical: sp(4), gap: sp(5) },
   footerColumnsWide: { flexDirection: 'row', alignItems: 'flex-start' },
-  footerColumn: { flex: 1, alignItems: 'center', gap: 10 },
-  footerLogo: { width: 100, height: 100 },
-  footerAureaLogo: { width: 160, height: 100 },
-  footerBrand: { fontFamily: 'InterBody', fontSize: 15, fontWeight: '700', color: dark ? C.accent : C.primaryDark, textAlign: 'center' },
-  footerOffice: { fontFamily: 'InterBody', fontSize: 13, color: C.inkSoft, textAlign: 'center', lineHeight: 20 },
-  footerMessage: { fontFamily: 'InterBody', fontSize: 13, lineHeight: 20, color: C.inkSoft, textAlign: 'center', maxWidth: 380 },
-  footerActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 20, backgroundColor: C.primaryDark, paddingHorizontal: 20, paddingVertical: 16 },
-  footerAction: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 44, paddingHorizontal: 10 },
+  footerColumn: { flex: 1, alignItems: 'center', gap: 8 },
+  footerLogo: { width: 76, height: 76 },
+  footerAureaLogo: { width: 126, height: 76 },
+  footerBrand: { fontFamily: 'InterBody', fontSize: 14, fontWeight: '700', color: dark ? C.accent : C.primaryDark, textAlign: 'center' },
+  footerOffice: { fontFamily: 'InterBody', fontSize: 12, color: C.inkSoft, textAlign: 'center', lineHeight: 18 },
+  footerMessage: { fontFamily: 'InterBody', fontSize: 12, lineHeight: 18, color: C.inkSoft, textAlign: 'center', maxWidth: 380 },
+  footerActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 14, backgroundColor: C.primaryDark, paddingHorizontal: 16, paddingVertical: 8 },
+  footerAction: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 36, paddingHorizontal: 8 },
   footerActionTxt: { fontFamily: 'InterBody', fontWeight: '600', fontSize: 13, color: '#FFFFFF' },
-  footerCopy: { fontFamily: 'InterBody', fontSize: 12, color: C.inkSoft, textAlign: 'center', paddingHorizontal: 20, paddingBottom: 20 },
+  footerCopy: { fontFamily: 'InterBody', fontSize: 12, color: C.inkSoft, textAlign: 'center', paddingHorizontal: 20, paddingBottom: 12 },
 });
 
 const lightTheme = { C, s: createStyles({ ...C, bgWeb: C.bg }, false) };

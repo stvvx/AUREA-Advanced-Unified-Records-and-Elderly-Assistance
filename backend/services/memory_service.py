@@ -125,6 +125,7 @@ def _supabase(
     params: dict | None = None,
     payload: dict | list | None = None,
     previous: dict | None = None,
+    prefer_return: bool | None = None,
     timeout: tuple[float, float] = (3, 8),
     max_attempts: int | None = None,
 ) -> list | dict:
@@ -135,9 +136,11 @@ def _supabase(
     url     = f"{Config.SUPABASE_URL}/rest/v1/{path}"
     table = path.partition("?")[0]
     headers = Config.supabase_headers(prefer_return=(
-        method.upper() == "POST" or
-        (table in ACTIVITY_LABELS and method.upper() in {"PATCH", "DELETE"}
-         and bool(os.environ.get("SMTP_HOST", "").strip()))
+        prefer_return if prefer_return is not None else (
+            method.upper() == "POST" or
+            (table in ACTIVITY_LABELS and method.upper() in {"PATCH", "DELETE"}
+             and bool(os.environ.get("SMTP_HOST", "").strip()))
+        )
     ))
 
     # Retry reads only: retrying writes after a timeout can create duplicates.

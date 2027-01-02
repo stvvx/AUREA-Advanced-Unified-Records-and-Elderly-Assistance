@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import requests
 from flask import Blueprint, current_app, jsonify, request
 
+from config import Config
 from services.memory_service import _supabase
 from services.senior_citizen_records import (
     DuplicateRecordError,
@@ -111,15 +113,91 @@ def senior_record_detail(record_id: int):
     data = request.get_json(silent=True) or {}
     try:
         updated = update_senior_record(_supabase, record_id, data)
-        _write_audit(actor, "updated senior citizen record", record_id)
+        audit_details = {}
+        if "category" in data:
+            audit_details["category"] = updated.get("category")
+        if updated.get("category") == "Deceased" and updated.get("user_id") is not None:
+            audit_details["account_status"] = "Inactive"
+        _write_audit(actor, "updated senior citizen record", record_id, audit_details)
+        if updated.get("category") == "Deceased":
+            message = (
+                "Senior citizen marked deceased. Linked AUREA account deactivated."
+                if updated.get("user_id") is not None
+                else "Senior citizen marked deceased."
+            )
+        else:
+            message = "Senior citizen record updated."
+        linked_user = (
+            {"status": "Inactive"}
+            if updated.get("category") == "Deceased" and updated.get("user_id") is not None
+            else None
+        )
         return jsonify({
-            "message": "Senior citizen record updated.",
-            "record": serialize_senior_record(updated),
+            "message": message,
+            "record": serialize_senior_record(updated, linked_user),
         }), 200
     except LookupError as exc:
         return jsonify({"message": str(exc)}), 404
     except ValueError as exc:
         return jsonify({"message": str(exc)}), 400
+    except RuntimeError as exc:
+        return jsonify({"message": str(exc)}), 500
+
+
+@senior_records_bp.route("/<int:record_id>/birth-certificate", methods=["GET", "OPTIONS"])
+def senior_record_birth_certificate(record_id: int):
+    if request.method == "OPTIONS":
+        return ("", 204)
+    _, error = _require_osca_admin()
+    if error:
+        return error
+
+    try:
+        records = _supabase("GET", "senior_citizen_records", params={
+            "select": "id,user_id",
+            "id": f"eq.{record_id}",
+            "limit": "1",
+        }) or []
+        if not records:
+            return jsonify({"message": "Senior citizen record not found."}), 404
+        user_id = records[0].get("user_id")
+        if user_id is None:
+            return jsonify({"message": "This senior citizen record has no linked account or birth certificate."}), 404
+
+        users = _supabase("GET", "users", params={
+            "select": "birth_certificate",
+            "id": f"eq.{user_id}",
+            "limit": "1",
+        }) or []
+        storage_path = users[0].get("birth_certificate") if users else None
+        if not storage_path:
+            return jsonify({"message": "No birth certificate is available for this senior citizen."}), 404
+        if str(storage_path).startswith(("http://", "https://")):
+            return jsonify({"url": storage_path}), 200
+
+        response = requests.post(
+            f"{Config.SUPABASE_URL}/storage/v1/object/sign/{Config.SUPABASE_DOCUMENTS_BUCKET}/{str(storage_path).lstrip('/')}",
+            headers={
+                "apikey": Config.SUPABASE_SERVICE_ROLE_KEY,
+                "Authorization": f"Bearer {Config.SUPABASE_SERVICE_ROLE_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={"expiresIn": 900},
+            timeout=15,
+        )
+        if not response.ok:
+            current_app.logger.error("Could not sign birth certificate for senior record %s: %s", record_id, response.status_code)
+            return jsonify({"message": "Could not open the birth certificate right now."}), 502
+        signed_path = response.json().get("signedURL") or response.json().get("signedUrl")
+        if not signed_path:
+            return jsonify({"message": "Storage returned no signed birth certificate link."}), 502
+        if signed_path.startswith("/object/"):
+            signed_path = "/storage/v1" + signed_path
+        url = signed_path if signed_path.startswith(("http://", "https://")) else f"{Config.SUPABASE_URL}{signed_path if signed_path.startswith('/') else '/' + signed_path}"
+        return jsonify({"url": url}), 200
+    except requests.RequestException:
+        current_app.logger.exception("Could not reach storage for birth certificate of senior record %s", record_id)
+        return jsonify({"message": "Could not reach document storage. Please try again."}), 502
     except RuntimeError as exc:
         return jsonify({"message": str(exc)}), 500
 

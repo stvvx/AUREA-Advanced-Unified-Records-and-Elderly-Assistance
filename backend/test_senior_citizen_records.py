@@ -210,6 +210,43 @@ class SeniorCitizenRecordsTests(unittest.TestCase):
             for rec in linked.values():
                 self.assertEqual(rec["accountStatus"], "Registered")
 
+    def test_marking_linked_senior_deceased_deactivates_account(self):
+        with patch("routes.senior_citizen_records._supabase", side_effect=self.db.rest), \
+             patch("routes.senior_citizen_records.authenticated_user_from_token", side_effect=self._auth_patch()):
+            response = self.client.patch(
+                "/api/admin/senior-records/1",
+                headers={"Authorization": "Bearer osca-token"},
+                json={"category": "Deceased"},
+            )
+
+            self.assertEqual(response.status_code, 200, response.get_json())
+            self.assertIn("account deactivated", response.get_json()["message"])
+            self.assertEqual(response.get_json()["record"]["accountStatus"], "Inactive")
+            linked_user = next(user for user in self.db.tables["users"] if user["id"] == 45)
+            self.assertEqual(linked_user["status"], "Inactive")
+
+            records_response = self.client.get(
+                "/api/admin/senior-records",
+                headers={"Authorization": "Bearer osca-token"},
+            )
+            deceased = next(record for record in records_response.get_json()["records"] if record["id"] == 1)
+            self.assertEqual(deceased["category"], "Deceased")
+            self.assertEqual(deceased["accountStatus"], "Inactive")
+
+    def test_updating_to_non_deceased_category_keeps_linked_account_active(self):
+        user = next(user for user in self.db.tables["users"] if user["id"] == 45)
+        user["status"] = "Active"
+        with patch("routes.senior_citizen_records._supabase", side_effect=self.db.rest), \
+             patch("routes.senior_citizen_records.authenticated_user_from_token", side_effect=self._auth_patch()):
+            response = self.client.patch(
+                "/api/admin/senior-records/1",
+                headers={"Authorization": "Bearer osca-token"},
+                json={"category": "Physically Stable"},
+            )
+
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(user["status"], "Active")
+
     def test_5_registration_links_to_existing_unlinked_osca_record(self):
         # Pre-create unlinked OSCA record
         self.db.tables["senior_citizen_records"].append({

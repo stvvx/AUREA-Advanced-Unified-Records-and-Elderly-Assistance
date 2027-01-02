@@ -177,12 +177,17 @@ def validate_senior_record_payload(data: dict[str, Any], *, require_senior_age: 
     first_name = normalize_text(data.get("firstName") if "firstName" in data else data.get("first_name"))
     middle_name = normalize_text(data.get("middleName") if "middleName" in data else data.get("middle_name")) or None
     last_name = normalize_text(data.get("lastName") if "lastName" in data else data.get("last_name"))
+    osca_id_number = normalize_text(
+        data.get("oscaIdNumber") if "oscaIdNumber" in data else data.get("osca_id_number")
+    ).upper() or None
     raw_dob = data.get("dob") if "dob" in data else data.get("birthday")
 
     if not last_name:
         raise ValueError("Last Name is required.")
     if not first_name:
         raise ValueError("First Name is required.")
+    if osca_id_number and len(osca_id_number) > 100:
+        raise ValueError("OSCA ID must be 100 characters or fewer.")
 
     birth_date, formatted_dob = parse_dob(raw_dob)
     if birth_date > datetime.now(timezone(timedelta(hours=8))).date():
@@ -222,6 +227,7 @@ def validate_senior_record_payload(data: dict[str, Any], *, require_senior_age: 
     return {
         "first_name": first_name,
         "middle_name": middle_name,
+        "osca_id_number": osca_id_number,
         "last_name": last_name,
         "dob": formatted_dob,
         "address": address,
@@ -281,6 +287,10 @@ def serialize_senior_record(
     user_id = record.get("user_id")
     user_row = user_row or {}
     senior_ext = senior_ext or {}
+    account_status = "No Account"
+    if user_id is not None:
+        linked_status = str(user_row.get("status") or "Active").strip() or "Active"
+        account_status = "Registered" if linked_status.casefold() == "active" else linked_status.title()
     sig = (
         senior_ext.get("signature")
         or user_row.get("digital_signature")
@@ -292,7 +302,7 @@ def serialize_senior_record(
         "recordId": record.get("id"),
         "userId": user_id,
         "hasAccount": user_id is not None,
-        "accountStatus": "Registered" if user_id is not None else "No Account",
+        "accountStatus": account_status,
         "firstName": record.get("first_name") or "",
         "middleName": record.get("middle_name") or "",
         "lastName": record.get("last_name") or "",
@@ -318,7 +328,7 @@ def serialize_senior_record(
         "monthlyIncome": user_row.get("monthly_income"),
         "sourceOfIncome": senior_ext.get("source_of_income") or user_row.get("source_of_income") or "",
         "occupation": senior_ext.get("occupation") or user_row.get("occupation") or "",
-        "oscaIdNumber": senior_ext.get("osca_id_number") or user_row.get("osca_id_number") or "",
+        "oscaIdNumber": record.get("osca_id_number") or senior_ext.get("osca_id_number") or user_row.get("osca_id_number") or "",
         "illness": senior_ext.get("illness") or "",
         "digitalSignature": sig,
         "signature": sig,
@@ -340,7 +350,7 @@ def list_senior_records(rest) -> list[dict[str, Any]]:
 
     if linked_ids:
         user_fields = (
-            "id,email,contact,gender,place_of_birth,avatar_url,birth_certificate,"
+            "id,email,contact,gender,place_of_birth,avatar_url,birth_certificate,status,"
             "children,monthly_income,category,role"
         )
         for offset in range(0, len(linked_ids), 100):
@@ -372,6 +382,17 @@ def list_senior_records(rest) -> list[dict[str, Any]]:
 def create_senior_record(rest, data: dict[str, Any], *, user_id: int | None = None) -> dict[str, Any]:
     """Validate, check duplicates, and insert a new row into `senior_citizen_records`."""
     payload = validate_senior_record_payload(data)
+    if payload["osca_id_number"]:
+        id_matches = rest("GET", TABLE, params={
+            "select": "*",
+            "osca_id_number": f"eq.{payload['osca_id_number']}",
+            "limit": "1",
+        }) or []
+        if id_matches:
+            raise DuplicateRecordError(
+                "A senior citizen record with this OSCA ID already exists.",
+                matches=id_matches,
+            )
     matches = find_matching_senior_records(
         rest, payload["first_name"], payload["middle_name"], payload["last_name"], payload["dob"]
     )
@@ -401,6 +422,10 @@ def update_senior_record(rest, record_id: int, data: dict[str, Any]) -> dict[str
     merged = {
         "first_name": data.get("firstName") if "firstName" in data else data.get("first_name", current.get("first_name")),
         "middle_name": data.get("middleName") if "middleName" in data else data.get("middle_name", current.get("middle_name")),
+        "osca_id_number": (
+            data.get("oscaIdNumber") if "oscaIdNumber" in data
+            else data.get("osca_id_number", current.get("osca_id_number"))
+        ),
         "last_name": data.get("lastName") if "lastName" in data else data.get("last_name", current.get("last_name")),
         "dob": data.get("dob") if "dob" in data else data.get("birthday", current.get("dob")),
         "address": data.get("address", current.get("address")),
@@ -437,15 +462,68 @@ def update_senior_record(rest, record_id: int, data: dict[str, Any]) -> dict[str
     validated = validate_senior_record_payload(merged)
     validated["updated_at"] = datetime.now(timezone.utc).isoformat()
 
-    updated = rest("PATCH", TABLE, params={"id": f"eq.{record_id}"}, payload=validated) or []
-    if not updated:
-        raise RuntimeError("Could not update senior citizen record.")
+    if validated["osca_id_number"]:
+        id_matches = rest("GET", TABLE, params={
+            "select": "id,osca_id_number",
+            "osca_id_number": f"eq.{validated['osca_id_number']}",
+            "limit": "1",
+        }) or []
+        if any(str(row.get("id")) != str(record_id) for row in id_matches):
+            raise DuplicateRecordError("A senior citizen record with this OSCA ID already exists.")
+
+    user_id = current.get("user_id")
+    previous_user_status = None
+    deactivated_user = False
+    if validated["category"] == "Deceased" and user_id is not None:
+        linked_users = rest("GET", "users", params={
+            "select": "id,status",
+            "id": f"eq.{user_id}",
+            "limit": "1",
+        }) or []
+        if not linked_users:
+            raise RuntimeError("The linked AUREA account could not be found.")
+        previous_user_status = str(linked_users[0].get("status") or "Active").strip()
+        if previous_user_status.casefold() != "inactive":
+            deactivated = rest("PATCH", "users", params={"id": f"eq.{user_id}"}, payload={
+                "status": "Inactive",
+            }, prefer_return=True) or []
+            if not deactivated:
+                raise RuntimeError("Could not deactivate the linked AUREA account.")
+            deactivated_user = True
+
+    try:
+        updated = rest(
+            "PATCH",
+            TABLE,
+            params={"id": f"eq.{record_id}"},
+            payload=validated,
+            prefer_return=True,
+        ) or []
+        if not updated:
+            raise RuntimeError("Could not update senior citizen record.")
+    except RuntimeError as update_error:
+        if deactivated_user:
+            try:
+                restored = rest("PATCH", "users", params={"id": f"eq.{user_id}"}, payload={
+                    "status": previous_user_status,
+                }, prefer_return=True) or []
+                if not restored:
+                    raise RuntimeError("The linked account status could not be restored.")
+            except RuntimeError as rollback_error:
+                raise RuntimeError(
+                    f"Could not update senior citizen record, and the linked account could not be restored: {rollback_error}"
+                ) from update_error
+        raise
 
     if current.get("user_id") is not None and validated["address"] != current.get("address"):
         rest("PATCH", "users", params={"id": f"eq.{current['user_id']}"}, payload={
             "address": validated["address"],
             "address_specification": validated["address_specification"],
         })
+    if current.get("user_id") is not None and "oscaIdNumber" in data:
+        rest("PATCH", "seniors", params={"user_id": f"eq.{current['user_id']}"}, payload={
+            "osca_id_number": validated["osca_id_number"],
+        }, prefer_return=True)
 
     return updated[0]
 
